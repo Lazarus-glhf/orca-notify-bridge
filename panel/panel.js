@@ -6,10 +6,24 @@
   const FIELDS = ["preset", "url", "headers", "template"];
   const LOCKABLE = [
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
-    "preview-kind", "preview", "check",
+    "preview-kind", "preview",
+    "policy-mode", "policy-orca", "policy-system", "policy-discard",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
   ];
+
+  const POLICY_HINTS = {
+    orca: "仅 Windows。Orca 在前台但无人操作，或切到其他软件，都会计时。未满时长则等待剩余时间，期间回到 Orca 操作或提醒过时就取消。",
+    system: "仅 Windows。整机没有键盘和鼠标输入时计时。未满时长则等待剩余时间，期间有输入或提醒过时就取消。",
+    always: "不检测活跃状态，直接发送，不限平台。",
+    never: "不检测，也不发送任何通知。",
+  };
+  // 需要计时的策略：输入框 id 与快照字段。
+  const POLICY_TIMERS = {
+    orca: { field: "policy-orca", key: "orcaMinutes" },
+    system: { field: "policy-system", key: "systemMinutes" },
+  };
+  const MINUTES_MAX = 120;
 
   const DEFAULT_PRESET = "status";
   const BUILTIN_STYLES = ["status", "session", "compact", "detail"];
@@ -36,6 +50,7 @@
   let subscribed = false;
   let stale = false; // 编辑草稿期间，已保存的目标被别处更改
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
+  let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
   let sampleJob = null; // 最近一次示例请求，其他响应一律丢弃
   let sampleTimer = 0;
 
@@ -56,8 +71,13 @@
     body: text(value.body),
   });
 
+  const validMinutes = (value) => Number.isInteger(value) && value >= 1 && value <= MINUTES_MAX;
+
   function parseSnapshot(value) {
     if (KEYS.some((key) => typeof value?.config?.[key] !== "boolean")
+      || !Object.hasOwn(POLICY_HINTS, value.policy?.mode)
+      || !validMinutes(value.policy.orcaMinutes)
+      || !validMinutes(value.policy.systemMinutes)
       || !Object.hasOwn(PRESETS, value.target?.preset)
       || !Object.hasOwn(STYLE_HINTS, value.style?.preset)
       || BUILTIN_STYLES.some((key) => typeof value.styles?.[key]?.title !== "string"
@@ -69,6 +89,11 @@
       configured: value.configured === true,
       last: text(value.last).trim(),
       platform: text(value.platform),
+      policy: {
+        mode: value.policy.mode,
+        orcaMinutes: value.policy.orcaMinutes,
+        systemMinutes: value.policy.systemMinutes,
+      },
       target: {
         preset: value.target.preset,
         host: text(value.target.host),
@@ -87,6 +112,39 @@
   function showStatus(id, message = "", tone = "") {
     $(id).textContent = message;
     $(id).dataset.tone = tone;
+  }
+
+  // ---- 策略草稿，与其他草稿互不影响 ----
+
+  // 无效的分钟数读作 NaN。
+  function readMinutes(field) {
+    const raw = $(field).value.trim();
+    const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    return validMinutes(value) ? value : NaN;
+  }
+
+  const readPolicy = () => ({
+    mode: $("policy-mode").value,
+    orcaMinutes: readMinutes("policy-orca"),
+    systemMinutes: readMinutes("policy-system"),
+  });
+
+  // NaN 不等于任何值，因此无效输入始终视为未保存。
+  const samePolicy = (a, b) => (
+    a.mode === b.mode && a.orcaMinutes === b.orcaMinutes && a.systemMinutes === b.systemMinutes
+  );
+
+  const isPolicyDirty = () => Boolean(snapshot) && !samePolicy(readPolicy(), snapshot.policy);
+
+  function clearPolicyInvalid() {
+    for (const { field } of Object.values(POLICY_TIMERS)) $(field).removeAttribute("aria-invalid");
+  }
+
+  function resetPolicy() {
+    $("policy-mode").value = snapshot.policy.mode;
+    for (const { field, key } of Object.values(POLICY_TIMERS)) $(field).value = String(snapshot.policy[key]);
+    policyStale = false;
+    clearPolicyInvalid();
   }
 
   // ---- 目标草稿 ----
@@ -310,10 +368,34 @@
     for (const id of LOCKABLE) $(id).disabled = locked;
     $("save").disabled = locked || !isDirty();
     $("style-save").disabled = locked || !isStyleDirty();
+    $("policy-save").disabled = locked || !isPolicyDirty();
     $("style-default").disabled = locked
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
+  }
+
+  function renderPolicy() {
+    const mode = $("policy-mode").value;
+    const dirty = isPolicyDirty();
+    for (const [key, { field }] of Object.entries(POLICY_TIMERS)) $(`${field}-field`).hidden = key !== mode;
+    $("policy-hint").textContent = POLICY_HINTS[mode];
+    $("policy-state").textContent = dirty ? "未保存" : "已保存";
+    $("policy-state").dataset.tone = dirty ? "warn" : "ok";
+    $("policy-discard").hidden = !dirty;
+    $("policy-stale-note").hidden = busy || !policyStale || !dirty;
+  }
+
+  // 摘要只反映已保存的设置，不受草稿影响。
+  function summaryText({ config, configured, policy }, isWindows) {
+    if (!config.enabled) return "已关闭";
+    if (policy.mode === "never") return "已开启，但策略为永远不发送";
+    if (!configured) return "已开启，等待配置目标";
+    if (policy.mode === "always") return "已开启，永远发送";
+    if (!isWindows) return "已开启，当前平台不发送";
+    return policy.mode === "orca"
+      ? `已开启，Orca 不活跃 ${policy.orcaMinutes} 分钟后发送`
+      : `已开启，系统不活跃 ${policy.systemMinutes} 分钟后发送`;
   }
 
   function renderStyle() {
@@ -358,20 +440,18 @@
 
   function render() {
     if (snapshot) {
-      const { config, configured, last, platform, target } = snapshot;
+      const { config, configured, last, platform, policy, target } = snapshot;
       const isWindows = /^win/i.test(platform);
       for (const input of switches) input.checked = config[input.dataset.key];
 
-      $("summary").textContent = !config.enabled ? "已关闭"
-        : !configured ? "已开启，等待配置目标"
-        : !isWindows ? "已开启，当前平台不发送"
-        : "已开启，仅在后台时发送";
+      $("summary").textContent = summaryText(snapshot, isWindows);
       $("current-target").textContent = configured
         ? [PRESETS[target.preset], target.host].filter(Boolean).join(" · ")
         : "尚未配置";
       $("last").textContent = last || "暂无记录";
-      $("platform-note").hidden = !platform || isWindows;
+      $("platform-note").hidden = !platform || isWindows || !Object.hasOwn(POLICY_TIMERS, policy.mode);
       $("retry").hidden = true;
+      renderPolicy();
       renderStyle();
       renderForm();
     }
@@ -385,7 +465,11 @@
       || next.target.host !== snapshot.target.host)) stale = true;
     const keepStyle = isStyleDirty();
     if (keepStyle && !sameStyle(next.style, snapshot.style)) styleStale = true;
+    const keepPolicy = isPolicyDirty();
+    if (keepPolicy && !samePolicy(next.policy, snapshot.policy)) policyStale = true;
     snapshot = next;
+    if (!keepPolicy && isPolicyDirty()) resetPolicy();
+    if (!isPolicyDirty()) policyStale = false;
     if (!keepStyle && isStyleDirty()) resetStyle();
     if (!isStyleDirty()) styleStale = false;
     if (!keepDraft) {
@@ -492,6 +576,74 @@
       });
     });
   }
+
+  function policyChanged() {
+    if (!snapshot) return;
+    clearPolicyInvalid();
+    showStatus("policy-result");
+    renderPolicy();
+    updateControls();
+  }
+
+  $("policy-mode").addEventListener("change", () => {
+    if (!snapshot) return;
+    // 隐藏的输入若无效则恢复已保存的值，避免看不见的错误阻止保存。
+    for (const [mode, { field, key }] of Object.entries(POLICY_TIMERS)) {
+      if (mode !== $("policy-mode").value && Number.isNaN(readMinutes(field))) {
+        $(field).value = String(snapshot.policy[key]);
+      }
+    }
+    policyChanged();
+  });
+  $("policy-orca").addEventListener("input", policyChanged);
+  $("policy-system").addEventListener("input", policyChanged);
+
+  $("policy-discard").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    resetPolicy();
+    policyChanged();
+    showStatus("policy-result", "已放弃未保存的策略修改。");
+    $("policy-mode").focus();
+  });
+
+  $("policy-save").addEventListener("click", async () => {
+    if (busy || !snapshot || !isPolicyDirty()) return;
+    const policy = readPolicy();
+    clearPolicyInvalid();
+    const wrong = Object.values(POLICY_TIMERS).find(({ key }) => Number.isNaN(policy[key]));
+    if (wrong) {
+      $(wrong.field).setAttribute("aria-invalid", "true");
+      showStatus("policy-result", `请填写 1 到 ${MINUTES_MAX} 的整数分钟。`, "error");
+      $(wrong.field).focus();
+      return;
+    }
+    await exclusive(async () => {
+      showStatus("policy-result", "正在保存…");
+      try {
+        const result = await request("notify.policy", { policy });
+        if (result?.ok !== true) {
+          showStatus("policy-result", text(result?.error) || "策略未保存，请检查后重试。", "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (!samePolicy(snapshot.policy, policy)) {
+          showStatus("policy-result", "策略未能确认生效，请检查后重试。", "error");
+          return;
+        }
+        resetPolicy();
+        showStatus("policy-result", "策略已保存。", "ok");
+      } catch {
+        showStatus("policy-result", "策略未能确认保存，请检查后重试。", "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+          if (samePolicy(snapshot.policy, policy)) showStatus("policy-result", "策略已保存。", "ok");
+        } catch {
+          // 无法重新读取时，保留草稿和最后一次已知状态。
+        }
+      }
+    });
+    $("policy-result").focus();
+  });
 
   function draftChanged() {
     if (!snapshot) return;
@@ -728,24 +880,6 @@
         }
       } catch {
         showStatus("preview-result", "预览失败，请重试。", "error");
-      }
-    });
-  });
-
-  $("check").addEventListener("click", () => {
-    exclusive(async () => {
-      showStatus("check-result", "请现在切到其他窗口，约 3 秒后检测…");
-      try {
-        const { state } = await request("notify.check", {});
-        if (state === "inactive") {
-          showStatus("check-result", "Orca 在后台，符合发送条件。", "ok");
-        } else if (state === "active") {
-          showStatus("check-result", "Orca 在前台，不会发送。若刚才已切走，请重试。", "warn");
-        } else {
-          showStatus("check-result", "状态未知，不会发送。", "warn");
-        }
-      } catch {
-        showStatus("check-result", "检测失败，请重试。", "error");
       }
     });
   });

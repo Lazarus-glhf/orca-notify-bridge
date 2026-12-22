@@ -18,6 +18,13 @@ const ALL_ON = {
 };
 const DEFAULTS = { ...ALL_ON, enabled: false, cancelled: false, neutral: false };
 
+const DEFAULT_POLICY = { mode: 'orca', orcaMinutes: 3, systemMinutes: 3 };
+const ORCA = DEFAULT_POLICY;
+const SYSTEM = { ...DEFAULT_POLICY, mode: 'system' };
+const ALWAYS = { ...DEFAULT_POLICY, mode: 'always' };
+const NEVER = { ...DEFAULT_POLICY, mode: 'never' };
+const LIMIT = 180_000;
+
 const flush = () => new Promise((resolve) => { setImmediate(resolve); });
 
 function deferred() {
@@ -36,9 +43,54 @@ function ev(state, s, { outcome, started = s, ...rest } = {}) {
   };
 }
 
-function fakeOrca({ config, target } = {}) {
+/** 观察到一轮任务从开始到正常结束。 */
+function finish(orca) {
+  orca.emit(ev('working', 0));
+  orca.emit(ev('done', 1, { outcome: 'success' }));
+}
+
+/** 假时钟：advance 推进并触发到期定时器，jump 只改时间（模拟休眠）。 */
+function fakeClock() {
+  let time = T0;
+  let lastId = 0;
+  const pending = new Map();
+  return {
+    pending,
+    now: () => time,
+    timers: {
+      setTimeout: (fn, ms) => {
+        lastId += 1;
+        pending.set(lastId, { fn, due: time + ms });
+        return lastId;
+      },
+      clearTimeout: (id) => { pending.delete(id); },
+    },
+    jump: (ms) => { time += ms; },
+    advance: (ms) => {
+      time += ms;
+      for (const [id, { fn, due }] of [...pending]) {
+        if (due <= time && pending.delete(id)) fn();
+      }
+    },
+  };
+}
+
+function fakeMonitor() {
+  const runs = [];
+  return {
+    runs,
+    active: () => runs.filter((run) => !run.stopped).map((run) => run.mode),
+    startMonitor: (mode, onSample) => {
+      const run = { mode, onSample, stopped: false };
+      runs.push(run);
+      return () => { run.stopped = true; };
+    },
+  };
+}
+
+function fakeOrca({ config, target, policy } = {}) {
   const orca = {
-    stored: new Map(config ? [['config', config]] : []),
+    stored: new Map(Object.entries({ config, policy }).filter(([, value]) => value)),
     secret: new Map(target ? [['target', JSON.stringify(target)]] : []),
     handlers: new Map(),
     posts: [],
@@ -75,13 +127,16 @@ function fakeOrca({ config, target } = {}) {
   });
 }
 
-async function setup({ config = ALL_ON, target = TARGET, ...deps } = {}) {
-  const orca = fakeOrca({ config, target });
+/** 默认用 always 策略，便于直接检查发送内容。 */
+async function setup({ config = ALL_ON, target = TARGET, policy = ALWAYS, ...deps } = {}) {
+  const orca = fakeOrca({ config, target, policy });
   const requests = [];
+  const clock = fakeClock();
+  const monitor = fakeMonitor();
+  const shared = { startMonitor: monitor.startMonitor, now: clock.now, timers: clock.timers };
   const worker = createWorker(orca, {
-    desktopState: async () => 'inactive',
     renderCard: (input) => input,
-    now: () => T0,
+    ...shared,
     ...deps,
     fetch: async (url, init) => {
       requests.push({ url, init });
@@ -93,6 +148,16 @@ async function setup({ config = ALL_ON, target = TARGET, ...deps } = {}) {
     orca,
     worker,
     requests,
+    clock,
+    monitor,
+    shared,
+    /** 推进 after 毫秒后，由最近启动的监视器给出一次采样。 */
+    sample: async (idleMs, after = 1000) => {
+      clock.advance(after);
+      monitor.runs.at(-1).onSample({ idleMs, at: clock.now() });
+      await flush();
+    },
+    policy: (value) => orca.request('notify.policy', { policy: value }),
     cards: () => requests.map(({ init }) => JSON.parse(init.body)),
     kinds: () => requests.map(({ init }) => JSON.parse(init.body).kind),
     last: async () => (await orca.request('notify.snapshot')).last,
@@ -100,12 +165,13 @@ async function setup({ config = ALL_ON, target = TARGET, ...deps } = {}) {
 }
 
 test('默认配置、快照与状态栏', async () => {
-  const { orca } = await setup({ config: null, target: null });
+  const { orca, monitor } = await setup({ config: null, target: null, policy: null });
+  assert.equal(monitor.runs.length, 0);
   const snapshot = await orca.request('notify.snapshot');
   assert.ok(snapshot.example.includes('{{body}}'));
   assert.deepEqual(snapshot, {
     target: { preset: 'apprise', host: '', template: '' }, example: snapshot.example,
-    style: DEFAULT_STYLE, styles: STYLES,
+    style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
   });
   const [name, params] = orca.calls.at(-1);
@@ -115,11 +181,11 @@ test('默认配置、快照与状态栏', async () => {
 });
 
 test('手动保存的样式重启后保留，不被默认值覆盖', async () => {
-  const { orca, worker } = await setup();
+  const { orca, worker, shared } = await setup();
   const style = { ...DEFAULT_STYLE, preset: 'session', showTitle: false };
   assert.equal((await orca.request('notify.style', { style })).ok, true);
   worker.stop();
-  const again = createWorker(orca);
+  const again = createWorker(orca, shared);
   await again.start();
   assert.deepEqual((await orca.request('notify.snapshot')).style, style);
   again.stop();
@@ -229,59 +295,78 @@ test('neutral 已关闭或尚未发出时，只推送补充的明确结果', asy
   assert.deepEqual(pending.kinds(), ['success']);
 });
 
-test('前台、未知、检测异常都不发送', async () => {
-  const checks = [
-    async () => 'active', async () => 'unknown', async () => undefined,
-    async () => { throw new Error('x'); }, () => { throw new Error('x'); },
+test('监视器不可用、采样无效或启动失败都不发送，到期后放弃', async () => {
+  const samples = [
+    null, undefined, {}, { idleMs: NaN, at: T0 }, { idleMs: -1, at: T0 }, { idleMs: LIMIT, at: 0 },
   ];
-  for (const desktopState of checks) {
-    const { orca, requests, last } = await setup({ desktopState });
-    orca.emit(ev('working', 0));
-    orca.emit(ev('done', 1, { outcome: 'success' }));
+  const cases = [
+    ...samples.map((value) => [undefined, value]),
+    [() => { throw new Error('x'); }, null],
+    [() => undefined, null],
+  ];
+  for (const [startMonitor, value] of cases) {
+    const { orca, requests, last, clock, monitor, worker } = await setup({
+      policy: ORCA, ...(startMonitor && { startMonitor }),
+    });
+    finish(orca);
+    clock.advance(1000);
+    monitor.runs.at(-1)?.onSample(value);
+    await flush();
+    assert.equal(clock.pending.size, 1);
+    clock.advance(LIMIT + 30_000);
     await flush();
     assert.equal(requests.length, 0);
-    assert.match(await last(), /^未发送/);
+    assert.match(await last(), /^未发送（正常结束）：无法确认/);
+    assert.equal(clock.pending.size, 0);
+    worker.stop();
   }
 });
 
-test('一次检测未完成不阻塞其他事件', async () => {
+test('一次标题查询未完成不阻塞其他事件', async () => {
   const first = deferred();
   let count = 0;
-  const { orca, cards } = await setup({
-    desktopState: () => {
-      count += 1;
-      return count === 1 ? first.promise : Promise.resolve('inactive');
-    },
-  });
+  const { orca, cards } = await setup();
+  orca.host.call = async (name) => {
+    if (name !== 'workspace.list') return undefined;
+    count += 1;
+    return count === 1 ? first.promise : { workspaces: [] };
+  };
   for (const paneKey of ['a', 'b']) {
     orca.emit(ev('working', 0, { paneKey }));
     assert.equal(orca.emit(ev('done', paneKey === 'a' ? 1 : 2, { outcome: 'success', paneKey })), undefined);
   }
   await flush();
   assert.deepEqual(cards().map((card) => card.seconds), [2]);
-  first.resolve('inactive');
+  first.resolve({ workspaces: [] });
   await flush();
   assert.deepEqual(cards().map((card) => card.seconds), [2, 1]);
 });
 
-test('检测期间关闭、改配置、清除或停止都会取消', async () => {
+test('等待期间关闭、改配置、清除、改样式、改策略或停止都会取消', async () => {
   const actions = [
+    ({ orca }) => orca.request('notify.style', { style: DEFAULT_STYLE }),
+    ({ policy }) => policy({ ...ORCA, orcaMinutes: 1 }),
+    ({ policy }) => policy(SYSTEM),
+    ({ policy }) => policy(ALWAYS),
+    ({ policy }) => policy(NEVER),
+    ({ orca }) => orca.request('notify.configure', { config: ALL_ON, target: INPUT }),
     ({ orca }) => orca.toggle(),
     ({ orca }) => orca.request('notify.configure', { config: ALL_ON }),
     ({ orca }) => orca.request('notify.configure', { config: ALL_ON, clear: true }),
     ({ worker }) => worker.stop(),
   ];
   for (const action of actions) {
-    const gate = deferred();
-    const context = await setup({ desktopState: () => gate.promise });
-    context.orca.emit(ev('working', 0));
-    context.orca.emit(ev('done', 1, { outcome: 'success' }));
+    const context = await setup({ policy: ORCA });
+    finish(context.orca);
     await flush();
+    assert.equal(context.clock.pending.size, 1);
     const done = action(context);
-    gate.resolve('inactive'); // 不等写入完成
+    assert.equal(context.clock.pending.size, 0);
+    await context.sample(LIMIT); // 不等写入完成
     await done;
-    await flush();
+    await context.sample(LIMIT + 1000);
     assert.equal(context.requests.length, 0);
+    context.worker.stop();
   }
 });
 
@@ -291,54 +376,37 @@ const RESUMES = [
 ];
 
 for (const [name, resume] of RESUMES) {
-  test(`检测期间${name}：旧 attention 不发送，再次 waiting 正常发送`, async () => {
-    const gates = [];
-    const { orca, cards } = await setup({
-      desktopState: () => {
-        gates.push(deferred());
-        return gates.at(-1).promise;
-      },
-    });
+  test(`等待期间${name}：旧 attention 不发送，再次 waiting 正常发送`, async () => {
+    const { orca, cards, clock, sample } = await setup({ policy: ORCA });
     orca.emit(ev('working', 0));
     orca.emit(ev('waiting', 1));
     await flush();
-    assert.equal(gates.length, 1); // 检测已开始，尚未完成
+    assert.equal(clock.pending.size, 1); // 正在等待
 
     orca.emit(resume(2));
-    gates[0].resolve('inactive');
-    await flush();
+    assert.equal(clock.pending.size, 0);
+    await sample(LIMIT);
     assert.deepEqual(cards(), []);
 
     orca.emit(ev('working', 3)); // superseded 后为新一轮；已恢复时仍是同一轮
     orca.emit(ev('waiting', 10));
-    await flush();
-    assert.equal(gates.length, 2);
-    gates[1].resolve('inactive');
-    await flush();
+    await sample(LIMIT + 1000);
     assert.deepEqual(cards().map((card) => card.kind), ['attention']);
     assert.equal(cards()[0].seconds, name === 'done+superseded' ? 7 : 10);
   });
 
   test(`某会话${name}不取消其他会话待发送的 attention`, async () => {
-    const gate = deferred();
-    let checks = 0;
-    const { orca, cards } = await setup({
-      desktopState: () => {
-        checks += 1;
-        return gate.promise;
-      },
-    });
+    const { orca, cards, clock, sample } = await setup({ policy: ORCA });
     // 同一窗格的两个会话，用不同秒数区分。
     for (const [sessionId, seconds] of [['s1', 1], ['s2', 2]]) {
       orca.emit(ev('working', 0, { sessionId }));
       orca.emit(ev('waiting', seconds, { sessionId }));
     }
     await flush();
-    assert.equal(checks, 2);
+    assert.equal(clock.pending.size, 2);
 
     orca.emit(resume(3, { sessionId: 's1' }));
-    gate.resolve('inactive');
-    await flush();
+    await sample(LIMIT);
     assert.deepEqual(cards().map(({ kind, seconds }) => [kind, seconds]), [['attention', 2]]);
   });
 }
@@ -373,11 +441,14 @@ test('关闭会中止进行中的请求', async () => {
   assert.equal(requests[0].init.signal.aborted, true);
 });
 
-test('停止后释放全部注册', async () => {
-  const { orca, worker } = await setup();
+test('停止后释放全部注册和监视器', async () => {
+  const { orca, worker, monitor } = await setup({ policy: ORCA });
   assert.equal(orca.handlers.size, 8);
+  assert.equal(orca.handlers.has('notify.check'), false);
+  assert.deepEqual(monitor.active(), ['orca']);
   worker.stop();
   assert.equal(orca.handlers.size, 0);
+  assert.deepEqual(monitor.active(), []);
 });
 
 test('activate / deactivate 入口', async () => {
@@ -497,14 +568,6 @@ test('无效配置或目标被拒绝，原设置不变', async () => {
   assert.deepEqual(JSON.parse(orca.secret.get('target')), TARGET);
 });
 
-test('notify.check 等待三秒后检测，不外发', async () => {
-  const waits = [];
-  const { orca, requests } = await setup({ sleep: async (ms) => { waits.push(ms); } });
-  assert.deepEqual(await orca.request('notify.check'), { state: 'inactive' });
-  assert.deepEqual(waits, [3000]);
-  assert.equal(requests.length, 0);
-});
-
 test('预览与保存使用同一渲染器，格式错误不保存也不发送', async () => {
   const { orca, requests } = await setup({ renderCard: undefined });
   const target = { preset: 'custom', url: 'https://api.example.test/inbox',
@@ -530,25 +593,24 @@ test('预览与保存使用同一渲染器，格式错误不保存也不发送',
 });
 
 test('更换服务后取消旧轮次，重启后只向新地址发送飞书卡片', async () => {
-  const gate = deferred();
-  const { orca, worker, requests } = await setup({ desktopState: () => gate.promise });
+  const { orca, worker, requests, monitor, shared, sample } = await setup({ policy: ORCA });
   orca.emit(ev('working', 0));
   orca.emit(ev('waiting', 1));
   await flush();
   const target = { preset: 'feishu', url: 'https://bridge.example.test/messages', headers: '{"X-Test":"abc"}' };
   await orca.request('notify.configure', { config: ALL_ON, target });
-  gate.resolve('inactive');
-  await flush();
+  assert.deepEqual(monitor.active(), []);
+  await sample(LIMIT);
   assert.equal(requests.length, 0);
   worker.stop();
-  const again = createWorker(orca, { desktopState: async () => 'inactive',
+  const again = createWorker(orca, { ...shared,
     fetch: async (url, init) => { requests.push({ url, init }); return new Response(); } });
   await again.start();
   assert.equal((await orca.request('notify.snapshot')).config.enabled, false);
   await orca.toggle();
   orca.emit(ev('working', 4));
   orca.emit(ev('done', 10, { outcome: 'failure' }));
-  await flush();
+  await sample(LIMIT);
   assert.equal(requests.length, 1);
   assert.equal(requests[0].url, target.url);
   const headers = new Headers(requests[0].init.headers);
@@ -556,4 +618,384 @@ test('更换服务后取消旧轮次，重启后只向新地址发送飞书卡�
   assert.equal(headers.has('authorization'), false);
   assert.equal(JSON.parse(requests[0].init.body).card.header.template, 'red');
   again.stop();
+});
+
+// ---- 推送策略 ----
+
+const statusBar = (orca) => orca.calls.filter(([name]) => name === 'statusBar.update').at(-1)[1];
+const lookups = (orca) => orca.calls.filter(([name]) => name !== 'statusBar.update');
+
+/** 挂起工作区查询，模拟取标题耗时。 */
+function holdLookup(orca) {
+  const gate = deferred();
+  orca.host.call = async (name) => (name === 'workspace.list' ? gate.promise : undefined);
+  return async () => {
+    gate.resolve({ workspaces: [] });
+    await flush();
+  };
+}
+
+test('从旧版升级：默认 orca 策略，原有开关、目标和样式不变', async () => {
+  const { orca, monitor } = await setup({ policy: null });
+  const secret = orca.secret.get('target');
+  const snapshot = await orca.request('notify.snapshot');
+  assert.deepEqual(snapshot.policy, DEFAULT_POLICY);
+  assert.deepEqual(snapshot.config, ALL_ON);
+  assert.deepEqual(snapshot.style, DEFAULT_STYLE);
+  assert.equal(snapshot.configured, true);
+  assert.deepEqual(orca.stored.get('config'), ALL_ON);
+  assert.deepEqual(monitor.active(), ['orca']);
+
+  const policy = { mode: 'system', orcaMinutes: 1, systemMinutes: 120 };
+  const saved = await orca.request('notify.policy', { policy });
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.snapshot, await orca.request('notify.snapshot'));
+  assert.deepEqual(saved.snapshot.policy, policy);
+  assert.deepEqual(orca.stored.get('policy'), policy);
+  assert.deepEqual(orca.stored.get('config'), ALL_ON);
+  assert.equal(orca.secret.get('target'), secret);
+});
+
+test('保存的策略重启后保留；损坏或读取失败时不发送', async () => {
+  const kept = await setup({ policy: SYSTEM });
+  assert.deepEqual((await kept.orca.request('notify.snapshot')).policy, SYSTEM);
+  assert.deepEqual(kept.monitor.active(), ['system']);
+
+  const broken = await setup({ policy: { mode: 'bad' } });
+  const snapshot = await broken.orca.request('notify.snapshot');
+  assert.equal(snapshot.policy.mode, 'never');
+  assert.equal(snapshot.config.enabled, true);
+  assert.match(snapshot.last, /策略读取失败/);
+  finish(broken.orca);
+  await flush();
+  assert.equal(broken.requests.length, 0);
+
+  const orca = fakeOrca({ config: ALL_ON, target: TARGET, policy: ALWAYS });
+  const { get } = orca.storage;
+  orca.storage.get = async (key) => {
+    if (key === 'policy') throw new Error('磁盘错误');
+    return get(key);
+  };
+  const worker = createWorker(orca, broken.shared);
+  await worker.start();
+  assert.equal((await orca.request('notify.snapshot')).policy.mode, 'never');
+  worker.stop();
+});
+
+test('无效策略或保存失败：返回错误，原策略、开关和监视器不变', async () => {
+  const { orca, policy, monitor, clock } = await setup({ policy: ORCA });
+  finish(orca);
+  for (const value of [undefined, { mode: 'orca' }, { ...ORCA, orcaMinutes: 0 },
+    { ...ORCA, systemMinutes: 121 }, { ...ORCA, orcaMinutes: 1.5 }]) {
+    const result = await policy(value);
+    assert.equal(result.ok, false);
+    assert.equal(typeof result.error, 'string');
+  }
+  assert.equal((await orca.request('notify.policy')).ok, false);
+  assert.equal(clock.pending.size, 1); // 校验失败不影响待发通知
+
+  orca.storage.set = async () => { throw new Error(PASSWORD); };
+  assert.deepEqual(await policy(ALWAYS), { ok: false, error: '保存推送策略失败' });
+  const snapshot = await orca.request('notify.snapshot');
+  assert.deepEqual(snapshot.policy, ORCA);
+  assert.deepEqual(snapshot.config, ALL_ON);
+  assert.equal(monitor.runs.length, 1);
+  assert.deepEqual(monitor.active(), ['orca']);
+});
+
+test('保存策略期间拒绝并发写入；期间停止则不再启动监视器', async () => {
+  const { orca, policy, monitor, worker } = await setup({ policy: ALWAYS });
+  const gate = deferred();
+  orca.storage.set = () => gate.promise;
+  const saving = policy(ORCA);
+  assert.deepEqual(await policy(SYSTEM), { ok: false, error: '请稍后重试' });
+  await assert.rejects(orca.request('notify.configure', { config: ALL_ON }));
+  worker.stop();
+  gate.resolve();
+  assert.equal((await saving).ok, false);
+  assert.equal(monitor.runs.length, 0);
+});
+
+test('监视器只在启用、有目标且策略需要时运行，切换时清理', async () => {
+  const { orca, policy, monitor } = await setup({
+    policy: ORCA, config: { ...ALL_ON, enabled: false },
+  });
+  assert.deepEqual(monitor.active(), []);
+  await orca.toggle();
+  assert.deepEqual(monitor.active(), ['orca']);
+  await policy({ ...ORCA, orcaMinutes: 5 });
+  await orca.request('notify.configure', { config: { ...ALL_ON, neutral: false } });
+  assert.equal(monitor.runs.length, 1); // 模式未变，不重启
+  await policy(SYSTEM);
+  assert.deepEqual(monitor.active(), ['system']);
+  await policy(ALWAYS);
+  assert.deepEqual(monitor.active(), []);
+  await policy(NEVER);
+  assert.deepEqual(monitor.active(), []);
+  await policy(ORCA);
+  assert.deepEqual(monitor.active(), ['orca']);
+
+  const closing = orca.toggle();
+  assert.deepEqual(monitor.active(), []); // 不等写入完成
+  await closing;
+  await orca.toggle();
+  assert.deepEqual(monitor.active(), ['orca']);
+  await orca.request('notify.configure', { config: ALL_ON, clear: true });
+  await orca.toggle();
+  assert.deepEqual(monitor.active(), []);
+});
+
+test('已停止的监视器迟到的采样被忽略，stop 抛错不影响切换', async () => {
+  const runs = [];
+  const { orca, policy, requests, clock } = await setup({
+    policy: ORCA,
+    startMonitor: (mode, onSample) => {
+      runs.push({ mode, onSample });
+      return () => { throw new Error('x'); };
+    },
+  });
+  assert.equal((await policy(SYSTEM)).ok, true);
+  finish(orca);
+  clock.advance(1000);
+  runs[0].onSample({ idleMs: LIMIT, at: clock.now() });
+  await flush();
+  assert.equal(requests.length, 0);
+  runs[1].onSample({ idleMs: LIMIT, at: clock.now() });
+  await flush();
+  assert.equal(requests.length, 1);
+});
+
+test('状态栏显示当前策略，关闭时只显示关', async () => {
+  const { orca, policy } = await setup({ policy: ORCA });
+  const cases = [
+    [{ ...ORCA, orcaMinutes: 4 }, 'Bridge · Orca 4 分钟'],
+    [{ ...SYSTEM, systemMinutes: 9 }, 'Bridge · 系统 9 分钟'],
+    [ALWAYS, 'Bridge · 始终发送'],
+    [NEVER, 'Bridge · 从不发送'],
+  ];
+  for (const [value, text] of cases) {
+    await policy(value);
+    assert.equal(statusBar(orca).text, text);
+    assert.match(statusBar(orca).tooltip, /点击关闭通知$/);
+  }
+  await orca.toggle();
+  assert.equal(statusBar(orca).text, 'Bridge · 关');
+  assert.equal(statusBar(orca).tooltip, '点击开启通知');
+});
+
+test('always 不启动监视器也不设等待，直接发送', async () => {
+  const { orca, monitor, clock, kinds } = await setup({ policy: ALWAYS });
+  finish(orca);
+  assert.equal(clock.pending.size, 0);
+  await flush();
+  assert.deepEqual(kinds(), ['success']);
+  assert.equal(monitor.runs.length, 0);
+});
+
+test('never 不检测、不查询、不发送；切换后进行中的任务可正常提醒', async () => {
+  const { orca, policy, monitor, clock, requests, kinds } = await setup({ policy: NEVER });
+  finish(orca);
+  orca.emit(ev('working', 2));
+  await flush();
+  assert.equal(requests.length, 0);
+  assert.equal(monitor.runs.length, 0);
+  assert.equal(clock.pending.size, 0);
+  assert.deepEqual(lookups(orca), []);
+
+  await policy(ALWAYS);
+  await flush();
+  assert.equal(requests.length, 0); // 不补发
+  orca.emit(ev('done', 3, { outcome: 'failure' }));
+  await flush();
+  assert.deepEqual(kinds(), ['failure']);
+});
+
+for (const policy of [{ ...ORCA, systemMinutes: 1 }, { ...SYSTEM, orcaMinutes: 1 }]) {
+  test(`${policy.mode}：未满阈值等待剩余时间，恰好满时发送一次`, async () => {
+    const { orca, requests, sample, clock } = await setup({ policy });
+    finish(orca); // 此时已有 60 秒无操作
+    await sample(61_000, 1000);
+    await sample(LIMIT - 1, 118_999);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(lookups(orca), []); // 未满足前不查询标题
+    await sample(LIMIT, 1);
+    assert.equal(requests.length, 1);
+    assert.equal(clock.pending.size, 0);
+    await sample(LIMIT + 1000);
+    assert.equal(requests.length, 1);
+  });
+}
+
+test('已满阈值时，在事件后的第一次采样即发送，不使用事件前的采样', async () => {
+  const { orca, requests, sample } = await setup({ policy: ORCA });
+  await sample(LIMIT * 2);
+  finish(orca);
+  await flush();
+  assert.equal(requests.length, 0);
+  await sample(LIMIT * 2 + 1000);
+  assert.equal(requests.length, 1);
+});
+
+test('事件后有新操作则取消，且之后不补发', async () => {
+  for (const delay of [101, 300, 700, 1001]) { // 操作距事件的毫秒数
+    const { orca, requests, sample, last, clock } = await setup({ policy: ORCA });
+    finish(orca);
+    await sample(2000 - delay, 2000);
+    assert.match(await last(), /期间有新操作/);
+    assert.equal(clock.pending.size, 0);
+    await sample(LIMIT, LIMIT);
+    assert.equal(requests.length, 0);
+  }
+});
+
+test('操作时刻的 100 毫秒误差不算新操作', async () => {
+  const { orca, requests, sample } = await setup({ policy: ORCA });
+  finish(orca);
+  await sample(900, 1000); // 推算为事件后恰好 100 毫秒
+  await sample(LIMIT, 179_100);
+  assert.equal(requests.length, 1);
+});
+
+test('延迟发送的卡片显示事件时间，不是发送时间', async () => {
+  const { orca, cards, sample, clock } = await setup({ policy: ORCA });
+  clock.advance(5000);
+  finish(orca);
+  await sample(60_000);
+  await sample(LIMIT, 120_000);
+  assert.deepEqual(cards().map((card) => card.now), [T0 + 5000]);
+});
+
+test('同一会话开始新一轮后取消旧的结束提醒，乱序事件和其他会话不影响', async () => {
+  const { orca, cards, sample, clock } = await setup({ policy: ORCA });
+  finish(orca);
+  orca.emit(ev('working', 0, { sessionId: 's2' }));
+  orca.emit(ev('done', 4, { outcome: 'success', sessionId: 's2' }));
+  await flush();
+  orca.emit(ev('working', 0)); // 迟到的旧事件
+  assert.equal(clock.pending.size, 2);
+
+  orca.emit(ev('working', 5));
+  assert.equal(clock.pending.size, 1);
+  await sample(LIMIT);
+  assert.deepEqual(cards().map(({ kind, seconds }) => [kind, seconds]), [['success', 4]]);
+
+  orca.emit(ev('done', 12, { outcome: 'failure' })); // 新一轮照常提醒
+  await sample(LIMIT + 1000);
+  assert.deepEqual(cards().map(({ kind, seconds }) => [kind, seconds]),
+    [['success', 4], ['failure', 7]]);
+});
+
+test('待发通知数量不超过 tracker 的记录上限', async () => {
+  const { orca, clock, worker } = await setup({ policy: ORCA });
+  for (let i = 0; i < 1005; i += 1) {
+    const id = { paneKey: `pane${i}` };
+    orca.emit(ev('working', 0, id));
+    orca.emit(ev('done', 1, { outcome: 'success', ...id }));
+  }
+  assert.equal(clock.pending.size, 1000);
+  worker.stop();
+  assert.equal(clock.pending.size, 0);
+});
+
+test('监视短暂中断期间不发送，恢复后继续判断', async () => {
+  const { orca, requests, sample, monitor, clock } = await setup({ policy: ORCA });
+  finish(orca);
+  await sample(LIMIT - 1);
+  monitor.runs[0].onSample(null);
+  clock.advance(10_000);
+  await flush();
+  assert.equal(requests.length, 0);
+  await sample(LIMIT + 10_999);
+  assert.equal(requests.length, 1);
+});
+
+test('超过期限的提醒作废，休眠后定时器未触发也一样', async () => {
+  const { orca, requests, sample, clock, monitor, last } = await setup({ policy: ORCA });
+  finish(orca);
+  clock.advance(LIMIT + 29_999);
+  assert.equal(clock.pending.size, 1);
+  clock.advance(1);
+  assert.equal(clock.pending.size, 0);
+  await sample(LIMIT * 2);
+  assert.equal(requests.length, 0);
+
+  orca.emit(ev('working', 2));
+  orca.emit(ev('done', 3, { outcome: 'success' }));
+  clock.jump(LIMIT + 30_001);
+  monitor.runs[0].onSample({ idleMs: LIMIT * 4, at: clock.now() });
+  await flush();
+  assert.equal(requests.length, 0);
+  assert.match(await last(), /提醒已过时/);
+  assert.equal(clock.pending.size, 0);
+});
+
+test('取标题期间有新操作则取消', async () => {
+  const { orca, requests, sample, last } = await setup({ policy: ORCA });
+  const release = holdLookup(orca);
+  finish(orca);
+  await sample(LIMIT);
+  await sample(0, 2000);
+  await release();
+  await sample(1000);
+  assert.equal(requests.length, 0);
+  assert.match(await last(), /期间有新操作/);
+});
+
+test('取标题后采样陈旧或不可用时，等到新采样才发送一次', async () => {
+  const interruptions = [
+    ({ clock }) => clock.advance(3001),
+    ({ monitor }) => monitor.runs[0].onSample(null),
+  ];
+  for (const interrupt of interruptions) {
+    const context = await setup({ policy: ORCA });
+    const release = holdLookup(context.orca);
+    finish(context.orca);
+    await context.sample(LIMIT);
+    interrupt(context);
+    await release();
+    assert.equal(context.requests.length, 0);
+    await context.sample(LIMIT + 5000);
+    assert.equal(context.requests.length, 1);
+    await context.sample(LIMIT + 6000);
+    assert.equal(context.requests.length, 1);
+  }
+});
+
+test('取标题期间关闭或改为 never 会撤销', async () => {
+  for (const action of [({ orca }) => orca.toggle(), ({ policy }) => policy(NEVER)]) {
+    const context = await setup({ policy: ORCA });
+    const release = holdLookup(context.orca);
+    finish(context.orca);
+    await context.sample(LIMIT);
+    await action(context);
+    await release();
+    assert.equal(context.requests.length, 0);
+  }
+});
+
+test('同一会话只保留最新待发，不同会话和窗格互不影响', async () => {
+  const { orca, cards, sample, clock } = await setup({ policy: ORCA });
+  const others = [{ sessionId: 's2' }, { paneKey: 'p2' }, { workspaceId: 'list' }];
+  others.forEach((id, index) => {
+    orca.emit(ev('working', 0, id));
+    orca.emit(ev('done', 10 + index, { outcome: 'success', ...id }));
+  });
+  finish(orca);
+  orca.emit(ev('working', 2));
+  orca.emit(ev('done', 5, { outcome: 'failure' }));
+  assert.equal(clock.pending.size, 4);
+  await sample(LIMIT);
+  const sent = cards().map(({ kind, seconds }) => `${kind} ${seconds}`).sort();
+  assert.deepEqual(sent, ['failure 3', 'success 10', 'success 11', 'success 12']);
+});
+
+test('等待后发送失败也只发一次，不自动重发', async () => {
+  const { orca, requests, sample, last } = await setup({
+    policy: ORCA, fetch: async () => new Response('', { status: 500 }),
+  });
+  finish(orca);
+  await sample(LIMIT);
+  await sample(LIMIT + 1000);
+  assert.equal(requests.length, 1);
+  assert.match(await last(), /^发送失败.*HTTP 500/);
 });

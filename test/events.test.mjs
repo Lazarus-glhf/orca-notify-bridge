@@ -185,6 +185,51 @@ test('超过上限时淘汰最旧记录，且优先保留运行中的', () => {
   assert.equal(track(ev('done', 34, { paneKey: 'a' })), null);
 });
 
+test('确认同一会话的新一轮时旧轮过期，乱序、重放和其他会话不触发', () => {
+  const expired = [];
+  const track = createTracker({ onExpire: (id) => expired.push(id) });
+  track(ev('working', 0));
+  const first = track(ev('done', 5, { outcome: 'success' }));
+  track(ev('working', 3)); // 迟到
+  track(ev('working', 6, { started: 0 })); // 重放
+  track(ev('working', 7, { sessionId: 's2' }));
+  track(ev('working', 8, { paneKey: 'p2' }));
+  assert.deepEqual(expired, []);
+
+  track(ev('working', 10));
+  assert.deepEqual(expired, [first.id]);
+  assert.notEqual(track(ev('done', 12, { outcome: 'success' })).id, first.id);
+  assert.deepEqual(expired, [first.id]);
+});
+
+test('匿名开始的新一轮，在会话认领后才使旧轮过期', () => {
+  const expired = [];
+  const track = createTracker({ onExpire: (id) => expired.push(id) });
+  track(ev('working', 0));
+  const first = track(ev('done', 2, { outcome: 'success' }));
+  track(ev('working', 10, anon));
+  assert.deepEqual(expired, []); // 尚不能确定属于哪个会话
+
+  track(ev('working', 11));
+  assert.deepEqual(expired, [first.id]);
+  const next = track(ev('done', 14, { outcome: 'success' }));
+  assert.equal(next.seconds, 4);
+  assert.notEqual(next.id, first.id);
+});
+
+test('淘汰记录时该轮过期，不论是否仍在运行', () => {
+  const expired = [];
+  const track = createTracker({ maxEntries: 1, onExpire: (id) => expired.push(id) });
+  track(ev('working', 0));
+  const done = track(ev('done', 1, { outcome: 'success' }));
+  track(ev('working', 2, { paneKey: 'p2' }));
+  assert.deepEqual(expired, [done.id]);
+
+  const attention = track(ev('blocked', 3, { paneKey: 'p2' }));
+  track(ev('working', 4, { paneKey: 'p3' }));
+  assert.deepEqual(expired, [done.id, attention.id]);
+});
+
 test('无效输入返回 null', () => {
   const track = createTracker();
   const inputs = [
