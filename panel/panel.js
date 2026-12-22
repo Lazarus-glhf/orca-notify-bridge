@@ -8,6 +8,8 @@
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
     "preview-kind", "preview",
     "policy-mode", "policy-orca", "policy-system", "policy-discard",
+    "content-enabled", "content-summary", "content-mode", "content-max", "content-question", "content-detect",
+    "content-workspace", "content-agent", "content-code", "content-duration", "content-time", "content-discard",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
   ];
@@ -25,18 +27,39 @@
   };
   const MINUTES_MAX = 120;
 
+  const CONTENT_HINTS = {
+    rules: "用本地规则从回复中提取待确认事项和结论。",
+    excerpt: "按字数上限摘录回复原文，可能带出更多细节。",
+  };
+  // 消息内容的开关：快照字段与输入框 id。
+  const CONTENT_FLAGS = {
+    enabled: "content-enabled",
+    prioritizeQuestion: "content-question",
+    detectStatus: "content-detect",
+    showSummary: "content-summary",
+    showWorkspace: "content-workspace",
+    showAgent: "content-agent",
+    showCode: "content-code",
+    showDuration: "content-duration",
+    showTime: "content-time",
+  };
+  const CHARS_MIN = 50;
+  const CHARS_MAX = 1000;
+  const CHARS_ERROR = `最多字数请填写 ${CHARS_MIN} 到 ${CHARS_MAX} 的整数。`;
+
   const DEFAULT_PRESET = "status";
   const BUILTIN_STYLES = ["status", "session", "compact", "detail"];
   const STYLE_HINTS = {
-    status: "先看结果，再看是哪个会话。",
+    status: "先看状态和待确认事项，再看是哪个会话。",
     session: "先看是哪个会话，再看结果。",
     compact: "只留两行，适合手机横幅。",
-    detail: "逐项列出字段，信息最全。",
+    detail: "逐项列出“消息内容”中开启的字段。",
     custom: "自行编写标题和正文。",
   };
   const STYLE_VARS = [
     "session", "code", "agent", "workspace", "status", "icon",
     "detail", "duration", "time", "event", "type", "color",
+    "reply", "summary", "question", "conclusion", "topic", "replyStatus",
   ];
   const TITLE_MAX = 120;
   const BODY_MAX = 1000;
@@ -51,6 +74,7 @@
   let stale = false; // 编辑草稿期间，已保存的目标被别处更改
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
   let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
+  let contentStale = false; // 编辑草稿期间，已保存的消息内容设置被别处更改
   let sampleJob = null; // 最近一次示例请求，其他响应一律丢弃
   let sampleTimer = 0;
 
@@ -72,12 +96,16 @@
   });
 
   const validMinutes = (value) => Number.isInteger(value) && value >= 1 && value <= MINUTES_MAX;
+  const validChars = (value) => Number.isInteger(value) && value >= CHARS_MIN && value <= CHARS_MAX;
 
   function parseSnapshot(value) {
     if (KEYS.some((key) => typeof value?.config?.[key] !== "boolean")
       || !Object.hasOwn(POLICY_HINTS, value.policy?.mode)
       || !validMinutes(value.policy.orcaMinutes)
       || !validMinutes(value.policy.systemMinutes)
+      || !Object.hasOwn(CONTENT_HINTS, value.content?.mode)
+      || !validChars(value.content.maxChars)
+      || Object.keys(CONTENT_FLAGS).some((key) => typeof value.content[key] !== "boolean")
       || !Object.hasOwn(PRESETS, value.target?.preset)
       || !Object.hasOwn(STYLE_HINTS, value.style?.preset)
       || BUILTIN_STYLES.some((key) => typeof value.styles?.[key]?.title !== "string"
@@ -93,6 +121,11 @@
         mode: value.policy.mode,
         orcaMinutes: value.policy.orcaMinutes,
         systemMinutes: value.policy.systemMinutes,
+      },
+      content: {
+        mode: value.content.mode,
+        maxChars: value.content.maxChars,
+        ...Object.fromEntries(Object.keys(CONTENT_FLAGS).map((key) => [key, value.content[key]])),
       },
       target: {
         preset: value.target.preset,
@@ -145,6 +178,41 @@
     for (const { field, key } of Object.values(POLICY_TIMERS)) $(field).value = String(snapshot.policy[key]);
     policyStale = false;
     clearPolicyInvalid();
+  }
+
+  // ---- 消息内容草稿，与其他草稿互不影响 ----
+
+  // 无效的字数读作 NaN。
+  function readMaxChars() {
+    const raw = $("content-max").value.trim();
+    const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    return validChars(value) ? value : NaN;
+  }
+
+  const readContent = () => ({
+    mode: $("content-mode").value,
+    maxChars: readMaxChars(),
+    ...Object.fromEntries(Object.entries(CONTENT_FLAGS).map(([key, id]) => [key, $(id).checked])),
+  });
+
+  // 与策略相同，NaN 始终视为未保存。
+  const sameContent = (a, b) => (
+    a.mode === b.mode && a.maxChars === b.maxChars
+      && Object.keys(CONTENT_FLAGS).every((key) => a[key] === b[key])
+  );
+
+  const isContentDirty = () => Boolean(snapshot) && !sameContent(readContent(), snapshot.content);
+
+  // 两个开关都开启才会读取回复。
+  const readsReply = (content) => content.enabled && content.showSummary;
+
+  function resetContent() {
+    $("content-mode").value = snapshot.content.mode;
+    $("content-max").value = String(snapshot.content.maxChars);
+    for (const [key, id] of Object.entries(CONTENT_FLAGS)) $(id).checked = snapshot.content[key];
+    contentStale = false;
+    $("content-max").removeAttribute("aria-invalid");
+    clearPreview();
   }
 
   // ---- 目标草稿 ----
@@ -270,7 +338,7 @@
 
   function templateError(value, name, max) {
     if (value.length > max) return `${name}最多 ${max} 字。`;
-    const rest = value.replace(/\{\{([a-z]+)\}\}/g, (match, key) => (STYLE_VARS.includes(key) ? " " : match));
+    const rest = value.replace(/\{\{([a-zA-Z]+)\}\}/g, (match, key) => (STYLE_VARS.includes(key) ? " " : match));
     if (/\{\{|\}\}/.test(rest)) return `${name}中有无法识别的变量，请对照样式变量列表。`;
     if (/[a-z][a-z\d+.-]*:\/\/|\bwww\.|\]\(|javascript:|<[a-z/!]/i.test(rest)) {
       return `${name}中不能包含脚本或链接。`;
@@ -321,6 +389,8 @@
       style: previewStyle(),
       kind: $("style-kind").value,
       missing: $("style-missing").checked,
+      content: readContent(),
+      replyExample: $("style-reply").value,
     };
     const key = JSON.stringify([params, snapshot.styles]);
     if (sampleJob?.key === key) return;
@@ -332,6 +402,10 @@
 
   async function loadSample(job) {
     const { params } = job;
+    if (Number.isNaN(params.content.maxChars)) {
+      showSampleError(CHARS_ERROR);
+      return;
+    }
     const problem = params.style.preset === "custom" ? styleProblem(params.style) : null;
     if (problem) {
       showSampleError(problem.message);
@@ -369,6 +443,11 @@
     $("save").disabled = locked || !isDirty();
     $("style-save").disabled = locked || !isStyleDirty();
     $("policy-save").disabled = locked || !isPolicyDirty();
+    $("content-save").disabled = locked || !isContentDirty();
+    // 只有会读取回复的正常结束事件才有回复可模拟。
+    const canSimulate = readsReply(readContent()) && $("style-kind").value === "success";
+    $("style-reply").disabled = locked || !canSimulate;
+    $("style-reply-hint").hidden = canSimulate;
     $("style-default").disabled = locked
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     $("retry").disabled = busy;
@@ -384,6 +463,23 @@
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
     $("policy-discard").hidden = !dirty;
     $("policy-stale-note").hidden = busy || !policyStale || !dirty;
+  }
+
+  function contentHint(content) {
+    if (!content.enabled) return "当前选择：不读取回复。";
+    if (!content.showSummary) return "回复摘要已关闭，因此不会读取回复。";
+    return CONTENT_HINTS[content.mode];
+  }
+
+  function renderContent() {
+    const content = readContent();
+    const dirty = isContentDirty();
+    $("content-reply-fields").hidden = !content.enabled;
+    $("content-hint").textContent = contentHint(content);
+    $("content-state").textContent = dirty ? "未保存" : "已保存";
+    $("content-state").dataset.tone = dirty ? "warn" : "ok";
+    $("content-discard").hidden = !dirty;
+    $("content-stale-note").hidden = busy || !contentStale || !dirty;
   }
 
   // 摘要只反映已保存的设置，不受草稿影响。
@@ -452,6 +548,7 @@
       $("platform-note").hidden = !platform || isWindows || !Object.hasOwn(POLICY_TIMERS, policy.mode);
       $("retry").hidden = true;
       renderPolicy();
+      renderContent();
       renderStyle();
       renderForm();
     }
@@ -467,9 +564,13 @@
     if (keepStyle && !sameStyle(next.style, snapshot.style)) styleStale = true;
     const keepPolicy = isPolicyDirty();
     if (keepPolicy && !samePolicy(next.policy, snapshot.policy)) policyStale = true;
+    const keepContent = isContentDirty();
+    if (keepContent && !sameContent(next.content, snapshot.content)) contentStale = true;
     snapshot = next;
     if (!keepPolicy && isPolicyDirty()) resetPolicy();
     if (!isPolicyDirty()) policyStale = false;
+    if (!keepContent && isContentDirty()) resetContent();
+    if (!isContentDirty()) contentStale = false;
     if (!keepStyle && isStyleDirty()) resetStyle();
     if (!isStyleDirty()) styleStale = false;
     if (!keepDraft) {
@@ -645,6 +746,76 @@
     $("policy-result").focus();
   });
 
+  function contentChanged(delay) {
+    if (!snapshot) return;
+    $("content-max").removeAttribute("aria-invalid");
+    showStatus("content-result");
+    clearPreview();
+    renderContent();
+    updateControls();
+    queueSample(delay);
+  }
+
+  for (const id of Object.values(CONTENT_FLAGS)) {
+    $(id).addEventListener("change", () => {
+      // 关闭读取会隐藏字数，无效时恢复已保存的值，避免看不见的错误阻止保存。
+      if (snapshot && !$("content-enabled").checked && Number.isNaN(readMaxChars())) {
+        $("content-max").value = String(snapshot.content.maxChars);
+      }
+      contentChanged(0);
+    });
+  }
+  $("content-mode").addEventListener("change", () => contentChanged(0));
+  $("content-max").addEventListener("input", () => contentChanged());
+
+  $("content-discard").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    resetContent();
+    contentChanged(0);
+    showStatus("content-result", "已放弃未保存的内容设置修改。");
+    $("content-enabled").focus();
+  });
+
+  $("content-save").addEventListener("click", async () => {
+    if (busy || !snapshot || !isContentDirty()) return;
+    const content = readContent();
+    $("content-max").removeAttribute("aria-invalid");
+    if (Number.isNaN(content.maxChars)) {
+      $("content-max").setAttribute("aria-invalid", "true");
+      showStatus("content-result", CHARS_ERROR, "error");
+      $("content-max").focus();
+      return;
+    }
+    const savedText = readsReply(content)
+      ? "内容设置已保存，之后会读取本轮回复。"
+      : "内容设置已保存，不会读取回复。";
+    await exclusive(async () => {
+      showStatus("content-result", "正在保存…");
+      try {
+        const result = await request("notify.content", { content });
+        if (result?.ok !== true) {
+          showStatus("content-result", text(result?.error) || "内容设置未保存，请检查后重试。", "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (!sameContent(snapshot.content, content)) {
+          showStatus("content-result", "内容设置未能确认生效，请检查后重试。", "error");
+          return;
+        }
+        showStatus("content-result", savedText, "ok");
+      } catch {
+        showStatus("content-result", "内容设置未能确认保存，请检查后重试。", "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+          if (sameContent(snapshot.content, content)) showStatus("content-result", savedText, "ok");
+        } catch {
+          // 无法重新读取时，保留草稿和最后一次已知状态。
+        }
+      }
+    });
+    $("content-result").focus();
+  });
+
   function draftChanged() {
     if (!snapshot) return;
     clearInvalid();
@@ -672,14 +843,17 @@
     $("style-kind").value = event.target.value;
     $("preview-kind").value = event.target.value;
     clearPreview();
+    updateControls();
     queueSample(0);
   }
   $("preview-kind").addEventListener("change", kindChanged);
   $("style-kind").addEventListener("change", kindChanged);
-  $("style-missing").addEventListener("change", () => {
-    clearPreview();
-    queueSample(0);
-  });
+  for (const id of ["style-missing", "style-reply"]) {
+    $(id).addEventListener("change", () => {
+      clearPreview();
+      queueSample(0);
+    });
+  }
 
   function styleChanged(delay) {
     if (!snapshot) return;
@@ -701,10 +875,13 @@
     const source = snapshot.styles[$("style-preset").value];
     if (!source) return;
     $("style-title").value = source.title;
-    $("style-body").value = source.body;
+    const content = readContent();
+    const fields = readsReply(content) ? (content.mode === "excerpt"
+      ? ["{{reply}}"] : ["{{question}}", "{{summary}}"]) : [];
+    $("style-body").value = [...fields, source.body].join("\n");
     $("style-preset").value = "custom";
     styleChanged(0);
-    showStatus("style-result", "已复制为自定义，保存后生效。");
+    showStatus("style-result", "已复制基础模板，请预览并按需调整字段。保存后生效。");
     $("style-title").focus();
   }
 
@@ -736,8 +913,8 @@
     $("style-show-title").checked = true;
     styleChanged(0);
     showStatus("style-result", isStyleDirty()
-      ? "已还原为状态优先，保存后生效。自定义内容仍保留。"
-      : "已还原为状态优先。");
+      ? "已还原为状态/待办优先，保存后生效。自定义内容仍保留。"
+      : "已还原为状态/待办优先。");
     $("style-preset").focus();
   });
 
@@ -860,12 +1037,19 @@
   $("preview").addEventListener("click", () => {
     if (busy || !snapshot) return;
     clearPreview();
+    const content = readContent();
+    if (Number.isNaN(content.maxChars)) {
+      showStatus("preview-result", CHARS_ERROR, "error");
+      return;
+    }
     const params = {
       preset: $("preset").value,
       template: draftTemplate(),
       kind: $("preview-kind").value,
       style: previewStyle(),
       missing: $("style-missing").checked,
+      content,
+      replyExample: $("style-reply").value,
     };
     exclusive(async () => {
       showStatus("preview-result", "正在生成…");

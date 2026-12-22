@@ -1,10 +1,12 @@
+import { REPLY_FIELDS } from './reply-fields.mjs';
+
 const MAX_TEMPLATE_BYTES = 16 * 1024;
 const MAX_RESULT_BYTES = 28 * 1024;
 const MAX_DEPTH = 16;
 
 const STRING_VARS = ['title', 'body', 'type', 'workspace', 'event', 'time',
   'session', 'code', 'agent', 'status', 'detail', 'icon'];
-const VAR_NAMES = new Set([...STRING_VARS, 'duration', 'color']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'color']);
 const COLORS = new Set(['green', 'red', 'orange', 'blue']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -30,6 +32,10 @@ function checkVars(input) {
   for (const name of STRING_VARS) {
     if (typeof vars.get(name) !== 'string') fail('变量无效');
   }
+  for (const name of REPLY_FIELDS) {
+    if (!Object.hasOwn(input, name)) vars.set(name, '');
+    if (typeof vars.get(name) !== 'string') fail('变量无效');
+  }
   const duration = vars.get('duration');
   if (duration !== null && !(Number.isSafeInteger(duration) && duration >= 0)) fail('变量无效');
   if (!COLORS.has(vars.get('color'))) fail('变量无效');
@@ -43,7 +49,7 @@ function nextSignificant(text, index) {
 
 // 单次从左到右扫描:替换值只写入输出,不会被再次扫描。
 function substitute(template, vars) {
-  const variable = /\{\{([a-z]+)\}\}/y;
+  const variable = /\{\{(replyStatus|[a-z]+)\}\}/y;
   const unicodeEscape = /\\u[0-9a-fA-F]{4}/y;
   let output = '';
   let insertedBytes = 0;

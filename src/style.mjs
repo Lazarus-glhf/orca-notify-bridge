@@ -1,3 +1,5 @@
+import { REPLY_FIELDS } from './reply-fields.mjs';
+
 const MAX_TITLE = 120;
 const MAX_BODY = 1000;
 const MAX_VALUE = 200;
@@ -10,7 +12,7 @@ const STRING_VARS = [
   'workspace', 'agent', 'session', 'code', 'status', 'icon',
   'detail', 'time', 'event', 'type', 'color',
 ];
-const VAR_NAMES = new Set([...STRING_VARS, 'duration']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration']);
 
 const template = (title, ...lines) => Object.freeze({ title, body: lines.join('\n') });
 
@@ -74,7 +76,7 @@ function checkUnsafe(text) {
 
 // 单次从左到右替换，变量值不会被再次扫描。
 function substitute(source, valueOf) {
-  return source.replace(/\{\{([a-z]+)\}\}|[{}]/g, (_, name) => {
+  return source.replace(/\{\{(replyStatus|[a-z]+)\}\}|[{}]/g, (_, name) => {
     if (name === undefined) fail('变量格式错误');
     if (!VAR_NAMES.has(name)) fail('未知变量');
     return valueOf(name);
@@ -136,6 +138,12 @@ function readVars(input) {
       fail('变量无效');
     }
   }
+  for (const name of REPLY_FIELDS) {
+    if (!values.has(name)) values.set(name, '');
+    const value = values.get(name);
+    if (typeof value !== 'string' || tooLong(value, 1000) || CONTROL.test(value)) fail('变量无效');
+    checkUnsafe(value);
+  }
   const duration = values.get('duration');
   if (duration !== null && !(Number.isSafeInteger(duration) && duration >= 0)) fail('变量无效');
   values.set('duration', duration === null ? '' : String(duration));
@@ -152,15 +160,84 @@ function sign(body) {
   }
 }
 
-/** showTitle 不影响渲染，vars.session 由调用方按开关降级。 */
-export function renderStyle(style, vars) {
-  const normalized = normalizeStyle(style);
-  const source = normalized.preset === 'custom' ? normalized : STYLES[normalized.preset];
-  const values = readVars(vars);
-  const valueOf = (name) => values.get(name);
+const join = (parts, separator = ' · ') => parts.filter(Boolean).join(separator);
 
-  const title = substitute(source.title, valueOf).trim();
-  const body = sign(substitute(source.body, valueOf));
+// 内置样式合并问题和结论时共用字数预算。自定义模板自行选择字段。
+function replyLines(v, content) {
+  const lines = [];
+  let left = content.maxChars;
+  function append(text) {
+    if (!text || left < 2) return;
+    const chars = [...text];
+    lines.push(chars.length > left ? chars.slice(0, left - 1).join('') + '…' : text);
+    left -= chars.length;
+  }
+  if (content.mode === 'excerpt') append(v.reply);
+  else {
+    // 短通知先保住问题和结论，再给较长的选项留空间。
+    const question = v.question.replace(/^(?:需要|请)你确认[：:]\s*(?=\S)/u, '');
+    const end = question.search(/[？?]/u);
+    const ask = end < 0 ? question : question.slice(0, end + 1);
+    const branches = end < 0 ? '' : question.slice(end + 1).trim();
+    const summary = v.summary || (question ? '' : v.reply);
+    append(ask);
+    if (branches && (!summary || [...(branches + summary)].length <= left)) append(branches);
+    append(summary);
+  }
+  return lines;
+}
+
+function builtIn(preset, v, content) {
+  const workspace = content.showWorkspace && v.workspace;
+  const agent = content.showAgent && v.agent;
+  const code = content.showCode && v.code;
+  const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
+  const specific = !same(v.session, v.agent) && !same(v.session, v.workspace);
+  const subject = (specific && v.session) || v.topic || (same(v.session, workspace) && workspace) || agent || workspace;
+  const status = `${v.icon} ${v.replyStatus || (v.event === 'completed' ? '本轮已结束' : v.status)}`;
+  const details = replyLines(v, content);
+  if (v.event === 'attention') details.push(v.detail);
+  const elapsed = content.showDuration && (v.duration !== null ? `观察 ${v.duration} 秒`
+    : v.event !== 'attention' && v.detail);
+  const time = content.showTime && `北京时间 ${v.time}`;
+  const project = !same(workspace, subject) && workspace;
+  const provider = !same(agent, subject) && !same(agent, workspace) && agent;
+  const footer = join([project, provider, elapsed]);
+  let title, body;
+  switch (preset) {
+    case 'compact':
+      title = join([join([project, subject, code], ' / '), status], ' ');
+      body = [join([...details, provider, elapsed, time])];
+      break;
+    case 'detail':
+      title = join([status, join([workspace, code])], '｜');
+      body = [...details, !same(workspace, subject) && subject && `会话：${subject}`,
+        provider && `Agent：${provider}`, elapsed, time];
+      break;
+    case 'session':
+      title = join([join([subject, code && `#${code}`], ' '), status]);
+      body = [...details, footer, time];
+      break;
+    default:
+      title = join([status, join([subject, code])], '｜');
+      body = [...details, footer, time];
+  }
+  return { title, body: join(body, '\n') || '请回到 Orca 查看本轮记录' };
+}
+
+export function renderStyle(style, vars, content) {
+  const normalized = normalizeStyle(style);
+  const values = readVars(vars);
+  let title, body;
+  if (content && normalized.preset !== 'custom') {
+    ({ title, body } = builtIn(normalized.preset, vars, content));
+  } else {
+    const source = normalized.preset === 'custom' ? normalized : STYLES[normalized.preset];
+    const valueOf = (name) => values.get(name);
+    title = substitute(source.title, valueOf).trim();
+    body = substitute(source.body, valueOf);
+  }
+  body = sign(body);
   if (!title) fail('标题不能为空');
   if (tooLong(title, MAX_TITLE_OUTPUT) || tooLong(body, MAX_BODY_OUTPUT)) fail('通知内容过长');
   // 对成品再查一次，防止模板与变量拼出禁用内容。
