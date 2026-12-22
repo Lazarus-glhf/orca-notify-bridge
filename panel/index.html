@@ -19,7 +19,31 @@
 
     <p id="message" class="status" role="status"></p>
     <button id="retry" type="button" hidden>重新读取</button>
-    <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，不会发送通知。</p>
+    <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”。</p>
+
+    <section id="policy" aria-labelledby="policy-title">
+      <div class="section-head">
+        <h2 id="policy-title">发送策略</h2>
+        <span id="policy-state" class="badge">—</span>
+      </div>
+      <select id="policy-mode" class="spaced" aria-labelledby="policy-title" aria-describedby="policy-hint" disabled>
+        <option value="orca">Orca 不活跃时发送（默认）</option>
+        <option value="system">操作系统不活跃时发送</option>
+        <option value="always">永远发送</option>
+        <option value="never">永远不发送</option>
+      </select>
+      <label id="policy-orca-field" class="row spaced" hidden><span>Orca 不活跃（分钟）</span><input id="policy-orca" class="minutes" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-describedby="policy-hint policy-result" disabled></label>
+      <label id="policy-system-field" class="row spaced" hidden><span>系统不活跃（分钟）</span><input id="policy-system" class="minutes" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-describedby="policy-hint policy-result" disabled></label>
+      <p id="policy-hint" class="muted spaced"></p>
+      <p class="muted spaced">总开关和通知类型仍然有效。</p>
+
+      <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
+      <div class="actions">
+        <button id="policy-save" class="primary" type="button" disabled>保存策略</button>
+        <button id="policy-discard" type="button" hidden>放弃修改</button>
+      </div>
+      <p id="policy-result" class="status" role="status" tabindex="-1"></p>
+    </section>
 
     <section aria-labelledby="state-title">
       <h2 id="state-title">状态</h2>
@@ -206,13 +230,6 @@
       </div>
       <p id="preview-result" class="status" role="status"></p>
       <pre id="preview-body" tabindex="0" role="region" aria-label="预览内容" hidden></pre>
-    </section>
-
-    <section aria-labelledby="check-title">
-      <h2 id="check-title">后台检测</h2>
-      <p class="muted">仅当 Windows 上的 Orca 处于后台时发送。点击后请在 3 秒内切到其他窗口，稍后回来看结果。检测不会发送消息。</p>
-      <button id="check" class="spaced" type="button" disabled>开始检测</button>
-      <p id="check-result" class="status" role="status"></p>
     </section>
   </main>
 </body>

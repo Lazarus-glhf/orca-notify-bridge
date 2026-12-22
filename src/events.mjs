@@ -79,6 +79,7 @@ function onWorking(rec, event, onExpire) {
     onExpire?.(rec.round);
   } else if (rec.phase !== 'working') {
     if (!isFresh(rec, event)) return null;
+    if (rec.round) onExpire?.(rec.round); // 确认是新一轮，上一轮的提醒已过时
     rec.start = event.at;
     lastRound += 1;
     rec.round = lastRound;
@@ -142,7 +143,8 @@ function step(rec, event, onExpire) {
  * 创建事件跟踪器。返回的 track(payload) 同步返回 null 或 {kind, seconds}，
  * kind 为 attention | success | failure | cancelled | neutral。
  * 结果另带不可枚举的 id（数字），同一轮内不变。
- * 恢复 working 或 superseded 没有输出，但会以轮次 id 同步调用 onExpire，表示该轮旧提醒已过时。
+ * 恢复 working、superseded、同一会话开始新一轮或记录被淘汰时，会以旧提醒所属的轮次 id
+ * 同步调用 onExpire，表示该轮旧提醒已过时；同一 id 可能重复通知。
  */
 export function createTracker({ maxEntries = DEFAULT_MAX_ENTRIES, onExpire } = {}) {
   /** Map 的插入顺序即最近使用顺序，最旧的在前。 */
@@ -159,7 +161,9 @@ export function createTracker({ maxEntries = DEFAULT_MAX_ENTRIES, onExpire } = {
           break;
         }
       }
+      const { round } = records.get(victim);
       records.delete(victim);
+      if (round) onExpire?.(round); // 不再跟踪的轮次不留待发提醒，使其数量有界
     }
   }
 
@@ -184,6 +188,7 @@ export function createTracker({ maxEntries = DEFAULT_MAX_ENTRIES, onExpire } = {
     }
     if (anon && isActive(anon) && !isActive(own) && isFresh(own, event)) {
       records.delete(anonKey);
+      if (own.round) onExpire?.(own.round); // 匿名开始的新一轮确认属于本会话
       own.phase = anon.phase;
       own.start = anon.start;
       own.round = anon.round;
