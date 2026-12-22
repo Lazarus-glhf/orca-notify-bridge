@@ -6,6 +6,7 @@ const VARS = Object.freeze({
   title: '任务完成',
   body: '**构建** 通过',
   type: 'success',
+  session: '订单导出', code: '7A3F', agent: 'Claude', status: '正常结束', detail: '观察 42 秒', icon: '✅',
   workspace: 'demo',
   event: 'done',
   duration: 42,

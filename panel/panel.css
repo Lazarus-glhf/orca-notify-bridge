@@ -97,7 +97,18 @@ dd { overflow-wrap: anywhere; white-space: pre-wrap; }
 
 .field-label { display: block; margin: 10px 0 4px; font-size: 12px; }
 
-input[type="password"], select, textarea {
+.field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 4px;
+  font-size: 12px;
+}
+
+.field-head .muted { font-variant-numeric: tabular-nums; }
+
+input[type="password"], input[type="text"], select, textarea {
   display: block;
   width: 100%;
   min-width: 0;
@@ -119,7 +130,38 @@ textarea {
 }
 
 [aria-invalid="true"] { border-color: var(--danger) !important; }
-input + .muted, textarea + .muted { margin-top: 4px; }
+input + .muted, textarea + .muted, select + .muted { margin-top: 4px; }
+
+/* 通知示例卡片，色条颜色由脚本写入 --sample-color */
+.sample {
+  position: relative;
+  margin-top: 8px;
+  padding: 10px 10px 10px 16px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.sample::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 4px;
+  background: var(--sample-color, var(--control));
+  forced-color-adjust: none;
+}
+
+.sample[data-outdated="true"] { opacity: .5; }
+.sample-title { font-weight: 600; }
+.sample-body { margin-top: 2px; font-size: 12px; white-space: pre-wrap; }
+.sample-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 8px; }
+.sample-bar select { flex: 1 1 100px; width: auto; }
+
+.check { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.check input { margin: 0; accent-color: var(--primary); }
+.check:has(:disabled) { cursor: default; }
 
 details { margin-top: 8px; font-size: 12px; }
 summary { width: fit-content; color: var(--muted); cursor: pointer; }
