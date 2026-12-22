@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { DEFAULT_CONTENT } from '../src/content.mjs';
 import { DEFAULT_STYLE, STYLES } from '../src/style.mjs';
 import { createTracker } from '../src/events.mjs';
 import { normalizeTarget, sendCard } from '../src/transport.mjs';
@@ -24,6 +25,8 @@ const SYSTEM = { ...DEFAULT_POLICY, mode: 'system' };
 const ALWAYS = { ...DEFAULT_POLICY, mode: 'always' };
 const NEVER = { ...DEFAULT_POLICY, mode: 'never' };
 const LIMIT = 180_000;
+const SUMMARY = { ...DEFAULT_CONTENT, enabled: true };
+const REPLY = '仅供测试的回复内容-7788';
 
 const flush = () => new Promise((resolve) => { setImmediate(resolve); });
 
@@ -88,9 +91,9 @@ function fakeMonitor() {
   };
 }
 
-function fakeOrca({ config, target, policy } = {}) {
+function fakeOrca({ config, target, policy, content } = {}) {
   const orca = {
-    stored: new Map(Object.entries({ config, policy }).filter(([, value]) => value)),
+    stored: new Map(Object.entries({ config, policy, content }).filter(([, value]) => value)),
     secret: new Map(target ? [['target', JSON.stringify(target)]] : []),
     handlers: new Map(),
     posts: [],
@@ -128,12 +131,22 @@ function fakeOrca({ config, target, policy } = {}) {
 }
 
 /** 默认用 always 策略，便于直接检查发送内容。 */
-async function setup({ config = ALL_ON, target = TARGET, policy = ALWAYS, ...deps } = {}) {
-  const orca = fakeOrca({ config, target, policy });
+async function setup({
+  config = ALL_ON, target = TARGET, policy = ALWAYS, content, readReply = async () => '', ...deps
+} = {}) {
+  const orca = fakeOrca({ config, target, policy, content });
   const requests = [];
+  const reads = [];
   const clock = fakeClock();
   const monitor = fakeMonitor();
-  const shared = { startMonitor: monitor.startMonitor, now: clock.now, timers: clock.timers };
+  const shared = {
+    startMonitor: monitor.startMonitor, now: clock.now, timers: clock.timers,
+    // 始终注入，测试绝不会调用真实 CLI。
+    readReply: (payload, signal) => {
+      reads.push({ payload, signal });
+      return readReply(payload, signal);
+    },
+  };
   const worker = createWorker(orca, {
     renderCard: (input) => input,
     ...shared,
@@ -148,6 +161,7 @@ async function setup({ config = ALL_ON, target = TARGET, policy = ALWAYS, ...dep
     orca,
     worker,
     requests,
+    reads,
     clock,
     monitor,
     shared,
@@ -171,7 +185,7 @@ test('默认配置、快照与状态栏', async () => {
   assert.ok(snapshot.example.includes('{{body}}'));
   assert.deepEqual(snapshot, {
     target: { preset: 'apprise', host: '', template: '' }, example: snapshot.example,
-    style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY,
+    style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
   });
   const [name, params] = orca.calls.at(-1);
@@ -345,6 +359,7 @@ test('一次标题查询未完成不阻塞其他事件', async () => {
 test('等待期间关闭、改配置、清除、改样式、改策略或停止都会取消', async () => {
   const actions = [
     ({ orca }) => orca.request('notify.style', { style: DEFAULT_STYLE }),
+    ({ orca }) => orca.request('notify.content', { content: SUMMARY }),
     ({ policy }) => policy({ ...ORCA, orcaMinutes: 1 }),
     ({ policy }) => policy(SYSTEM),
     ({ policy }) => policy(ALWAYS),
@@ -443,7 +458,7 @@ test('关闭会中止进行中的请求', async () => {
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 8);
+  assert.equal(orca.handlers.size, 9);
   assert.equal(orca.handlers.has('notify.check'), false);
   assert.deepEqual(monitor.active(), ['orca']);
   worker.stop();
@@ -454,7 +469,7 @@ test('停止后释放全部注册和监视器', async () => {
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 8);
+  assert.equal(orca.handlers.size, 9);
   await deactivate();
   assert.equal(orca.handlers.size, 0);
   await deactivate();
@@ -476,10 +491,12 @@ test('请求字段与认证（使用真实 renderCard）', async () => {
   assert.equal(headers.get('Content-Type'), 'application/json');
   const card = JSON.parse(init.body);
   assert.match(card.title, /Alpha/);
-  assert.match(card.body, /^Alpha · Orca\n观察 1 秒\n北京时间 .* · Notify$/);
+  assert.match(`${card.title}\n${card.body}`, /本轮已结束/);
+  assert.doesNotMatch(card.body, /观察 1 秒/);
+  assert.match(card.body, /北京时间 .* · Notify$/);
   assert.equal(card.tag, 'mobile');
   assert.equal(card.format, 'markdown');
-  assert.equal(card.type, 'success');
+  assert.equal(card.type, 'info');
   assert.equal(await last(), '已发送（正常结束）');
 });
 
@@ -987,6 +1004,323 @@ test('同一会话只保留最新待发，不同会话和窗格互不影响', as
   await sample(LIMIT);
   const sent = cards().map(({ kind, seconds }) => `${kind} ${seconds}`).sort();
   assert.deepEqual(sent, ['failure 3', 'success 10', 'success 11', 'success 12']);
+});
+
+// ---- 回复摘要 ----
+
+test('摘要设置：旧版、损坏或读取失败都回退关闭，不读回复但照常通知', async () => {
+  const cases = [
+    [undefined, false],
+    [{ enabled: true }, false],
+    [{ ...SUMMARY, maxChars: '300' }, false],
+    [SUMMARY, true],
+  ];
+  for (const [content, broken] of cases) {
+    const { orca, worker, shared, reads } = await setup({ content });
+    if (broken) {
+      worker.stop();
+      const { get } = orca.storage;
+      orca.storage.get = async (key) => {
+        if (key === 'content') throw new Error(PASSWORD);
+        return get(key);
+      };
+      await createWorker(orca, { ...shared, fetch: async () => new Response() }).start();
+    }
+    const snapshot = await orca.request('notify.snapshot');
+    assert.deepEqual(snapshot.content, DEFAULT_CONTENT);
+    assert.deepEqual(snapshot.config, ALL_ON);
+    assert.deepEqual(snapshot.policy, ALWAYS);
+    assert.deepEqual(snapshot.style, DEFAULT_STYLE);
+    assert.equal(snapshot.configured, true);
+    assert.deepEqual(orca.stored.get('content'), content); // 不改写已存内容
+    finish(orca);
+    await flush();
+    assert.equal(reads.length, 0);
+    assert.equal((await orca.request('notify.snapshot')).last, '已发送（正常结束）');
+  }
+});
+
+test('摘要设置独立保存，不影响其他设置，重启后保留', async () => {
+  const { orca, worker, shared } = await setup();
+  const before = await orca.request('notify.snapshot');
+  const stored = structuredClone([...orca.stored]);
+  const secret = orca.secret.get('target');
+
+  const saved = await orca.request('notify.content', { content: SUMMARY });
+  assert.equal(saved.ok, true);
+  assert.deepEqual(saved.snapshot, { ...before, content: SUMMARY });
+  assert.deepEqual(orca.posts.at(-1), ['notify.changed', saved.snapshot]);
+  assert.deepEqual([...orca.stored].filter(([key]) => key !== 'content'), stored);
+  assert.deepEqual(orca.stored.get('content'), SUMMARY);
+  assert.equal(orca.secret.get('target'), secret);
+
+  // 保存其他设置同样不影响摘要设置。
+  await orca.request('notify.policy', { policy: SYSTEM });
+  await orca.request('notify.style', { style: DEFAULT_STYLE });
+  await orca.request('notify.configure', { config: ALL_ON });
+  worker.stop();
+  const again = createWorker(orca, shared);
+  await again.start();
+  assert.deepEqual((await orca.request('notify.snapshot')).content, SUMMARY);
+  again.stop();
+});
+
+test('无效摘要设置或保存失败：返回错误，原设置和待发通知按约定处理', async () => {
+  const { orca, clock } = await setup({ policy: ORCA, content: SUMMARY });
+  finish(orca);
+  const { showCode, ...partial } = SUMMARY;
+  for (const params of [undefined, {}, { content: null }, { content: partial },
+    { content: { ...SUMMARY, enabled: 'yes' } }, { content: { ...SUMMARY, mode: 'bad' } },
+    { content: { ...SUMMARY, extra: 1 } }]) {
+    const result = await orca.request('notify.content', params);
+    assert.equal(result.ok, false);
+    assert.equal(typeof result.error, 'string');
+  }
+  assert.equal(clock.pending.size, 1); // 校验失败不影响待发通知
+
+  orca.storage.set = async () => { throw new Error(PASSWORD); };
+  assert.deepEqual(await orca.request('notify.content', { content: DEFAULT_CONTENT }),
+    { ok: false, error: '保存回复摘要设置失败' });
+  assert.equal(clock.pending.size, 0);
+  const snapshot = await orca.request('notify.snapshot');
+  assert.deepEqual(snapshot.content, SUMMARY);
+  assert.deepEqual(snapshot.config, ALL_ON);
+});
+
+test('保存摘要设置期间拒绝并发写入，期间停止则返回失败', async () => {
+  const { orca, policy, worker } = await setup();
+  const gate = deferred();
+  orca.storage.set = () => gate.promise;
+  const save = orca.handlers.get('notify.content');
+  const saving = save({ content: SUMMARY });
+  assert.deepEqual(await save({ content: SUMMARY }), { ok: false, error: '请稍后重试' });
+  assert.equal((await policy(SYSTEM)).ok, false);
+  worker.stop();
+  gate.resolve();
+  assert.equal((await saving).ok, false);
+});
+
+test('正常结束时读取一次回复，连同样式和摘要设置交给渲染', async () => {
+  const rendered = [];
+  const { orca, reads, cards } = await setup({
+    content: SUMMARY,
+    readReply: async () => REPLY,
+    renderCard: (...args) => { rendered.push(args); return args[0]; },
+  });
+  finish(orca);
+  await flush();
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].payload.receivedAt, T0 + 1000);
+  assert.equal(reads[0].payload.sessionId, 's1');
+  assert.equal(reads[0].payload.paneKey, 'p');
+  assert.equal(cards()[0].replyText, REPLY);
+  assert.deepEqual(rendered[0].slice(1), [TARGET, DEFAULT_STYLE, SUMMARY]);
+});
+
+test('任一条件不满足都不读取回复', async () => {
+  const success = ev('done', 1, { outcome: 'success' });
+  const cases = [
+    [{ content: DEFAULT_CONTENT }, success, 1],
+    [{ content: { ...SUMMARY, showSummary: false } }, success, 1],
+    [{ policy: NEVER }, success, 0],
+    [{ config: { ...ALL_ON, success: false } }, success, 0],
+    [{ config: { ...ALL_ON, enabled: false } }, success, 0],
+    [{}, ev('waiting', 1), 1],
+    [{}, ev('done', 1, { outcome: 'failure' }), 1],
+    [{}, ev('done', 1, { outcome: 'cancellation' }), 1],
+    [{}, ev('done', 1), 1],
+  ];
+  for (const [options, event, sent] of cases) {
+    const { orca, reads, cards } = await setup({
+      content: SUMMARY, readReply: async () => REPLY, ...options,
+    });
+    orca.emit(ev('working', 0));
+    orca.emit(event);
+    await flush();
+    assert.equal(reads.length, 0);
+    assert.equal(cards().length, sent);
+    assert.equal(cards().some((card) => 'replyText' in card), false);
+  }
+});
+
+test('读取回复失败、为空或类型不对时，按无回复照常发送', async () => {
+  const readers = [
+    () => { throw new Error(REPLY); },
+    async () => { throw new Error(REPLY); },
+    async () => '',
+    async () => ' \n ',
+    async () => undefined,
+    async () => ({ text: REPLY }),
+  ];
+  for (const readReply of readers) {
+    const { orca, cards, last } = await setup({ content: SUMMARY, readReply });
+    finish(orca);
+    await flush();
+    assert.equal(cards().length, 1);
+    assert.equal('replyText' in cards()[0], false);
+    assert.equal(await last(), '已发送（正常结束）');
+  }
+});
+
+test('读取回复一直不返回时，超时中止并按无回复发送', async () => {
+  const { orca, cards, reads, clock } = await setup({
+    content: SUMMARY, readReply: () => new Promise(() => {}),
+  });
+  finish(orca);
+  await flush();
+  assert.equal(cards().length, 0);
+  clock.advance(10_000);
+  await flush();
+  assert.equal(reads[0].signal.aborted, true);
+  assert.equal(cards().length, 1);
+  assert.equal('replyText' in cards()[0], false);
+  assert.equal(clock.pending.size, 0);
+});
+
+test('延迟等待期间不读取回复，满足条件后只读一次，发送前重新确认', async () => {
+  const gate = deferred();
+  const { orca, cards, reads, sample, clock } = await setup({
+    policy: ORCA, content: SUMMARY, readReply: () => gate.promise,
+  });
+  finish(orca);
+  await sample(LIMIT - 1);
+  assert.equal(reads.length, 0);
+  await sample(LIMIT);
+  assert.equal(reads.length, 1);
+
+  clock.advance(3001); // 采样已陈旧
+  gate.resolve(REPLY);
+  await flush();
+  assert.equal(cards().length, 0);
+  await sample(LIMIT + 4000);
+  assert.deepEqual(cards().map((card) => card.replyText), [REPLY]);
+  assert.equal(reads.length, 1);
+});
+
+test('等待期间取消则完全不读取；读取期间取消或过时则中止且不发送', async () => {
+  const actions = [
+    ({ sample }) => sample(0, 2000),
+    ({ orca }) => orca.emit(ev('working', 2)),
+    ({ orca }) => orca.toggle(),
+    ({ policy }) => policy(NEVER),
+    ({ orca }) => orca.request('notify.content', { content: DEFAULT_CONTENT }),
+    ({ worker }) => worker.stop(),
+  ];
+  for (const action of actions) {
+    for (const reading of [false, true]) {
+      const gate = deferred();
+      const context = await setup({
+        policy: ORCA, content: SUMMARY, readReply: () => gate.promise,
+      });
+      finish(context.orca);
+      if (reading) await context.sample(LIMIT);
+      await action(context);
+      gate.resolve(REPLY);
+      await context.sample(LIMIT + 5000);
+      assert.equal(context.reads.length, reading ? 1 : 0);
+      if (reading) assert.equal(context.reads[0].signal.aborted, true);
+      assert.equal(context.requests.length, 0);
+      context.worker.stop();
+    }
+  }
+});
+
+test('保存摘要设置会中止进行中的请求', async () => {
+  const { orca, requests } = await setup({
+    fetch: (url, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    }),
+  });
+  finish(orca);
+  await flush();
+  assert.equal(requests[0].init.signal.aborted, false);
+  assert.equal((await orca.request('notify.content', { content: SUMMARY })).ok, true);
+  assert.equal(requests[0].init.signal.aborted, true);
+});
+
+test('多个会话的回复乱序返回也不会串', async () => {
+  const gates = { s1: deferred(), s2: deferred() };
+  const { orca, cards } = await setup({
+    content: SUMMARY, readReply: ({ sessionId }) => gates[sessionId].promise,
+  });
+  for (const [sessionId, seconds] of [['s1', 1], ['s2', 2]]) {
+    orca.emit(ev('working', 0, { sessionId }));
+    orca.emit(ev('done', seconds, { outcome: 'success', sessionId }));
+  }
+  gates.s2.resolve('回复二');
+  await flush();
+  gates.s1.resolve('回复一');
+  await flush();
+  assert.deepEqual(cards().map(({ seconds, replyText }) => [seconds, replyText]),
+    [[2, '回复二'], [1, '回复一']]);
+});
+
+test('回复只出现在发送内容中，不进入快照、消息、存储、日志和宿主调用', async (t) => {
+  const logs = [];
+  for (const method of ['log', 'info', 'warn', 'error', 'debug']) {
+    t.mock.method(console, method, (...args) => logs.push(args));
+  }
+  const cases = [
+    [{}, 1],
+    [{ fetch: async () => { throw new Error(REPLY); } }, 1],
+    [{ renderCard: ({ replyText }) => { throw new Error(replyText); } }, 0],
+  ];
+  for (const [deps, sent] of cases) {
+    const { orca, reads, requests } = await setup({
+      content: SUMMARY, readReply: async () => REPLY, ...deps,
+    });
+    finish(orca);
+    await flush();
+    assert.equal(reads.length, 1);
+    assert.equal(requests.length, sent);
+    for (const { init } of requests) assert.ok(init.body.includes(REPLY));
+    const visible = JSON.stringify([
+      await orca.request('notify.snapshot'), orca.posts, orca.calls,
+      [...orca.stored], [...orca.secret], logs,
+    ]);
+    assert.equal(visible.includes(REPLY), false);
+  }
+});
+
+test('五种回复示例离线渲染，不读真实回复、不联网、不保存', async () => {
+  const { orca, reads, requests } = await setup();
+  const stored = structuredClone([...orca.stored]);
+  const show = async (replyExample, content = SUMMARY) => {
+    const params = { kind: 'success', content, replyExample };
+    const sampled = await orca.request('notify.sample', params);
+    const preview = await orca.request('notify.preview', { ...params, preset: 'apprise' });
+    assert.equal(sampled.ok, true, replyExample);
+    assert.equal(preview.ok, true, replyExample);
+    const card = JSON.parse(preview.body);
+    assert.deepEqual([card.title, card.body], [sampled.title, sampled.body]);
+    return `${sampled.title}\n${sampled.body}`;
+  };
+  const question = await show('question');
+  const missing = await show('missing');
+  assert.match(question, /联机关卡/);
+  assert.match(await show('completed'), /订单导出功能已完成/);
+  assert.match(await show('replied'), /只影响新建的会话/);
+  assert.match(missing, /本轮已结束/);
+  assert.doesNotMatch(await show('sensitive'), /EXAMPLE_ONLY/);
+  assert.equal(await show(undefined), question); // 默认 question
+  // 关闭摘要时示例回复不起作用。
+  assert.equal(await show('question', DEFAULT_CONTENT), await show('missing', DEFAULT_CONTENT));
+
+  for (const params of [{ replyExample: 'bad' }, { replyExample: 'constructor' },
+    { content: { enabled: true } }]) {
+    for (const name of ['notify.sample', 'notify.preview']) {
+      const result = await orca.request(name, { kind: 'success', preset: 'apprise', ...params });
+      assert.equal(result.ok, false);
+    }
+  }
+  assert.deepEqual([...orca.stored], stored);
+  assert.equal(reads.length, 0);
+  assert.equal(requests.length, 0);
+
+  // 省略 content 时使用已保存的设置。
+  await orca.request('notify.content', { content: SUMMARY });
+  const { title, body } = await orca.request('notify.sample', { kind: 'success' });
+  assert.equal(`${title}\n${body}`, question);
 });
 
 test('等待后发送失败也只发一次，不自动重发', async () => {

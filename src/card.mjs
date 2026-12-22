@@ -1,3 +1,4 @@
+import { DEFAULT_CONTENT, analyzeReply } from './content.mjs';
 import { DEFAULT_STYLE, renderStyle } from './style.mjs';
 import { renderPayload } from './template.mjs';
 
@@ -54,7 +55,8 @@ const AGENTS = new Map(Object.entries({
   hermes: 'Hermes', cursor: 'Cursor', copilot: 'Copilot', kimi: 'Kimi',
 }));
 
-export function variables({ workspace, kind, seconds, now, session, agent, code } = {}, style = DEFAULT_STYLE) {
+export function variables({ workspace, kind, seconds, now, session, agent, code, replyText } = {},
+  style = DEFAULT_STYLE, content = DEFAULT_CONTENT) {
   const meta = KINDS.get(kind);
   if (!meta) throw new TypeError('不支持的通知类型');
   const name = safeWorkspace(workspace);
@@ -62,18 +64,33 @@ export function variables({ workspace, kind, seconds, now, session, agent, code 
   const duration = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : null;
   const provider = typeof agent === 'string' && /^[a-z0-9][a-z0-9 ._-]{0,23}$/i.test(agent) && !/www\./i.test(agent)
     ? AGENTS.get(agent.toLowerCase()) ?? agent : '';
+  const fields = analyzeReply(replyText, content, kind);
+  fields.topic = style.showTitle ? safeTitle(fields.topic) : '';
+  // 保留原始事件与状态，颜色和图标只反映本次卡片的展示状态。
+  let { icon, type } = meta;
+  if (kind === 'success') {
+    if (fields.replyStatus === '待你确认') [icon, type] = ['❓', 'warning'];
+    else if (fields.replyStatus === '已回复') [icon, type] = ['💬', 'info'];
+    else if (!fields.replyStatus && style.preset !== 'custom') [icon, type] = ['ℹ️', 'info'];
+  }
   const vars = {
-    ...meta, workspace: name, time, duration,
+    ...meta, ...fields, icon, type, workspace: name, time, duration,
     session: (style.showTitle && safeTitle(session)) || provider || name,
     code: typeof code === 'string' && /^[A-F0-9]{4}$/.test(code) ? code : '----',
     agent: provider || 'Orca',
     detail: kind === 'attention' ? '请回到 Orca 继续' : observation(duration),
     event: kind === 'success' ? 'completed' : kind,
-    color: colors[meta.type],
+    color: colors[type],
   };
-  return { ...vars, ...renderStyle(style, vars) };
+  return { ...vars, ...renderStyle(style, vars, content) };
 }
 
-export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE) {
-  return renderPayload(options, variables(input, style));
+export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE, content = DEFAULT_CONTENT) {
+  try {
+    return renderPayload(options, variables(input, style, content));
+  } catch (error) {
+    // 超长输出等渲染失败时只尝试无正文模板，尚未发出网络请求。
+    if (!input?.replyText) throw error;
+    return renderPayload(options, variables({ ...input, replyText: '' }, style, content));
+  }
 }

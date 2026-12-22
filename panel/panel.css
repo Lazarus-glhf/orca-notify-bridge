@@ -129,7 +129,7 @@ textarea {
   resize: vertical;
 }
 
-input.minutes { flex: none; width: 72px; font-variant-numeric: tabular-nums; }
+input.minutes, input.chars { flex: none; width: 72px; font-variant-numeric: tabular-nums; }
 
 [aria-invalid="true"] { border-color: var(--danger) !important; }
 input + .muted, textarea + .muted, select + .muted { margin-top: 4px; }

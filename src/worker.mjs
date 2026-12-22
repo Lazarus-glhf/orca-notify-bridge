@@ -1,10 +1,12 @@
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
+import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
 import {
   DEFAULT_POLICY, GRACE_MS, activeSince, describePolicy, idleLimit, isIdle, parseSample,
   requirePolicy, restorePolicy,
 } from './policy.mjs';
+import { readReply as defaultReadReply } from './reply-source.mjs';
 import { normalizeTarget, sendCard } from './transport.mjs';
 import { loadSalt, sessionContext } from './session.mjs';
 import { DEFAULT_STYLE, STYLES, normalizeStyle } from './style.mjs';
@@ -14,7 +16,10 @@ const CONFIG_KEY = 'config';
 const TARGET_KEY = 'target';
 const STYLE_KEY = 'style';
 const POLICY_KEY = 'policy';
+const CONTENT_KEY = 'content';
 const MAX_CLAIMED_ROUNDS = 5000;
+/** 读取回复的兜底时限，超时按无回复发送，不让通知一直卡住。 */
+const REPLY_TIMEOUT_MS = 10_000;
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -34,6 +39,21 @@ const LABELS = {
   neutral: '已结束',
 };
 
+/** 预览与保存校验用的模拟回复，全部为虚构内容。 */
+const REPLY_EXAMPLES = Object.freeze({
+  question: 'SweepTarget.h 只面向混合模式和单机。\n'
+    + '所以我的结论是：就代码审查而言，这两个文件可以先不改，但还没有编译和实测。\n\n'
+    + '需要你确认：这个清扫目标会不会用在普通联机关卡里？会的话，每个客户端会各自结算和销毁，'
+    + '需要先改设计；不会的话，就按现状继续。',
+  completed: '订单导出功能已完成，单元测试全部通过。',
+  replied: '这个开关只影响新建的会话，已有会话保持原来的设置。',
+  missing: '',
+  sensitive: '配置已更新：api_key=EXAMPLE_ONLY_NOT_A_REAL_KEY_000000',
+});
+
+/** 只有正常结束且开启了摘要的通知才需要回复。 */
+const wantsReply = (kind, content) => kind === 'success' && content.enabled && content.showSummary;
+
 function restoreConfig(stored) {
   return Object.fromEntries(CONFIG_KEYS.map((key) => [
     key, typeof stored?.[key] === 'boolean' ? stored[key] : DEFAULT_CONFIG[key],
@@ -52,6 +72,7 @@ export function createWorker(orca, {
   fetch = globalThis.fetch,
   startMonitor = defaultStartMonitor,
   renderCard = defaultRenderCard,
+  readReply = defaultReadReply,
   now = Date.now,
   timers = globalThis,
 } = {}) {
@@ -59,6 +80,7 @@ export function createWorker(orca, {
   let target = null;
   let style = DEFAULT_STYLE;
   let policy = { ...DEFAULT_POLICY };
+  let content = { ...DEFAULT_CONTENT, enabled: false };
   let monitor = null; // 仅启用、有目标且策略需要检测时存在
   let latest = null; // 当前监视器最近一次有效采样
   let salt;
@@ -72,6 +94,7 @@ export function createWorker(orca, {
   const disposables = [];
 
   const stopped = () => lifetime.signal.aborted;
+  const allowed = (kind) => config.enabled && config[kind] && policy.mode !== 'never';
 
   function snapshot() {
     return {
@@ -79,7 +102,7 @@ export function createWorker(orca, {
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '' },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
-      policy: { ...policy },
+      policy: { ...policy }, content: { ...content },
     };
   }
 
@@ -189,6 +212,27 @@ export function createWorker(orca, {
     }
   }
 
+  /** 读取失败、超时或取消都返回空文本；回复与底层错误均不记录。 */
+  async function fetchReply(payload, signal) {
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    const aborted = new Promise((resolve) => {
+      controller.signal.addEventListener('abort', () => resolve(''), { once: true });
+    });
+    signal.addEventListener('abort', cancel, { once: true });
+    const timer = timers.setTimeout(cancel, REPLY_TIMEOUT_MS);
+    timer?.unref?.();
+    try {
+      const text = await Promise.race([readReply(payload, controller.signal), aborted]);
+      return typeof text === 'string' && text.trim() ? text : '';
+    } catch {
+      return '';
+    } finally {
+      timers.clearTimeout(timer);
+      signal.removeEventListener('abort', cancel);
+    }
+  }
+
   async function deliver(job, { kind, seconds }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
@@ -196,23 +240,29 @@ export function createWorker(orca, {
     const destination = target;
     if (!destination) return;
 
-    // 满足条件后才查询标题；查询是异步的，之后须用当时的采样再确认一次。
+    // 满足条件后才查询标题和回复，各一次；查询是异步的，之后须用当时的采样再确认一次。
     let context = null;
+    let replyText = '';
     for (;;) {
       if (job.limit !== null && !isIdle(latest, job.at, job.limit, now())) {
         await new Promise((resolve) => { job.wake = resolve; });
       } else if (context) {
         break;
       } else {
-        context = await sessionContext(orca.host, payload, style.showTitle, salt, signal);
+        [context, replyText] = await Promise.all([
+          sessionContext(orca.host, payload, style.showTitle, salt, signal),
+          wantsReply(kind, content) ? fetchReply(payload, signal) : '',
+        ]);
       }
       if (signal.aborted) return;
     }
+    if (!allowed(kind)) return;
 
     let card;
     try {
       // 显示事件发生的时间，而不是等待后的发送时间。
-      card = renderCard({ ...context, kind, seconds, now: job.at }, destination, style);
+      const input = { ...context, kind, seconds, now: job.at, ...(replyText && { replyText }) };
+      card = renderCard(input, destination, style, content);
     } catch {
       setLast(`未发送（${label}）：生成卡片失败`);
       return;
@@ -249,7 +299,7 @@ export function createWorker(orca, {
 
     cancelRound(output.id);
     // never 仍跟踪轮次，切换到其他策略后进行中的任务可正常提醒。
-    if (policy.mode === 'never' || !config[output.kind]) return;
+    if (!allowed(output.kind)) return;
     if (output.kind !== 'attention' && claimedRounds.has(output.id)) return;
 
     const session = JSON.stringify([
@@ -316,11 +366,22 @@ export function createWorker(orca, {
     return run;
   }
 
+  /** 用全部样例试渲染，任一失败即抛错。 */
+  function validateRender(destination, nextStyle, nextContent) {
+    for (const kind of Object.keys(LABELS)) {
+      const replies = wantsReply(kind, nextContent) ? Object.keys(REPLY_EXAMPLES) : ['missing'];
+      for (const missing of [true, false]) {
+        for (const replyExample of replies) {
+          defaultRenderCard(example(kind, missing, nextContent, replyExample),
+            destination, nextStyle, nextContent);
+        }
+      }
+    }
+  }
+
   function validateTarget(input, previous) {
     const value = normalizeTarget(input, previous);
-    for (const kind of Object.keys(LABELS)) {
-      defaultRenderCard(example(kind), value, style);
-    }
+    validateRender(value, style, content);
     return value;
   }
 
@@ -342,23 +403,35 @@ export function createWorker(orca, {
     }
   }
 
-  function example(kind, missing = false) {
-    return { workspace: 'HT', agent: 'claude', session: missing ? '' : '订单导出',
-      code: '7A3F', kind, seconds: 55, now: Date.UTC(2026, 11, 22, 11, 48) };
+  /** 离线样例；与真实发送一样，只在需要时带上回复。 */
+  function example(kind, missing, forContent, replyExample = 'question') {
+    if (!Object.hasOwn(REPLY_EXAMPLES, replyExample)) throw new Error('回复示例无效');
+    const replyText = wantsReply(kind, forContent) ? REPLY_EXAMPLES[replyExample] : '';
+    return { workspace: 'HT', agent: 'claude', session: missing ? '' : (replyText && replyExample === 'question' ? '清扫目标代码审查' : '订单导出'),
+      code: '7A3F', kind, seconds: 55, now: Date.UTC(2026, 11, 22, 11, 48),
+      ...(replyText && { replyText }) };
   }
 
-  async function sample({ kind, missing, style: draft = style } = {}) {
+  async function sample({
+    kind, missing, style: draft = style, content: draftContent = content, replyExample,
+  } = {}) {
     try {
-      const { title, body, color } = variables(example(kind, missing), normalizeStyle(draft));
+      const nextContent = normalizeContent(draftContent);
+      const { title, body, color } = variables(
+        example(kind, missing, nextContent, replyExample), normalizeStyle(draft), nextContent);
       return { ok: true, title, body, color };
     } catch (error) {
       return { ok: false, error: error.message };
     }
   }
 
-  async function preview({ kind, preset, template, missing, style: draft = style } = {}) {
+  async function preview({
+    kind, preset, template, missing, style: draft = style, content: draftContent = content, replyExample,
+  } = {}) {
     try {
-      const body = defaultRenderCard(example(kind, missing), { preset, template }, normalizeStyle(draft));
+      const nextContent = normalizeContent(draftContent);
+      const body = defaultRenderCard(example(kind, missing, nextContent, replyExample),
+        { preset, template }, normalizeStyle(draft), nextContent);
       return { ok: true, body: JSON.stringify(body, null, 2) };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -370,11 +443,7 @@ export function createWorker(orca, {
     let next;
     try {
       next = normalizeStyle(params?.style);
-      for (const kind of Object.keys(LABELS)) {
-        for (const missing of [true, false]) {
-          defaultRenderCard(example(kind, missing), target ?? { preset: 'apprise' }, next);
-        }
-      }
+      validateRender(target ?? { preset: 'apprise' }, next, content);
     } catch (error) {
       return { ok: false, error: error.message };
     }
@@ -417,6 +486,31 @@ export function createWorker(orca, {
     return { ok: true, snapshot: snapshot() };
   }
 
+  /** 独立保存回复摘要设置，不改动其他设置。 */
+  async function saveContent(params) {
+    if (stopped() || editing) return { ok: false, error: '请稍后重试' };
+    let next;
+    try {
+      next = normalizeContent(params?.content);
+      validateRender(target ?? { preset: 'apprise' }, style, next);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    editing++;
+    cancelJobs();
+    try {
+      await orca.storage.set(CONTENT_KEY, next);
+    } catch {
+      return { ok: false, error: '保存回复摘要设置失败' };
+    } finally {
+      editing--;
+    }
+    if (stopped()) return { ok: false, error: '插件已停止' };
+    content = next;
+    postSnapshot();
+    return { ok: true, snapshot: snapshot() };
+  }
+
   // ---- 生命周期 ----
 
   async function load() {
@@ -427,6 +521,14 @@ export function createWorker(orca, {
     } catch {
       style = { ...DEFAULT_STYLE, showTitle: false };
       last = '样式读取失败，已隐藏会话标题';
+    }
+    try {
+      const saved = await orca.storage.get(CONTENT_KEY);
+      if (saved != null) content = normalizeContent(saved);
+    } catch {
+      // 不确定用户是否同意读取回复时，一律不读。
+      content = { ...DEFAULT_CONTENT, enabled: false };
+      last = '回复摘要设置读取失败，已关闭摘要';
     }
     try {
       policy = restorePolicy(await orca.storage.get(POLICY_KEY));
@@ -474,6 +576,7 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.snapshot', async () => snapshot()));
       disposables.push(orca.panels.handle('notify.configure', configure));
       disposables.push(orca.panels.handle('notify.policy', savePolicy));
+      disposables.push(orca.panels.handle('notify.content', saveContent));
       disposables.push(orca.panels.handle('notify.preview', preview));
       disposables.push(orca.panels.handle('notify.sample', sample));
       disposables.push(orca.panels.handle('notify.style', saveStyle));
