@@ -1,0 +1,24 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "id": "notify-bridge",
+  "name": "Orca Notify Bridge",
+  "version": "0.2.0",
+  "description": "Orca 在 Windows 后台运行时，将任务通知发送至一个 HTTPS 服务。支持 Apprise、飞书卡片与自定义 JSON。",
+  "engines": { "orca": ">=1.4.277" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.mjs",
+  "capabilities": [
+    { "kind": "agent:read" },
+    { "kind": "workspace:read" },
+    { "kind": "storage:own" },
+    { "kind": "secrets:own" }
+  ],
+  "contributes": {
+    "events": [{ "on": "agent.status.changed" }],
+    "commands": [{ "id": "toggle", "title": "Notify Bridge · 开启或关闭" }],
+    "panels": [{ "id": "notify", "title": "Notify Bridge", "icon": "bell", "entry": "panel/index.html" }],
+    "statusBarItems": [{ "id": "notify", "icon": "bell", "text": "Bridge · 关", "tooltip": "切换 Notify Bridge", "command": "toggle" }]
+  }
+}
