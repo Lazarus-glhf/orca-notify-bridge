@@ -62,7 +62,10 @@ let lastRound = 0;
 function result(kind, rec, event) {
   const output = { kind, seconds: Math.max(0, Math.floor((event.at - rec.start) / 1000)) };
   // 同一轮的所有输出 id 相同，供调用方去重；不可枚举，不影响比较与序列化。
-  return Object.defineProperty(output, 'id', { value: rec.round });
+  return Object.defineProperties(output, {
+    id: { value: rec.round },
+    sessionId: { value: rec.session },
+  });
 }
 
 function mark(rec, event) {

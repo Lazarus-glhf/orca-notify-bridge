@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { DEFAULT_STYLE, STYLES } from '../src/style.mjs';
 import { createTracker } from '../src/events.mjs';
 import { normalizeTarget, sendCard } from '../src/transport.mjs';
 import activate, { createWorker, deactivate } from '../src/worker.mjs';
@@ -104,12 +105,24 @@ test('默认配置、快照与状态栏', async () => {
   assert.ok(snapshot.example.includes('{{body}}'));
   assert.deepEqual(snapshot, {
     target: { preset: 'apprise', host: '', template: '' }, example: snapshot.example,
+    style: DEFAULT_STYLE, styles: STYLES,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
   });
   const [name, params] = orca.calls.at(-1);
   assert.equal(name, 'statusBar.update');
   assert.equal(params.id, 'notify');
   assert.equal(params.text, 'Bridge · 关');
+});
+
+test('手动保存的样式重启后保留，不被默认值覆盖', async () => {
+  const { orca, worker } = await setup();
+  const style = { ...DEFAULT_STYLE, preset: 'session', showTitle: false };
+  assert.equal((await orca.request('notify.style', { style })).ok, true);
+  worker.stop();
+  const again = createWorker(orca);
+  await again.start();
+  assert.deepEqual((await orca.request('notify.snapshot')).style, style);
+  again.stop();
 });
 
 test('关闭时不跟踪、不发送；开启后不补发关闭期间开始的轮次', async () => {
@@ -139,8 +152,9 @@ test('各分类均可发送，也可单独关闭', async () => {
     on.orca.emit(ev('working', 0));
     on.orca.emit(event);
     await flush();
+    assert.match(on.cards()[0].code, /^[A-F0-9]{4}$/);
     assert.deepEqual(on.cards(), [
-      { workspace: 'Alpha', kind, seconds: 5, now: T0 },
+      { workspace: 'Alpha', kind, seconds: 5, now: T0, session: '', code: on.cards()[0].code },
     ]);
 
     const off = await setup({ config: { ...ALL_ON, [kind]: false } });
@@ -361,7 +375,7 @@ test('关闭会中止进行中的请求', async () => {
 
 test('停止后释放全部注册', async () => {
   const { orca, worker } = await setup();
-  assert.equal(orca.handlers.size, 6);
+  assert.equal(orca.handlers.size, 8);
   worker.stop();
   assert.equal(orca.handlers.size, 0);
 });
@@ -369,7 +383,7 @@ test('停止后释放全部注册', async () => {
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 6);
+  assert.equal(orca.handlers.size, 8);
   await deactivate();
   assert.equal(orca.handlers.size, 0);
   await deactivate();
@@ -391,7 +405,7 @@ test('请求字段与认证（使用真实 renderCard）', async () => {
   assert.equal(headers.get('Content-Type'), 'application/json');
   const card = JSON.parse(init.body);
   assert.match(card.title, /Alpha/);
-  assert.match(card.body, /^观察 1 秒\n北京时间 .* · Notify$/);
+  assert.match(card.body, /^Alpha · Orca\n观察 1 秒\n北京时间 .* · Notify$/);
   assert.equal(card.tag, 'mobile');
   assert.equal(card.format, 'markdown');
   assert.equal(card.type, 'success');
@@ -497,7 +511,7 @@ test('预览与保存使用同一渲染器，格式错误不保存也不发送',
     template: '{"name":"{{workspace}}","event":"{{event}}","sec":{{duration}}}' };
   const before = orca.secret.get('target');
   const preview = await orca.request('notify.preview', { ...target, kind: 'success' });
-  assert.deepEqual(JSON.parse(preview.body), { name: '示例项目', event: 'completed', sec: 42 });
+  assert.deepEqual(JSON.parse(preview.body), { name: 'HT', event: 'completed', sec: 55 });
   const bad = { ...target, template: '{"x":"{{evil}}"}' };
   assert.equal((await orca.request('notify.preview', { ...bad, kind: 'success' })).ok, false);
   await assert.rejects(orca.request('notify.configure', { config: ALL_ON, target: bad }));

@@ -1,16 +1,17 @@
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { renderCard as defaultRenderCard } from './card.mjs';
+import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { createTracker } from './events.mjs';
 import { desktopState as defaultDesktopState } from './focus.mjs';
 import { normalizeTarget, sendCard } from './transport.mjs';
-
+import { loadSalt, sessionContext } from './session.mjs';
+import { DEFAULT_STYLE, STYLES, normalizeStyle } from './style.mjs';
 import { EXAMPLE_TEMPLATE } from './template.mjs';
 
 const CONFIG_KEY = 'config';
 const TARGET_KEY = 'target';
 const CHECK_DELAY_MS = 3000;
-const WORKSPACE_TIMEOUT_MS = 3000;
+const STYLE_KEY = 'style';
 const MAX_CLAIMED_ROUNDS = 5000;
 
 const DEFAULT_CONFIG = Object.freeze({
@@ -54,6 +55,8 @@ export function createWorker(orca, {
 } = {}) {
   let config = { ...DEFAULT_CONFIG };
   let target = null;
+  let style = DEFAULT_STYLE;
+  let salt;
   let editing = 0;
   let last = '暂无记录';
   let tracker = null; // 仅启用时存在
@@ -70,7 +73,7 @@ export function createWorker(orca, {
       config: { ...config }, configured: Boolean(target), last, platform: process.platform,
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '' },
-      example: EXAMPLE_TEMPLATE,
+      example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
     };
   }
 
@@ -114,22 +117,6 @@ export function createWorker(orca, {
 
   // ---- 通知 ----
 
-  async function workspaceName(id) {
-    if (typeof id !== 'string') return undefined;
-    let timer;
-    try {
-      const timeout = new Promise((resolve) => {
-        timer = setTimeout(resolve, WORKSPACE_TIMEOUT_MS);
-      });
-      const list = await Promise.race([orca.host.call('workspace.list', {}), timeout]);
-      return list?.workspaces?.find((item) => item?.id === id)?.name;
-    } catch {
-      return undefined; // 由 renderCard 回退为通用名称
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
   async function readDesktop() {
     try {
       const state = await desktopState();
@@ -146,12 +133,12 @@ export function createWorker(orca, {
     }
   }
 
-  async function deliver(job, { kind, seconds }, workspaceId) {
+  async function deliver(job, { kind, seconds }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
 
     const destination = target;
-    const workspace = await workspaceName(workspaceId);
+    const context = await sessionContext(orca.host, payload, style.showTitle, salt, signal);
     if (signal.aborted || !destination) return;
 
     // 前台检测放在最后，尽量贴近发送时刻。
@@ -165,7 +152,7 @@ export function createWorker(orca, {
 
     let card;
     try {
-      card = renderCard({ workspace, kind, seconds, now: now() }, destination);
+      card = renderCard({ ...context, kind, seconds, now: now() }, destination, style);
     } catch {
       setLast(`未发送（${label}）：生成卡片失败`);
       return;
@@ -201,7 +188,7 @@ export function createWorker(orca, {
 
     const job = { round: output.id, sending: false, controller: new AbortController() };
     jobs.add(job);
-    deliver(job, output, payload.workspaceListId ?? payload.workspaceId)
+    deliver(job, output, { ...payload, sessionId: output.sessionId })
       .catch(() => {})
       .finally(() => jobs.delete(job));
   }
@@ -249,7 +236,7 @@ export function createWorker(orca, {
   function validateTarget(input, previous) {
     const value = normalizeTarget(input, previous);
     for (const kind of Object.keys(LABELS)) {
-      defaultRenderCard({ workspace: '示例项目', kind, seconds: 42, now: now() }, value);
+      defaultRenderCard(example(kind), value, style);
     }
     return value;
   }
@@ -272,13 +259,53 @@ export function createWorker(orca, {
     }
   }
 
-  async function preview({ kind, preset, template } = {}) {
+  function example(kind, missing = false) {
+    return { workspace: 'HT', agent: 'claude', session: missing ? '' : '订单导出',
+      code: '7A3F', kind, seconds: 55, now: Date.UTC(2026, 11, 22, 11, 48) };
+  }
+
+  async function sample({ kind, missing, style: draft = style } = {}) {
     try {
-      const body = defaultRenderCard({ workspace: '示例项目', kind, seconds: 42, now: now() },
-        { preset, template });
+      const { title, body, color } = variables(example(kind, missing), normalizeStyle(draft));
+      return { ok: true, title, body, color };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  }
+
+  async function preview({ kind, preset, template, missing, style: draft = style } = {}) {
+    try {
+      const body = defaultRenderCard(example(kind, missing), { preset, template }, normalizeStyle(draft));
       return { ok: true, body: JSON.stringify(body, null, 2) };
     } catch (error) {
       return { ok: false, error: error.message };
+    }
+  }
+
+  async function saveStyle(params) {
+    if (stopped() || editing) return { ok: false, error: '请稍后重试' };
+    let next;
+    try {
+      next = normalizeStyle(params?.style);
+      for (const kind of Object.keys(LABELS)) {
+        for (const missing of [true, false]) {
+          defaultRenderCard(example(kind, missing), target ?? { preset: 'apprise' }, next);
+        }
+      }
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    editing++;
+    cancelJobs();
+    try {
+      await orca.storage.set(STYLE_KEY, next);
+      style = next;
+      postSnapshot();
+      return { ok: true, snapshot: snapshot() };
+    } catch {
+      return { ok: false, error: '保存样式失败' };
+    } finally {
+      editing--;
     }
   }
 
@@ -295,6 +322,14 @@ export function createWorker(orca, {
   // ---- 生命周期 ----
 
   async function load() {
+    salt = await loadSalt(orca.storage);
+    try {
+      const saved = await orca.storage.get(STYLE_KEY);
+      if (saved != null) style = normalizeStyle(saved);
+    } catch {
+      style = { ...DEFAULT_STYLE, showTitle: false };
+      last = '样式读取失败，已隐藏会话标题';
+    }
     try {
       config = restoreConfig(await orca.storage.get(CONFIG_KEY));
     } catch {
@@ -334,6 +369,8 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.configure', configure));
       disposables.push(orca.panels.handle('notify.check', check));
       disposables.push(orca.panels.handle('notify.preview', preview));
+      disposables.push(orca.panels.handle('notify.sample', sample));
+      disposables.push(orca.panels.handle('notify.style', saveStyle));
       disposables.push(orca.commands.register('toggle', toggle));
       disposables.push(orca.events.on('agent.status.changed', onStatus));
     } catch (error) {

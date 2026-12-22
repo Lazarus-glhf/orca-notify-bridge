@@ -7,7 +7,26 @@
   const LOCKABLE = [
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
     "preview-kind", "preview", "check",
+    "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
+    "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
   ];
+
+  const DEFAULT_PRESET = "status";
+  const BUILTIN_STYLES = ["status", "session", "compact", "detail"];
+  const STYLE_HINTS = {
+    status: "先看结果，再看是哪个会话。",
+    session: "先看是哪个会话，再看结果。",
+    compact: "只留两行，适合手机横幅。",
+    detail: "逐项列出字段，信息最全。",
+    custom: "自行编写标题和正文。",
+  };
+  const STYLE_VARS = [
+    "session", "code", "agent", "workspace", "status", "icon",
+    "detail", "duration", "time", "event", "type", "color",
+  ];
+  const TITLE_MAX = 120;
+  const BODY_MAX = 1000;
+  const SAMPLE_DELAY = 250;
 
   const $ = (id) => document.getElementById(id);
   const switches = [...document.querySelectorAll("[data-key]")];
@@ -16,6 +35,9 @@
   let busy = false;
   let subscribed = false;
   let stale = false; // 编辑草稿期间，已保存的目标被别处更改
+  let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
+  let sampleJob = null; // 最近一次示例请求，其他响应一律丢弃
+  let sampleTimer = 0;
 
   const bridge = () => window.orca?.plugin;
 
@@ -28,9 +50,18 @@
   // textarea 会把换行统一为 LF，比较草稿前需保持一致。
   const text = (value) => (typeof value === "string" ? value.replace(/\r\n?/g, "\n") : "");
 
+  // 单行输入框会去掉换行，标题比较前同样处理。
+  const parseTemplates = (value) => ({
+    title: text(value.title).replace(/\n/g, ""),
+    body: text(value.body),
+  });
+
   function parseSnapshot(value) {
     if (KEYS.some((key) => typeof value?.config?.[key] !== "boolean")
-      || !Object.hasOwn(PRESETS, value.target?.preset)) {
+      || !Object.hasOwn(PRESETS, value.target?.preset)
+      || !Object.hasOwn(STYLE_HINTS, value.style?.preset)
+      || BUILTIN_STYLES.some((key) => typeof value.styles?.[key]?.title !== "string"
+        || typeof value.styles[key].body !== "string")) {
       throw new Error("invalid snapshot");
     }
     return {
@@ -44,6 +75,12 @@
         template: text(value.target.template),
       },
       example: text(value.example),
+      style: {
+        preset: value.style.preset,
+        ...parseTemplates(value.style),
+        showTitle: value.style.showTitle !== false,
+      },
+      styles: Object.fromEntries(BUILTIN_STYLES.map((key) => [key, parseTemplates(value.styles[key])])),
     };
   }
 
@@ -150,6 +187,121 @@
     return target;
   }
 
+  // ---- 样式草稿，与目标草稿互不影响 ----
+
+  const readStyle = () => ({
+    preset: $("style-preset").value,
+    title: $("style-title").value,
+    body: $("style-body").value,
+    showTitle: $("style-show-title").checked,
+  });
+
+  const sameTemplates = (a, b) => a.title === b.title && a.body === b.body;
+  const sameStyle = (a, b) => (
+    a.preset === b.preset && a.showTitle === b.showTitle && sameTemplates(a, b)
+  );
+
+  const isStyleDirty = () => Boolean(snapshot) && !sameStyle(readStyle(), snapshot.style);
+
+  // 内置样式不使用自定义文字，改用已保存的值，避免未完成的草稿影响预览。
+  function previewStyle() {
+    const style = readStyle();
+    if (style.preset === "custom") return style;
+    return { ...style, title: snapshot.style.title, body: snapshot.style.body };
+  }
+
+  function templateError(value, name, max) {
+    if (value.length > max) return `${name}最多 ${max} 字。`;
+    const rest = value.replace(/\{\{([a-z]+)\}\}/g, (match, key) => (STYLE_VARS.includes(key) ? " " : match));
+    if (/\{\{|\}\}/.test(rest)) return `${name}中有无法识别的变量，请对照样式变量列表。`;
+    if (/[a-z][a-z\d+.-]*:\/\/|\bwww\.|\]\(|javascript:|<[a-z/!]/i.test(rest)) {
+      return `${name}中不能包含脚本或链接。`;
+    }
+    return "";
+  }
+
+  // 返回首个有误的字段，无误时返回 null。
+  function styleProblem({ preset, title, body }) {
+    const checks = [["style-title", title, "标题", TITLE_MAX], ["style-body", body, "正文", BODY_MAX]];
+    for (const [field, value, name, max] of checks) {
+      const message = preset === "custom" && !value.trim()
+        ? `请填写${name}模板。`
+        : templateError(value, name, max);
+      if (message) return { field, message };
+    }
+    return null;
+  }
+
+  function clearStyleInvalid() {
+    $("style-title").removeAttribute("aria-invalid");
+    $("style-body").removeAttribute("aria-invalid");
+  }
+
+  function resetStyle() {
+    const { preset, title, body, showTitle } = snapshot.style;
+    $("style-preset").value = preset;
+    $("style-title").value = title;
+    $("style-body").value = body;
+    $("style-show-title").checked = showTitle;
+    $("style-confirm").hidden = true;
+    styleStale = false;
+    clearStyleInvalid();
+    clearPreview();
+  }
+
+  // ---- 即时示例 ----
+
+  function showSampleError(message) {
+    $("style-sample").dataset.outdated = "true";
+    showStatus("style-sample-result", message, "error");
+  }
+
+  // 参数未变时不重复请求，后台推送因此不会引起多余刷新。
+  function queueSample(delay = SAMPLE_DELAY) {
+    if (!snapshot) return;
+    const params = {
+      style: previewStyle(),
+      kind: $("style-kind").value,
+      missing: $("style-missing").checked,
+    };
+    const key = JSON.stringify([params, snapshot.styles]);
+    if (sampleJob?.key === key) return;
+    const job = { key, params };
+    sampleJob = job;
+    clearTimeout(sampleTimer);
+    sampleTimer = setTimeout(() => loadSample(job), delay);
+  }
+
+  async function loadSample(job) {
+    const { params } = job;
+    const problem = params.style.preset === "custom" ? styleProblem(params.style) : null;
+    if (problem) {
+      showSampleError(problem.message);
+      return;
+    }
+    try {
+      const result = await request("notify.sample", params);
+      if (sampleJob !== job) return;
+      if (result?.ok !== true || typeof result.title !== "string" || typeof result.body !== "string") {
+        showSampleError(text(result?.error) || "无法生成示例，请检查模板。");
+        return;
+      }
+      const card = $("style-sample");
+      const color = text(result.color);
+      $("style-sample-title").textContent = result.title;
+      $("style-sample-body").textContent = result.body;
+      if (CSS.supports("color", color)) card.style.setProperty("--sample-color", color);
+      else card.style.removeProperty("--sample-color");
+      card.dataset.outdated = "false";
+      card.hidden = false;
+      showStatus("style-sample-result");
+    } catch {
+      if (sampleJob !== job) return;
+      sampleJob = null;
+      showSampleError("示例生成失败，修改样式后会重试。");
+    }
+  }
+
   // ---- 渲染 ----
 
   function updateControls() {
@@ -157,8 +309,26 @@
     for (const input of switches) input.disabled = locked;
     for (const id of LOCKABLE) $(id).disabled = locked;
     $("save").disabled = locked || !isDirty();
+    $("style-save").disabled = locked || !isStyleDirty();
+    $("style-default").disabled = locked
+      || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
+  }
+
+  function renderStyle() {
+    const { preset, title, body } = readStyle();
+    const custom = preset === "custom";
+    const dirty = isStyleDirty();
+    $("style-hint").textContent = STYLE_HINTS[preset];
+    $("style-fields").hidden = !custom;
+    $("style-copy").hidden = custom;
+    $("style-title-count").textContent = `${title.length}/${TITLE_MAX}`;
+    $("style-body-count").textContent = `${body.length}/${BODY_MAX}`;
+    $("style-state").textContent = dirty ? "未保存" : "已保存";
+    $("style-state").dataset.tone = dirty ? "warn" : "ok";
+    $("style-discard").hidden = !dirty;
+    $("style-stale-note").hidden = busy || !styleStale || !dirty;
   }
 
   function renderForm() {
@@ -202,6 +372,7 @@
       $("last").textContent = last || "暂无记录";
       $("platform-note").hidden = !platform || isWindows;
       $("retry").hidden = true;
+      renderStyle();
       renderForm();
     }
     updateControls();
@@ -212,12 +383,17 @@
     const keepDraft = isDirty();
     if (keepDraft && (next.target.preset !== snapshot.target.preset
       || next.target.host !== snapshot.target.host)) stale = true;
+    const keepStyle = isStyleDirty();
+    if (keepStyle && !sameStyle(next.style, snapshot.style)) styleStale = true;
     snapshot = next;
+    if (!keepStyle && isStyleDirty()) resetStyle();
+    if (!isStyleDirty()) styleStale = false;
     if (!keepDraft) {
       const { preset, template } = next.target;
       if ($("preset").value !== preset || $("template").value !== template || stale) resetForm();
     }
     render();
+    queueSample(0);
   }
 
   // ---- 请求 ----
@@ -338,7 +514,129 @@
     clearPreview();
     draftChanged();
   });
-  $("preview-kind").addEventListener("change", clearPreview);
+
+  // 两处事件选择保持一致，示例和完整 JSON 始终对应同一事件。
+  function kindChanged(event) {
+    $("style-kind").value = event.target.value;
+    $("preview-kind").value = event.target.value;
+    clearPreview();
+    queueSample(0);
+  }
+  $("preview-kind").addEventListener("change", kindChanged);
+  $("style-kind").addEventListener("change", kindChanged);
+  $("style-missing").addEventListener("change", () => {
+    clearPreview();
+    queueSample(0);
+  });
+
+  function styleChanged(delay) {
+    if (!snapshot) return;
+    clearStyleInvalid();
+    $("style-confirm").hidden = true;
+    showStatus("style-result");
+    clearPreview();
+    renderStyle();
+    updateControls();
+    queueSample(delay);
+  }
+
+  $("style-preset").addEventListener("change", () => styleChanged(0));
+  $("style-show-title").addEventListener("change", () => styleChanged(0));
+  $("style-title").addEventListener("input", () => styleChanged());
+  $("style-body").addEventListener("input", () => styleChanged());
+
+  function copyStyle() {
+    const source = snapshot.styles[$("style-preset").value];
+    if (!source) return;
+    $("style-title").value = source.title;
+    $("style-body").value = source.body;
+    $("style-preset").value = "custom";
+    styleChanged(0);
+    showStatus("style-result", "已复制为自定义，保存后生效。");
+    $("style-title").focus();
+  }
+
+  $("style-copy").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    const draft = readStyle();
+    const replaceable = (!draft.title.trim() && !draft.body.trim())
+      || Object.values(snapshot.styles).some((item) => sameTemplates(item, draft));
+    if (replaceable) {
+      copyStyle();
+      return;
+    }
+    $("style-confirm").hidden = false;
+    $("style-cancel-copy").focus();
+  });
+
+  $("style-confirm-copy").addEventListener("click", () => {
+    if (!busy && snapshot) copyStyle();
+  });
+
+  $("style-cancel-copy").addEventListener("click", () => {
+    $("style-confirm").hidden = true;
+    $("style-copy").focus();
+  });
+
+  $("style-default").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    $("style-preset").value = DEFAULT_PRESET;
+    $("style-show-title").checked = true;
+    styleChanged(0);
+    showStatus("style-result", isStyleDirty()
+      ? "已还原为状态优先，保存后生效。自定义内容仍保留。"
+      : "已还原为状态优先。");
+    $("style-preset").focus();
+  });
+
+  $("style-discard").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    resetStyle();
+    styleChanged(0);
+    showStatus("style-result", "已放弃未保存的样式修改。");
+    $("style-preset").focus();
+  });
+
+  $("style-save").addEventListener("click", async () => {
+    if (busy || !snapshot || !isStyleDirty()) return;
+    const style = readStyle();
+    const problem = styleProblem(style);
+    clearStyleInvalid();
+    $("style-confirm").hidden = true;
+    if (problem) {
+      const custom = style.preset === "custom";
+      if (custom) $(problem.field).setAttribute("aria-invalid", "true");
+      showStatus("style-result", custom ? problem.message : `自定义草稿有误，${problem.message}`, "error");
+      $(custom ? problem.field : "style-preset").focus();
+      return;
+    }
+    await exclusive(async () => {
+      showStatus("style-result", "正在保存…");
+      try {
+        const result = await request("notify.style", { style });
+        if (result?.ok !== true) {
+          showStatus("style-result", text(result?.error) || "样式未保存，请检查后重试。", "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (snapshot.style.preset !== style.preset || snapshot.style.showTitle !== style.showTitle) {
+          showStatus("style-result", "样式未能确认生效，请检查后重试。", "error");
+          return;
+        }
+        resetStyle();
+        queueSample(0);
+        showStatus("style-result", "样式已保存。", "ok");
+      } catch {
+        showStatus("style-result", "样式未能确认保存，请检查后重试。", "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+        } catch {
+          // 无法重新读取时，保留草稿和最后一次已知状态。
+        }
+      }
+    });
+    $("style-result").focus();
+  });
 
   $("use-example").addEventListener("click", () => {
     if (busy || !snapshot || $("template").value.trim()) return;
@@ -414,6 +712,8 @@
       preset: $("preset").value,
       template: draftTemplate(),
       kind: $("preview-kind").value,
+      style: previewStyle(),
+      missing: $("style-missing").checked,
     };
     exclusive(async () => {
       showStatus("preview-result", "正在生成…");

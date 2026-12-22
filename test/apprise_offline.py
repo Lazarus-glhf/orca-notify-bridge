@@ -9,18 +9,24 @@ import apprise
 ROOT = Path(__file__).resolve().parents[1]
 script = """
 import { renderCard } from './src/card.mjs';
-for (const kind of ['success', 'failure', 'attention', 'cancelled', 'neutral']) {
-  console.log(JSON.stringify(renderCard({workspace:'示例项目', kind, seconds:42,
-    now: Date.UTC(2026,11,22,8,30)})));
+import { DEFAULT_STYLE } from './src/style.mjs';
+for (const preset of ['session','status','compact','detail','custom']) {
+  const style = { ...DEFAULT_STYLE, preset, title: '{{workspace}} · {{session}}｜{{status}}',
+    body: '{{agent}}  #{{code}}\\n{{detail}} · {{time}}' };
+  for (const kind of ['success','failure','attention','cancelled','neutral']) {
+    console.log(JSON.stringify(renderCard({workspace:'HT', kind, seconds:55,
+      session:'订单导出', code:'7A3F', agent:'claude', now: Date.UTC(2026,11,22,11,48)},
+      {preset:'apprise'}, style)));
+  }
 }
 """
 rows = subprocess.check_output(['node', '--input-type=module', '-e', script], cwd=ROOT, encoding='utf-8').splitlines()
-assert len(rows) == 5
+assert len(rows) == 25
 with patch('requests.sessions.Session.request', side_effect=AssertionError('network disabled')), patch('requests.post') as post:
     post.return_value.status_code = 200
     post.return_value.content = b'{"code":0,"msg":"success"}'
     post.return_value.json.return_value = {'code': 0}
-    for row, color in zip(rows, ['green', 'red', 'orange', 'orange', 'blue']):
+    for row, color in zip(rows, ['green', 'red', 'orange', 'orange', 'blue'] * 5):
         data = json.loads(row)
         app = apprise.Apprise()
         assert app.add('feishu://offline-placeholder', tag='mobile')
@@ -32,6 +38,9 @@ with patch('requests.sessions.Session.request', side_effect=AssertionError('netw
         card = payload['card']
         assert card['header']['title']['content'] == data['title']
         assert card['header']['template'] == color
-        assert card['elements'][0]['text'] == {'tag': 'lark_md', 'content': '观察 42 秒\n北京时间 12-22 16:30 · Notify'}
+        assert card['elements'][0]['text'] == {'tag': 'lark_md', 'content': data['body']}
+        assert '订单导出' in data['title'] + data['body']
+        assert '7A3F' in data['title'] + data['body']
+        assert data['body'].endswith('12-22 19:48 · Notify')
         print(color, data['title'])
         post.reset_mock()

@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "notify-bridge",
   "name": "Orca Notify Bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Orca 在 Windows 后台运行时，将任务通知发送至一个 HTTPS 服务。支持 Apprise、飞书卡片与自定义 JSON。",
   "engines": { "orca": ">=1.4.277" },
   "execution": "trusted-worker",
@@ -11,6 +11,7 @@
   "main": "src/worker.mjs",
   "capabilities": [
     { "kind": "agent:read" },
+    { "kind": "history:read" },
     { "kind": "workspace:read" },
     { "kind": "storage:own" },
     { "kind": "secrets:own" }
