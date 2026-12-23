@@ -361,6 +361,13 @@ const COMMON_NAMES = new Set([
   'JavaScript', 'TypeScript', 'GitHub', 'GitLab', 'PowerShell', 'OpenAI', 'ChatGPT', 'PostgreSQL', 'MySQL', 'NodeJS',
 ]);
 
+// “运行 某命令 1”这类带参数的调用是操作步骤，不是主题；“2 个问题”中的数字不算参数。
+const COMMAND_VERB = /(?:用|运行|执行|输入|打开|开启|关闭|\b(?:run|use|using|execute|type|enter))\s?(?:控制台)?(?:命令)?\s?[：:“"「]?\s?$/i;
+const COMMAND_ARGUMENT = /^\s(?:-?\d+(?:\.\d+)?|on|off|true|false)(?!\w|\.\d|\s?(?:[个项条次种页版倍份]|处(?!理)))/i;
+
+const isCommand = (text, start, end) => COMMAND_ARGUMENT.test(text.slice(end, end + 40))
+  && COMMAND_VERB.test(text.slice(Math.max(0, start - 20), start));
+
 /** 只取原文写明的主题、标题或技术标识。 */
 function findTopic(sentences) {
   for (const { text } of sentences) {
@@ -373,9 +380,9 @@ function findTopic(sentences) {
 
   const counts = new Map();
   for (const { text } of sentences) {
-    for (const [name] of text.matchAll(/\b[A-Z][A-Za-z0-9]{3,63}\b/g)) {
+    for (const { 0: name, index } of text.matchAll(/\b[A-Z][A-Za-z0-9]{3,63}\b/g)) {
       if (name.length <= MAX_TOPIC && /[a-z][A-Z]/.test(name) && !/\d{3}/.test(name)
-        && !COMMON_NAMES.has(name)) counts.set(name, (counts.get(name) ?? 0) + 1);
+        && !COMMON_NAMES.has(name) && !isCommand(text, index, index + name.length)) counts.set(name, (counts.get(name) ?? 0) + 1);
     }
   }
   let topic = '';
