@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "notify-bridge",
   "name": "Orca Notify Bridge",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "按所选策略向一个 HTTPS 服务发送任务通知。可选用 Orca CLI 读取助手回复，在本地提取待确认问题和结论。支持 Apprise、飞书卡片和自定义 JSON。",
   "engines": { "orca": ">=1.4.277" },
   "execution": "trusted-worker",

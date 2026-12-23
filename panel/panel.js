@@ -64,9 +64,13 @@
   const TITLE_MAX = 120;
   const BODY_MAX = 1000;
   const SAMPLE_DELAY = 250;
+  const MESSAGE_TIME = 3000;
+  const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
 
   const $ = (id) => document.getElementById(id);
   const switches = [...document.querySelectorAll("[data-key]")];
+  const chips = [...document.querySelectorAll("[data-toggle]")]; // 与规则页开关共用 config
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
 
   let snapshot = null;
   let busy = false;
@@ -75,8 +79,10 @@
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
   let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
   let contentStale = false; // 编辑草稿期间，已保存的消息内容设置被别处更改
-  let sampleJob = null; // 最近一次示例请求，其他响应一律丢弃
-  let sampleTimer = 0;
+  let messageTimer = 0;
+  // 两处示例互相独立。job 为最近一次请求，其他响应一律丢弃。
+  const draftSample = { card: "style-sample", params: draftSampleParams, job: null, timer: 0 };
+  const savedSample = { card: "overview-sample", params: savedSampleParams, job: null, timer: 0 };
 
   const bridge = () => window.orca?.plugin;
 
@@ -145,9 +151,46 @@
   function showStatus(id, message = "", tone = "") {
     $(id).textContent = message;
     $(id).dataset.tone = tone;
+    if (id !== "message") return;
+    clearTimeout(messageTimer);
+    if (tone === "ok") messageTimer = setTimeout(() => showStatus("message"), MESSAGE_TIME);
+  }
+
+  // 保存结束后聚焦结果。用户已离开该页时改在页头提示，已移到别处的焦点不抢回。
+  function settle(id, trigger) {
+    const result = $(id);
+    if (result.closest("[hidden]")) {
+      showStatus("message", result.textContent, result.dataset.tone);
+      return;
+    }
+    const active = document.activeElement;
+    if (!active || active === document.body || active === $(trigger)) result.focus();
+  }
+
+  // ---- 分页导航，只切换显示，不提交也不重置草稿 ----
+
+  function openPage(name) {
+    for (const tab of tabs) {
+      const selected = tab.dataset.page === name;
+      if (!selected && tab.getAttribute("aria-selected") === "true") {
+        // 离开页面时收起待确认的操作，避免回来后误点。
+        $("confirm").hidden = true;
+        $("style-confirm").hidden = true;
+      }
+      tab.setAttribute("aria-selected", String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      $(tab.getAttribute("aria-controls")).hidden = !selected;
+    }
+    window.scrollTo(0, 0);
+    // 参数未变时不会重复请求，只补上失败的示例。
+    if (name === "overview") queue(savedSample, 0);
+    if (name === "message") queue(draftSample, 0);
   }
 
   // ---- 策略草稿，与其他草稿互不影响 ----
+
+  const policyMode = () => $("policy-mode").querySelector("input[type=radio]:checked").value;
+  const focusPolicy = () => $("policy-mode").querySelector("input[type=radio]:checked").focus();
 
   // 无效的分钟数读作 NaN。
   function readMinutes(field) {
@@ -157,7 +200,7 @@
   }
 
   const readPolicy = () => ({
-    mode: $("policy-mode").value,
+    mode: policyMode(),
     orcaMinutes: readMinutes("policy-orca"),
     systemMinutes: readMinutes("policy-system"),
   });
@@ -174,7 +217,7 @@
   }
 
   function resetPolicy() {
-    $("policy-mode").value = snapshot.policy.mode;
+    $("policy-mode").querySelector(`input[value="${snapshot.policy.mode}"]`).checked = true;
     for (const { field, key } of Object.values(POLICY_TIMERS)) $(field).value = String(snapshot.policy[key]);
     policyStale = false;
     clearPolicyInvalid();
@@ -377,60 +420,82 @@
 
   // ---- 即时示例 ----
 
-  function showSampleError(message) {
-    $("style-sample").dataset.outdated = "true";
-    showStatus("style-sample-result", message, "error");
-  }
-
-  // 参数未变时不重复请求，后台推送因此不会引起多余刷新。
-  function queueSample(delay = SAMPLE_DELAY) {
-    if (!snapshot) return;
-    const params = {
+  // 消息页：反映当前草稿。
+  function draftSampleParams() {
+    return {
       style: previewStyle(),
       kind: $("style-kind").value,
       missing: $("style-missing").checked,
       content: readContent(),
       replyExample: $("style-reply").value,
     };
-    const key = JSON.stringify([params, snapshot.styles]);
-    if (sampleJob?.key === key) return;
-    const job = { key, params };
-    sampleJob = job;
-    clearTimeout(sampleTimer);
-    sampleTimer = setTimeout(() => loadSample(job), delay);
   }
 
-  async function loadSample(job) {
+  // 概览：只用已保存的设置，展示第一个已开启的类型。
+  function savedSampleParams() {
+    return {
+      style: snapshot.style,
+      kind: KEYS.slice(1).find((key) => snapshot.config[key]) ?? "attention",
+      missing: false,
+      content: snapshot.content,
+      replyExample: "question",
+    };
+  }
+
+  function showSampleError({ card }, message, canRetry = false) {
+    $(card).dataset.outdated = "true";
+    $(`${card}-retry`).hidden = !canRetry;
+    showStatus(`${card}-result`, message, "error");
+  }
+
+  // 参数未变时不重复请求，后台推送因此不会引起多余刷新。
+  function queue(sampler, delay) {
+    if (!snapshot) return;
+    const params = sampler.params();
+    const key = JSON.stringify([params, snapshot.styles]);
+    if (sampler.job?.key === key) return;
+    const job = { key, params };
+    sampler.job = job;
+    clearTimeout(sampler.timer);
+    sampler.timer = setTimeout(() => loadSample(sampler, job), delay);
+  }
+
+  const queueSample = (delay = SAMPLE_DELAY) => queue(draftSample, delay);
+
+  async function loadSample(sampler, job) {
     const { params } = job;
     if (Number.isNaN(params.content.maxChars)) {
-      showSampleError(CHARS_ERROR);
+      showSampleError(sampler, CHARS_ERROR);
       return;
     }
     const problem = params.style.preset === "custom" ? styleProblem(params.style) : null;
     if (problem) {
-      showSampleError(problem.message);
+      showSampleError(sampler, problem.message);
       return;
     }
     try {
       const result = await request("notify.sample", params);
-      if (sampleJob !== job) return;
+      if (sampler.job !== job) return;
       if (result?.ok !== true || typeof result.title !== "string" || typeof result.body !== "string") {
-        showSampleError(text(result?.error) || "无法生成示例，请检查模板。");
+        showSampleError(sampler, text(result?.error) || "无法生成示例，请检查模板。");
         return;
       }
-      const card = $("style-sample");
+      const card = $(sampler.card);
+      const retry = $(`${sampler.card}-retry`);
       const color = text(result.color);
-      $("style-sample-title").textContent = result.title;
-      $("style-sample-body").textContent = result.body;
+      $(`${sampler.card}-title`).textContent = result.title;
+      $(`${sampler.card}-body`).textContent = result.body;
       if (CSS.supports("color", color)) card.style.setProperty("--sample-color", color);
       else card.style.removeProperty("--sample-color");
       card.dataset.outdated = "false";
       card.hidden = false;
-      showStatus("style-sample-result");
+      if (document.activeElement === retry) card.focus();
+      retry.hidden = true;
+      showStatus(`${sampler.card}-result`);
     } catch {
-      if (sampleJob !== job) return;
-      sampleJob = null;
-      showSampleError("示例生成失败，修改样式后会重试。");
+      if (sampler.job !== job) return;
+      sampler.job = null;
+      showSampleError(sampler, "示例生成失败，请重试。", true);
     }
   }
 
@@ -438,7 +503,7 @@
 
   function updateControls() {
     const locked = busy || !snapshot;
-    for (const input of switches) input.disabled = locked;
+    for (const control of [...switches, ...chips]) control.disabled = locked;
     for (const id of LOCKABLE) $(id).disabled = locked;
     $("save").disabled = locked || !isDirty();
     $("style-save").disabled = locked || !isStyleDirty();
@@ -452,10 +517,25 @@
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
+    renderDrafts();
+  }
+
+  // 在标签上标出未保存的页面，切页后仍能看到。
+  function renderDrafts() {
+    const dirty = {
+      rules: isPolicyDirty(),
+      message: isContentDirty() || isStyleDirty(),
+      service: isDirty(),
+    };
+    for (const page of Object.keys(PAGE_NAMES)) $(`dirty-${page}`).hidden = !dirty[page];
+    const names = Object.keys(PAGE_NAMES).filter((page) => dirty[page]).map((page) => PAGE_NAMES[page]);
+    $("overview-drafts").hidden = !names.length;
+    $("overview-drafts").textContent = names.length
+      ? `${names.join("、")}页有未保存的修改，概览只反映已保存的设置。` : "";
   }
 
   function renderPolicy() {
-    const mode = $("policy-mode").value;
+    const mode = policyMode();
     const dirty = isPolicyDirty();
     for (const [key, { field }] of Object.entries(POLICY_TIMERS)) $(`${field}-field`).hidden = key !== mode;
     $("policy-hint").textContent = POLICY_HINTS[mode];
@@ -482,16 +562,46 @@
     $("content-stale-note").hidden = busy || !contentStale || !dirty;
   }
 
-  // 摘要只反映已保存的设置，不受草稿影响。
-  function summaryText({ config, configured, policy }, isWindows) {
-    if (!config.enabled) return "已关闭";
-    if (policy.mode === "never") return "已开启，但策略为永远不发送";
-    if (!configured) return "已开启，等待配置目标";
-    if (policy.mode === "always") return "已开启，永远发送";
-    if (!isWindows) return "已开启，当前平台不发送";
-    return policy.mode === "orca"
-      ? `已开启，Orca 不活跃 ${policy.orcaMinutes} 分钟后发送`
-      : `已开启，系统不活跃 ${policy.systemMinutes} 分钟后发送`;
+  // 页头和概览只反映已保存的设置，不受草稿影响。
+  const timerUnsupported = ({ platform, policy }) => (
+    platform !== "" && !/^win/i.test(platform) && Object.hasOwn(POLICY_TIMERS, policy.mode)
+  );
+
+  // 当前设置下不会发送的首要原因，会发送时为空。
+  function silentReason({ config, configured, policy, platform }) {
+    if (!configured) return "尚未配置消息服务，不会发送";
+    if (!config.enabled) return "总开关已关闭，不会发送";
+    if (policy.mode === "never") return "策略为永远不发送";
+    if (!KEYS.slice(1).some((key) => config[key])) return "未开启任何通知类型，不会发送";
+    if (timerUnsupported({ platform, policy })) return "当前不是 Windows 桌面版，此策略不会发送";
+    return "";
+  }
+
+  function conditionText({ mode, orcaMinutes, systemMinutes }) {
+    if (mode === "orca") return `Orca 不活跃 ${orcaMinutes} 分钟`;
+    if (mode === "system") return `系统不活跃 ${systemMinutes} 分钟`;
+    return mode === "always" ? "永远发送" : "永远不发送";
+  }
+
+  function renderOverview() {
+    const { config, configured, last, policy, target } = snapshot;
+    const reason = silentReason(snapshot);
+    const format = PRESETS[target.preset];
+    const state = config.enabled ? "已开启" : "已关闭";
+    const detail = !configured ? "未配置服务" : config.enabled && reason ? "当前不会发送" : format;
+    $("summary").textContent = `${state} · ${detail}`;
+
+    $("setup").hidden = configured;
+    $("overview-condition").textContent = conditionText(policy);
+    $("overview-reason").textContent = reason || (policy.mode === "always"
+      ? "直接发送已开启的通知类型" : "达到条件后，发送已开启的通知类型");
+    $("overview-reason").dataset.tone = reason ? "warn" : "";
+    for (const chip of chips) chip.setAttribute("aria-pressed", String(config[chip.dataset.toggle]));
+    $("types-count").textContent = `已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
+    $("current-target").textContent = configured ? format : "尚未配置";
+    $("current-host").textContent = configured ? target.host : "填写服务地址";
+    $("last").textContent = last || "暂无记录";
+    $("saved-target").textContent = configured ? `已保存：${[format, target.host].filter(Boolean).join(" · ")}` : "";
   }
 
   function renderStyle() {
@@ -536,17 +646,10 @@
 
   function render() {
     if (snapshot) {
-      const { config, configured, last, platform, policy, target } = snapshot;
-      const isWindows = /^win/i.test(platform);
-      for (const input of switches) input.checked = config[input.dataset.key];
-
-      $("summary").textContent = summaryText(snapshot, isWindows);
-      $("current-target").textContent = configured
-        ? [PRESETS[target.preset], target.host].filter(Boolean).join(" · ")
-        : "尚未配置";
-      $("last").textContent = last || "暂无记录";
-      $("platform-note").hidden = !platform || isWindows || !Object.hasOwn(POLICY_TIMERS, policy.mode);
+      for (const input of switches) input.checked = snapshot.config[input.dataset.key];
+      $("platform-note").hidden = !timerUnsupported(snapshot);
       $("retry").hidden = true;
+      renderOverview();
       renderPolicy();
       renderContent();
       renderStyle();
@@ -579,6 +682,7 @@
     }
     render();
     queueSample(0);
+    queue(savedSample, 0);
   }
 
   // ---- 请求 ----
@@ -652,29 +756,73 @@
 
   // ---- 交互 ----
 
+  for (const tab of tabs) tab.addEventListener("click", () => openPage(tab.dataset.page));
+
+  document.querySelector('[role="tablist"]').addEventListener("keydown", (event) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const index = tabs.indexOf(event.target.closest('[role="tab"]'));
+    const next = {
+      ArrowRight: (index + 1) % tabs.length,
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (index < 0 || next === undefined) return;
+    event.preventDefault();
+    openPage(tabs[next].dataset.page);
+    tabs[next].focus();
+  });
+
+  // 入口所在页面会隐藏，因此把焦点交给目标页面的标题。
+  for (const button of document.querySelectorAll("[data-go]")) {
+    button.addEventListener("click", () => {
+      openPage(button.dataset.go);
+      $(button.dataset.focus).focus({ preventScroll: true });
+    });
+  }
+
+  for (const button of document.querySelectorAll("[data-jump]")) {
+    button.addEventListener("click", () => {
+      const heading = $(button.dataset.jump);
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: "start" });
+    });
+  }
+
+  for (const sampler of [draftSample, savedSample]) {
+    $(`${sampler.card}-retry`).addEventListener("click", () => queue(sampler, 0));
+  }
+
+  // 开关和概览点选共用同一份配置，即时保存。
+  function setFlag(key, checked) {
+    if (key === "enabled" && checked && (isDirty() || !snapshot.configured)) {
+      const message = isDirty()
+        ? "目标有未保存的修改，请先保存或放弃，再开启通知。"
+        : "请先保存推送目标，再开启通知。";
+      render();
+      showStatus("message", message, "warn");
+      return;
+    }
+    const config = { ...snapshot.config, [key]: checked };
+    exclusive(async () => {
+      const saved = await configure({ config }, "message", "设置未能确认保存，请检查开关后重试。");
+      if (!saved) return;
+      if (snapshot.config[key] === checked) showStatus("message", "设置已保存。", "ok");
+      else showStatus("message", "设置未生效，请检查后重试。", "error");
+    });
+  }
+
   for (const input of switches) {
     input.addEventListener("change", () => {
-      if (busy || !snapshot) {
-        render();
-        return;
-      }
-      const key = input.dataset.key;
-      const { checked } = input;
-      if (key === "enabled" && checked && (isDirty() || !snapshot.configured)) {
-        const message = isDirty()
-          ? "目标有未保存的修改，请先保存或放弃，再开启通知。"
-          : "请先保存推送目标，再开启通知。";
-        render();
-        showStatus("message", message, "warn");
-        return;
-      }
-      const config = { ...snapshot.config, [key]: checked };
-      exclusive(async () => {
-        const saved = await configure({ config }, "message", "设置未能确认保存，请检查开关后重试。");
-        if (!saved) return;
-        if (snapshot.config[key] === checked) showStatus("message", "设置已保存。", "ok");
-        else showStatus("message", "设置未生效，请检查后重试。", "error");
-      });
+      if (busy || !snapshot) render();
+      else setFlag(input.dataset.key, input.checked);
+    });
+  }
+
+  for (const chip of chips) {
+    chip.addEventListener("click", () => {
+      if (busy || !snapshot) return;
+      setFlag(chip.dataset.toggle, !snapshot.config[chip.dataset.toggle]);
     });
   }
 
@@ -686,11 +834,11 @@
     updateControls();
   }
 
-  $("policy-mode").addEventListener("change", () => {
-    if (!snapshot) return;
+  $("policy-mode").addEventListener("change", (event) => {
+    if (!snapshot || event.target.type !== "radio") return;
     // 隐藏的输入若无效则恢复已保存的值，避免看不见的错误阻止保存。
     for (const [mode, { field, key }] of Object.entries(POLICY_TIMERS)) {
-      if (mode !== $("policy-mode").value && Number.isNaN(readMinutes(field))) {
+      if (mode !== policyMode() && Number.isNaN(readMinutes(field))) {
         $(field).value = String(snapshot.policy[key]);
       }
     }
@@ -699,12 +847,24 @@
   $("policy-orca").addEventListener("input", policyChanged);
   $("policy-system").addEventListener("input", policyChanged);
 
+  for (const button of document.querySelectorAll("[data-step]")) {
+    button.addEventListener("click", () => {
+      const timer = POLICY_TIMERS[policyMode()];
+      if (busy || !snapshot || !timer) return;
+      const minutes = readMinutes(timer.field);
+      // 当前输入无效时先回到已保存的值。
+      const next = Number.isNaN(minutes) ? snapshot.policy[timer.key] : minutes + Number(button.dataset.step);
+      $(timer.field).value = String(Math.min(MINUTES_MAX, Math.max(1, next)));
+      policyChanged();
+    });
+  }
+
   $("policy-discard").addEventListener("click", () => {
     if (busy || !snapshot) return;
     resetPolicy();
     policyChanged();
     showStatus("policy-result", "已放弃未保存的策略修改。");
-    $("policy-mode").focus();
+    focusPolicy();
   });
 
   $("policy-save").addEventListener("click", async () => {
@@ -743,7 +903,7 @@
         }
       }
     });
-    $("policy-result").focus();
+    settle("policy-result", "policy-save");
   });
 
   function contentChanged(delay) {
@@ -813,7 +973,7 @@
         }
       }
     });
-    $("content-result").focus();
+    settle("content-result", "content-save");
   });
 
   function draftChanged() {
@@ -964,7 +1124,7 @@
         }
       }
     });
-    $("style-result").focus();
+    settle("style-result", "style-save");
   });
 
   $("use-example").addEventListener("click", () => {
@@ -988,6 +1148,7 @@
     const target = readTarget();
     if (!target) return;
     $("confirm").hidden = true;
+    showStatus("message"); // 清掉“请先保存目标”之类的旧提示
     await exclusive(async () => {
       const saved = await configure(
         { config: { ...snapshot.config, enabled: false }, target },
@@ -1002,7 +1163,7 @@
       resetForm();
       showStatus("target-result", "目标已保存，总开关已关闭。请核对后手动开启。", "ok");
     });
-    $("target-result").focus();
+    settle("target-result", "save");
   });
 
   $("clear").addEventListener("click", () => {
@@ -1031,7 +1192,7 @@
       resetForm();
       showStatus("target-result", "目标已清除，通知已关闭。", "ok");
     });
-    $("target-result").focus();
+    settle("target-result", "confirm-clear");
   });
 
   $("preview").addEventListener("click", () => {
@@ -1069,6 +1230,11 @@
   });
 
   $("retry").addEventListener("click", load);
+
+  // 页头高度随提示文字变化，同步给滚动定位，避免挡住聚焦的输入框。
+  new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--top-height", `${Math.ceil($("top").offsetHeight)}px`);
+  }).observe($("top"));
 
   load();
 })();
