@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_CONTENT } from '../src/content.mjs';
 import { renderCard } from '../src/card.mjs';
+import { DEFAULT_STYLE } from '../src/style.mjs';
 
 const NOW = Date.UTC(2026, 0, 2, 3, 4, 5); // 北京时间 01-02 11:04
 const render = (overrides = {}, content = DEFAULT_CONTENT) =>
@@ -16,6 +17,25 @@ test('返回完整且仅包含约定字段的卡片', () => {
     format: 'markdown',
     tag: 'mobile',
   });
+});
+
+test('飞书与 Apprise 共用标记，关闭时间后仍可区分来源，自定义 JSON 可单独取别名', () => {
+  const input = { workspace: 'demo', kind: 'attention', now: NOW };
+  const content = { ...DEFAULT_CONTENT, showTime: false };
+  for (const devicePosition of ['title', 'footer']) {
+    const style = { ...DEFAULT_STYLE, device: ' 家里 ', devicePosition };
+    const { title, body } = renderCard(input, undefined, style, content);
+    const { card } = renderCard(input, { preset: 'feishu' }, style, content);
+    assert.equal(card.header.title.content, title);
+    assert.equal(card.elements[0].text.content, body);
+    assert.equal(title.startsWith('【家里】'), devicePosition === 'title');
+    assert.equal(body.endsWith('【家里】 · Notify'), devicePosition === 'footer');
+    assert.ok(body.endsWith(' · Notify'));
+    assert.doesNotMatch(body, /北京时间/);
+    const target = { preset: 'custom', template: '{"source":"{{device}}"}' };
+    assert.deepEqual(renderCard(input, target, style), { source: '家里' });
+    assert.deepEqual(renderCard(input, target), { source: '' });
+  }
 });
 
 test('kind 映射状态与类型', () => {

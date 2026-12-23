@@ -91,9 +91,9 @@ function fakeMonitor() {
   };
 }
 
-function fakeOrca({ config, target, policy, content } = {}) {
+function fakeOrca({ config, target, policy, content, style } = {}) {
   const orca = {
-    stored: new Map(Object.entries({ config, policy, content }).filter(([, value]) => value)),
+    stored: new Map(Object.entries({ config, policy, content, style }).filter(([, value]) => value)),
     secret: new Map(target ? [['target', JSON.stringify(target)]] : []),
     handlers: new Map(),
     posts: [],
@@ -132,9 +132,9 @@ function fakeOrca({ config, target, policy, content } = {}) {
 
 /** 默认用 always 策略，便于直接检查发送内容。 */
 async function setup({
-  config = ALL_ON, target = TARGET, policy = ALWAYS, content, readReply = async () => '', ...deps
+  config = ALL_ON, target = TARGET, policy = ALWAYS, content, style, readReply = async () => '', ...deps
 } = {}) {
-  const orca = fakeOrca({ config, target, policy, content });
+  const orca = fakeOrca({ config, target, policy, content, style });
   const requests = [];
   const reads = [];
   const clock = fakeClock();
@@ -196,13 +196,96 @@ test('默认配置、快照与状态栏', async () => {
 
 test('手动保存的样式重启后保留，不被默认值覆盖', async () => {
   const { orca, worker, shared } = await setup();
-  const style = { ...DEFAULT_STYLE, preset: 'session', showTitle: false };
+  const style = { ...DEFAULT_STYLE, preset: 'session', showTitle: false,
+    device: '笔记本', devicePosition: 'footer', keyword: '' };
   assert.equal((await orca.request('notify.style', { style })).ok, true);
   worker.stop();
   const again = createWorker(orca, shared);
   await again.start();
   assert.deepEqual((await orca.request('notify.snapshot')).style, style);
   again.stop();
+});
+
+test('两台设备独立保存别名，预览与实际请求一致，校验失败不覆盖原值', async () => {
+  const devices = [[await setup({ renderCard: undefined }), '家里台式机'],
+    [await setup({ renderCard: undefined }), '公司笔记本']];
+  for (const [{ orca }, device] of devices) {
+    const style = { ...DEFAULT_STYLE, device };
+    assert.equal((await orca.request('notify.style', { style })).ok, true);
+    assert.equal((await orca.request('notify.style', { style: { ...style, device: '@all' } })).ok, false);
+  }
+  for (const [{ orca, cards, worker }, device] of devices) {
+    const sample = await orca.request('notify.sample', { kind: 'success' });
+    const preview = await orca.request('notify.preview', { kind: 'success', preset: 'custom',
+      template: '{"from":"{{device}}","title":"{{title}}","body":"{{body}}"}' });
+    assert.deepEqual(JSON.parse(preview.body), { from: device, title: sample.title, body: sample.body });
+    assert.ok(sample.title.startsWith(`【${device}】`));
+    orca.emit(ev('working', 0));
+    orca.emit(ev('done', 1, { outcome: 'success' }));
+    await flush();
+    assert.equal(cards().length, 1);
+    assert.ok(cards()[0].title.startsWith(`【${device}】`));
+    assert.ok(cards()[0].body.endsWith(' · Notify'));
+    assert.equal(cards()[0].tag, 'mobile');
+    worker.stop();
+  }
+});
+
+test('旧版四字段自定义样式读取后补齐默认值，按原模板实际发送', async () => {
+  const legacy = { preset: 'custom', title: '旧版 {{status}}', body: '{{workspace}}\n{{detail}}', showTitle: false };
+  const { orca, cards, last } = await setup({ style: legacy, renderCard: undefined });
+  assert.deepEqual((await orca.request('notify.snapshot')).style, { ...DEFAULT_STYLE, ...legacy });
+  assert.deepEqual(orca.stored.get('style'), legacy); // 只读取，不改写
+  finish(orca);
+  await flush();
+  assert.deepEqual(cards().map(({ title, body }) => ({ title, body })),
+    [{ title: '旧版 正常结束', body: 'Alpha\n观察 1 秒 · Notify' }]);
+  assert.equal(await last(), '已发送（正常结束）');
+});
+
+test('样式保存失败时返回明确原因，已保存的样式和实际发送不变', async () => {
+  const saved = { ...DEFAULT_STYLE, device: '公司' };
+  const { orca, cards } = await setup({ style: saved, content: SUMMARY, renderCard: undefined });
+  const save = (style) => orca.request('notify.style', { style });
+  const unchanged = async () => {
+    assert.deepEqual((await orca.request('notify.snapshot')).style, saved);
+    assert.deepEqual(orca.stored.get('style'), saved);
+  };
+
+  // 正常结束的示例有回复，其他事件没有，因此不能保存。
+  const empty = { ...saved, preset: 'custom', title: '标题', body: '{{reply}}', keyword: '' };
+  const show = (kind) => orca.request('notify.sample', { kind, style: empty, content: SUMMARY });
+  assert.equal((await show('success')).ok, true);
+  const refused = await save(empty);
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /部分通知.*为空.*固定文字.*\{\{status\}\}.*服务关键词/);
+  assert.deepEqual(await show('attention'), refused);
+  assert.deepEqual(await save({ ...empty, body: ' ' }), { ok: false, error: '正文不能为空' });
+  await unchanged();
+
+  // 绕过面板直接请求时，worker 仍会校验。
+  for (const preset of ['status', 'custom']) {
+    for (const [key, name] of [['device', '本机别名'], ['keyword', '服务关键词']]) {
+      const result = await save({ ...saved, preset, [key]: 'a/b' });
+      assert.equal(result.ok, false);
+      assert.ok(result.error.startsWith(`${name}限 24 字`));
+    }
+  }
+  await unchanged();
+
+  const { set } = orca.storage;
+  orca.storage.set = async () => { throw new Error(PASSWORD); };
+  assert.deepEqual(await save({ ...saved, device: '家里' }), { ok: false, error: '保存样式失败' });
+  await unchanged();
+  orca.storage.set = set;
+
+  finish(orca);
+  await flush();
+  assert.equal(cards().length, 1);
+  assert.ok(cards()[0].title.startsWith('【公司】'));
+
+  // 按提示补上 {{status}} 后可以保存。
+  assert.equal((await save({ ...empty, body: '{{status}}\n{{reply}}' })).ok, true);
 });
 
 test('关闭时不跟踪、不发送；开启后不补发关闭期间开始的轮次', async () => {

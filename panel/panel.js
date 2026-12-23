@@ -10,6 +10,7 @@
     "policy-mode", "policy-orca", "policy-system", "policy-discard",
     "content-enabled", "content-summary", "content-mode", "content-max", "content-question", "content-detect",
     "content-workspace", "content-agent", "content-code", "content-duration", "content-time", "content-discard",
+    "style-device", "style-position", "style-keyword",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
   ];
@@ -57,12 +58,15 @@
     custom: "自行编写标题和正文。",
   };
   const STYLE_VARS = [
-    "session", "code", "agent", "workspace", "status", "icon",
+    "device", "session", "code", "agent", "workspace", "status", "icon",
     "detail", "duration", "time", "event", "type", "color",
     "reply", "summary", "question", "conclusion", "topic", "replyStatus",
   ];
   const TITLE_MAX = 120;
   const BODY_MAX = 1000;
+  // 与 worker 的校验一致，按码点计数。
+  const LABEL_MAX = 24;
+  const LABEL = /^[\p{L}\p{N} _-]+$/u;
   const SAMPLE_DELAY = 250;
   const MESSAGE_TIME = 3000;
   const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
@@ -141,6 +145,9 @@
       example: text(value.example),
       style: {
         preset: value.style.preset,
+        device: text(value.style.device),
+        devicePosition: value.style.devicePosition === "footer" ? "footer" : "title",
+        keyword: text(value.style.keyword ?? "Notify"),
         ...parseTemplates(value.style),
         showTitle: value.style.showTitle !== false,
       },
@@ -363,11 +370,15 @@
     title: $("style-title").value,
     body: $("style-body").value,
     showTitle: $("style-show-title").checked,
+    device: $("style-device").value.trim(),
+    devicePosition: $("style-position").value,
+    keyword: $("style-keyword").value.trim(),
   });
 
   const sameTemplates = (a, b) => a.title === b.title && a.body === b.body;
   const sameStyle = (a, b) => (
     a.preset === b.preset && a.showTitle === b.showTitle && sameTemplates(a, b)
+    && a.device === b.device && a.devicePosition === b.devicePosition && a.keyword === b.keyword
   );
 
   const isStyleDirty = () => Boolean(snapshot) && !sameStyle(readStyle(), snapshot.style);
@@ -389,7 +400,18 @@
     return "";
   }
 
-  // 返回首个有误的字段，无误时返回 null。
+  // 别名和关键词对内置、自定义样式都生效。返回首个有误的字段，无误时返回 null。
+  function labelProblem({ device, keyword }) {
+    const checks = [["style-device", device, "本机别名"], ["style-keyword", keyword, "服务关键词"]];
+    for (const [field, value, name] of checks) {
+      if ([...value].length > LABEL_MAX || (value && !LABEL.test(value))) {
+        return { field, message: `${name}限 ${LABEL_MAX} 字，仅支持文字、数字、空格、短横线和下划线。` };
+      }
+    }
+    return null;
+  }
+
+  // 检查标题和正文模板，返回值同上。
   function styleProblem({ preset, title, body }) {
     const checks = [["style-title", title, "标题", TITLE_MAX], ["style-body", body, "正文", BODY_MAX]];
     for (const [field, value, name, max] of checks) {
@@ -402,12 +424,16 @@
   }
 
   function clearStyleInvalid() {
-    $("style-title").removeAttribute("aria-invalid");
-    $("style-body").removeAttribute("aria-invalid");
+    for (const id of ["style-device", "style-keyword", "style-title", "style-body"]) {
+      $(id).removeAttribute("aria-invalid");
+    }
   }
 
   function resetStyle() {
     const { preset, title, body, showTitle } = snapshot.style;
+    $("style-device").value = snapshot.style.device;
+    $("style-position").value = snapshot.style.devicePosition;
+    $("style-keyword").value = snapshot.style.keyword;
     $("style-preset").value = preset;
     $("style-title").value = title;
     $("style-body").value = body;
@@ -468,7 +494,8 @@
       showSampleError(sampler, CHARS_ERROR);
       return;
     }
-    const problem = params.style.preset === "custom" ? styleProblem(params.style) : null;
+    const problem = labelProblem(params.style)
+      ?? (params.style.preset === "custom" ? styleProblem(params.style) : null);
     if (problem) {
       showSampleError(sampler, problem.message);
       return;
@@ -506,6 +533,9 @@
     for (const control of [...switches, ...chips]) control.disabled = locked;
     for (const id of LOCKABLE) $(id).disabled = locked;
     $("save").disabled = locked || !isDirty();
+    const style = readStyle();
+    const placed = style.preset === "custom" && (style.title.includes("{{device}}") || style.body.includes("{{device}}"));
+    $("style-position").disabled = locked || !style.device || placed;
     $("style-save").disabled = locked || !isStyleDirty();
     $("policy-save").disabled = locked || !isPolicyDirty();
     $("content-save").disabled = locked || !isContentDirty();
@@ -1026,6 +1056,9 @@
     queueSample(delay);
   }
 
+  $("style-device").addEventListener("input", () => styleChanged());
+  $("style-position").addEventListener("change", () => styleChanged(0));
+  $("style-keyword").addEventListener("input", () => styleChanged());
   $("style-preset").addEventListener("change", () => styleChanged(0));
   $("style-show-title").addEventListener("change", () => styleChanged(0));
   $("style-title").addEventListener("input", () => styleChanged());
@@ -1073,7 +1106,7 @@
     $("style-show-title").checked = true;
     styleChanged(0);
     showStatus("style-result", isStyleDirty()
-      ? "已还原为状态/待办优先，保存后生效。自定义内容仍保留。"
+      ? "已还原为状态/待办优先，保存后生效。本机别名、服务关键词和自定义内容仍保留。"
       : "已还原为状态/待办优先。");
     $("style-preset").focus();
   });
@@ -1089,14 +1122,16 @@
   $("style-save").addEventListener("click", async () => {
     if (busy || !snapshot || !isStyleDirty()) return;
     const style = readStyle();
-    const problem = styleProblem(style);
+    const wrongLabel = labelProblem(style);
+    const problem = wrongLabel ?? styleProblem(style);
     clearStyleInvalid();
     $("style-confirm").hidden = true;
     if (problem) {
-      const custom = style.preset === "custom";
-      if (custom) $(problem.field).setAttribute("aria-invalid", "true");
-      showStatus("style-result", custom ? problem.message : `自定义草稿有误，${problem.message}`, "error");
-      $(custom ? problem.field : "style-preset").focus();
+      // 选择内置样式时模板输入框是隐藏的，别名和关键词始终可见。
+      const visible = Boolean(wrongLabel) || style.preset === "custom";
+      if (visible) $(problem.field).setAttribute("aria-invalid", "true");
+      showStatus("style-result", visible ? problem.message : `自定义草稿有误，${problem.message}`, "error");
+      $(visible ? problem.field : "style-preset").focus();
       return;
     }
     await exclusive(async () => {
@@ -1108,7 +1143,7 @@
           return;
         }
         applySnapshot(result.snapshot);
-        if (snapshot.style.preset !== style.preset || snapshot.style.showTitle !== style.showTitle) {
+        if (!sameStyle(snapshot.style, style)) {
           showStatus("style-result", "样式未能确认生效，请检查后重试。", "error");
           return;
         }
