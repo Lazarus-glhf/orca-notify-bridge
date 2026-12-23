@@ -215,6 +215,18 @@
         </select>
         <p id="style-hint" class="muted"></p>
 
+        <label class="field-label" for="style-device">本机别名（可选）</label>
+        <input id="style-device" type="text" maxlength="24" placeholder="例如 家里台式机、公司笔记本" autocomplete="off" spellcheck="false" aria-describedby="style-device-help style-result" disabled>
+        <p id="style-device-help" class="muted">每台设备分别填写，留空不显示。插件不会自动读取系统设备名。</p>
+        <label class="field-label" for="style-position">别名位置</label>
+        <select id="style-position" disabled>
+          <option value="title">标题开头（默认）</option>
+          <option value="footer">正文末尾，服务关键词之前</option>
+        </select>
+        <label class="field-label" for="style-keyword">服务关键词</label>
+        <input id="style-keyword" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="留空不追加" aria-describedby="style-keyword-help style-result" disabled>
+        <p id="style-keyword-help" class="muted">默认在正文末尾追加「· Notify」。服务有关键词校验时请保留，否则可能收不到通知。本机别名和服务关键词各限 24 字，仅支持文字、数字、空格、短横线和下划线。请勿填写密钥。</p>
+
         <div id="style-sample" class="sample" role="group" aria-label="草稿通知示例" tabindex="-1" hidden>
           <p id="style-sample-title" class="sample-title"></p>
           <p id="style-sample-body" class="sample-body"></p>
@@ -253,10 +265,11 @@
             <span id="style-body-count" class="muted"></span>
           </div>
           <textarea id="style-body" rows="5" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled></textarea>
-          <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。末尾会自动补上 Notify。</p>
+          <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。使用 <code>{{device}}</code> 可自行安排别名位置，插件不会重复添加。</p>
           <details>
             <summary>样式变量</summary>
             <ul class="vars">
+              <li><code>{{device}}</code> 本机别名</li>
               <li><code>{{session}}</code> 会话标题</li>
               <li><code>{{code}}</code> 会话短码</li>
               <li><code>{{agent}}</code> Agent</li>
@@ -336,6 +349,7 @@
             <ul class="vars">
               <li><code>{{title}}</code> 标题</li>
               <li><code>{{body}}</code> 正文</li>
+              <li><code>{{device}}</code> 本机别名</li>
               <li><code>{{session}}</code> 会话标题</li>
               <li><code>{{code}}</code> 会话短码</li>
               <li><code>{{agent}}</code> Agent</li>

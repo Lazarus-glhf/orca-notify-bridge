@@ -5,18 +5,18 @@ const MAX_BODY = 1000;
 const MAX_VALUE = 200;
 const MAX_TITLE_OUTPUT = 300;
 const MAX_BODY_OUTPUT = 4000;
-const SIGNATURE = '· Notify';
+const LABEL = /^[\p{L}\p{N} _-]+$/u;
 
-const STYLE_KEYS = ['preset', 'title', 'body', 'showTitle'];
+const REQUIRED_KEYS = ['preset', 'title', 'body', 'showTitle'];
 const STRING_VARS = [
   'workspace', 'agent', 'session', 'code', 'status', 'icon',
   'detail', 'time', 'event', 'type', 'color',
 ];
-const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'device']);
 
 const template = (title, ...lines) => Object.freeze({ title, body: lines.join('\n') });
 
-// 末尾的「· Notify」由 renderStyle 统一补上。
+// 本机别名和服务关键词由 renderStyle 统一处理。
 export const STYLES = Object.freeze({
   status: template(
     '{{icon}} {{status}}｜{{session}} · {{code}}',
@@ -47,7 +47,17 @@ export const DEFAULT_STYLE = Object.freeze({
   title: STYLES.status.title,
   body: STYLES.status.body,
   showTitle: true,
+  device: '',
+  devicePosition: 'title',
+  keyword: 'Notify',
 });
+
+function label(value, name) {
+  if (typeof value !== 'string' || tooLong(value, 24) || (value && !LABEL.test(value))) {
+    fail(`${name}限 24 字，仅支持文字、数字、空格、短横线和下划线`);
+  }
+  return value.trim();
+}
 
 // 控制、格式、行段分隔字符和孤立代理项。零宽连字用于组合 emoji，单独放行。
 const CONTROL = /(?!\u200d)[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u;
@@ -93,15 +103,19 @@ export function normalizeStyle(input) {
   let copy;
   try {
     const keys = Reflect.ownKeys(input);
-    if (keys.length === STYLE_KEYS.length && STYLE_KEYS.every((key) => keys.includes(key))) {
-      copy = Object.fromEntries(STYLE_KEYS.map((key) => [key, input[key]]));
+    // 旧版只有四个必填字段，缺少的新字段按默认值补齐。
+    if (REQUIRED_KEYS.every((key) => keys.includes(key)) && keys.every((key) => Object.hasOwn(DEFAULT_STYLE, key))) {
+      copy = { ...DEFAULT_STYLE, ...Object.fromEntries(keys.map((key) => [key, input[key]])) };
     }
   } catch {
     // 统一在下方报错，不透出原始异常。
   }
   if (!copy) fail('样式格式无效');
 
-  const { preset, title, body, showTitle } = copy;
+  const { preset, title, body, showTitle, devicePosition } = copy;
+  if (!['title', 'footer'].includes(devicePosition)) fail('别名位置无效');
+  const device = label(copy.device, '本机别名');
+  const keyword = label(copy.keyword, '服务关键词');
   if (typeof preset !== 'string' || (preset !== 'custom' && !Object.hasOwn(STYLES, preset))) {
     fail('未知样式');
   }
@@ -120,14 +134,15 @@ export function normalizeStyle(input) {
 
   checkTemplate(title);
   checkTemplate(body);
-  return { preset, title, body, showTitle };
+  return { preset, title, body, showTitle, device, devicePosition, keyword };
 }
 
-function readVars(input) {
+function readVars(input, device) {
   const values = new Map();
   try {
     for (const name of VAR_NAMES) {
-      if (Object.hasOwn(input, name)) values.set(name, input[name]);
+      if (name === 'device') values.set(name, device);
+      else if (Object.hasOwn(input, name)) values.set(name, input[name]);
     }
   } catch {
     fail('变量无效');
@@ -150,14 +165,24 @@ function readVars(input) {
   return values;
 }
 
-function sign(body) {
+function sign(body, device, keyword) {
   let text = body.trimEnd();
-  if (!text.endsWith(SIGNATURE)) return text ? `${text} ${SIGNATURE}` : SIGNATURE;
-  for (;;) {
-    const head = text.slice(0, -SIGNATURE.length).trimEnd();
-    if (!head.endsWith(SIGNATURE)) return text;
+  const signature = keyword && `· ${keyword}`;
+  let gap = ' ';
+  // 模板可能已经带有关键词。插入别名时重组末尾，关键词独立成行的仍独立成行。
+  if (signature && text.endsWith(signature)) {
+    let head = text.slice(0, -signature.length).trimEnd();
+    while (head.endsWith(signature)) {
+      text = head;
+      head = text.slice(0, -signature.length).trimEnd();
+    }
+    if (!device) return text;
+    const space = text.slice(head.length, -signature.length);
+    if (space.includes('\n')) gap = space;
     text = head;
   }
+  const mark = [device && `【${device}】`, signature].filter(Boolean).join(' ');
+  return [text, mark].filter(Boolean).join(gap);
 }
 
 const join = (parts, separator = ' · ') => parts.filter(Boolean).join(separator);
@@ -226,8 +251,14 @@ function builtIn(preset, v, content) {
 }
 
 export function renderStyle(style, vars, content) {
+  const { title, body } = renderMessage(style, vars, content);
+  return { title, body };
+}
+
+// 自定义 JSON 使用和标题、正文相同的已校验别名。
+export function renderMessage(style, vars, content) {
   const normalized = normalizeStyle(style);
-  const values = readVars(vars);
+  const values = readVars(vars, normalized.device);
   let title, body;
   if (content && normalized.preset !== 'custom') {
     ({ title, body } = builtIn(normalized.preset, vars, content));
@@ -237,11 +268,19 @@ export function renderStyle(style, vars, content) {
     title = substitute(source.title, valueOf).trim();
     body = substitute(source.body, valueOf);
   }
-  body = sign(body);
   if (!title) fail('标题不能为空');
+  const placed = normalized.preset === 'custom'
+    && (normalized.title.includes('{{device}}') || normalized.body.includes('{{device}}'));
+  const device = !placed && normalized.device;
+  if (device && normalized.devicePosition === 'title') title = `【${device}】${title}`;
+  body = sign(body, normalized.devicePosition === 'footer' && device, normalized.keyword);
+  // 模板不为空，但变量在部分通知中没有值。
+  if (!body.trim()) {
+    fail('部分通知的正文会为空，例如没有回复内容时。请在正文模板中加入固定文字或 {{status}}，或保留服务关键词。');
+  }
   if (tooLong(title, MAX_TITLE_OUTPUT) || tooLong(body, MAX_BODY_OUTPUT)) fail('通知内容过长');
   // 对成品再查一次，防止模板与变量拼出禁用内容。
   checkUnsafe(title);
   checkUnsafe(body);
-  return { title, body };
+  return { title, body, device: normalized.device };
 }

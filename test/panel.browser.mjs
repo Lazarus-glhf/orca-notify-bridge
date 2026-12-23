@@ -7,6 +7,8 @@ import { createRequire } from 'node:module';
 import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
+import { DEFAULT_CONTENT } from '../src/content.mjs';
+import { DEFAULT_STYLE } from '../src/style.mjs';
 import { normalizeTarget } from '../src/transport.mjs';
 import { createWorker } from '../src/worker.mjs';
 
@@ -174,6 +176,148 @@ function panelTest(name, options, run) {
     }
   });
 }
+
+panelTest('本机别名和关键词支持草稿、放弃、保存、自定义位置和服务预览', {}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  assert.equal(await p.$('#style-keyword').inputValue(), 'Notify');
+  await p.$('#style-device').fill('家里');
+  await p.expectText('#style-sample-title', /^【家里】/);
+  assert.equal((await p.snapshot()).style.device, '');
+  await p.$('#style-discard').click();
+  assert.equal(await p.$('#style-device').inputValue(), '');
+  await p.$('#style-device').fill('公司');
+  await p.$('#style-position').selectOption('footer');
+  await p.$('#style-keyword').fill('提醒');
+  await p.expectText('#style-sample-body', /【公司】 · 提醒$/);
+  await p.tab('service');
+  await p.$('#preview').click();
+  await p.expectText('#preview-body', /【公司】 · 提醒/);
+  assert.deepEqual(p.writes(), []);
+  await p.tab('message');
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+  await p.tab('overview');
+  await p.expectText('#overview-sample-body', /【公司】 · 提醒$/);
+  assert.equal((await p.snapshot()).config.enabled, true);
+  await p.tab('message');
+  await p.$('#style-preset').selectOption('custom');
+  await p.$('#style-title').fill('{{device}} / {{agent}}');
+  await p.$('#style-keyword').fill('');
+  await p.expectText('#style-sample-title', '公司 / Claude');
+  assert.doesNotMatch(await p.text('#style-sample-body'), /公司|提醒|Notify/);
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+  assert.equal((await p.snapshot()).style.keyword, '');
+});
+
+panelTest('自定义正文只在部分通知为空时，阻止保存并说明如何修改', {
+  content: { ...DEFAULT_CONTENT, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  await p.$('#style-kind').selectOption('success');
+  await p.$('#style-preset').selectOption('custom');
+  await p.$('#style-body').fill('{{reply}}');
+  await p.$('#style-keyword').fill('');
+  await eventually(async () => {
+    const body = await p.text('#style-sample-body');
+    assert.match(body, /联机关卡/);
+    assert.doesNotMatch(body, /Notify|北京时间/);
+  });
+  assert.equal(await p.text('#style-sample-result'), '');
+
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', /部分通知.*为空.*固定文字.*\{\{status\}\}.*服务关键词/);
+  assert.deepEqual((await p.snapshot()).style, DEFAULT_STYLE);
+  assert.equal(await p.$('#style-body').inputValue(), '{{reply}}');
+
+  await p.$('#style-body').fill('{{status}}\n{{reply}}');
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+  assert.equal((await p.snapshot()).style.body, '{{status}}\n{{reply}}');
+});
+
+panelTest('别名或关键词无效时，内置和自定义样式都标记并聚焦该字段', {}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  let saves = 0;
+  for (const preset of ['status', 'custom']) {
+    await p.$('#style-preset').selectOption(preset);
+    for (const [id, name] of [['style-device', '本机别名'], ['style-keyword', '服务关键词']]) {
+      const field = p.$(`#${id}`);
+      const message = `${name}限 24 字，仅支持文字、数字、空格、短横线和下划线。`;
+      await field.fill('a/b');
+      await p.$('#style-save').click();
+      await p.expectText('#style-result', message);
+      assert.equal(await field.getAttribute('aria-invalid'), 'true');
+      assert.equal(await p.$('#style [aria-invalid]').count(), 1);
+      assert.equal(await p.focused(), id);
+      await p.expectText('#style-sample-result', message); // 预览与保存结论一致
+      assert.equal(p.writes().length, saves);
+
+      await field.fill('公司');
+      assert.equal(await field.getAttribute('aria-invalid'), null);
+      assert.equal(await p.text('#style-result'), '');
+      await p.expectText('#style-sample-result', '');
+    }
+    await p.$('#style-save').click();
+    await p.expectText('#style-result', '样式已保存。');
+    saves += 1;
+    const { style } = await p.snapshot();
+    assert.deepEqual([style.preset, style.device, style.keyword], [preset, '公司', '公司']);
+  }
+});
+
+panelTest('别名为空或自定义模板含 {{device}} 时，别名位置不可选', {}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  const enabled = (expected) => eventually(async () => (
+    assert.equal(await p.$('#style-position').isEnabled(), expected)));
+  await enabled(false);
+  await p.$('#style-device').fill('公司');
+  await enabled(true);
+  await p.$('#style-device').fill('  ');
+  await enabled(false);
+  await p.$('#style-device').fill('公司');
+  await p.$('#style-preset').selectOption('custom');
+  await enabled(true);
+  for (const id of ['style-title', 'style-body']) {
+    await p.$(`#${id}`).fill('{{device}} {{status}}');
+    await enabled(false);
+    // 内置样式不使用自定义模板，位置仍然有效。
+    await p.$('#style-preset').selectOption('status');
+    await enabled(true);
+    await p.$('#style-preset').selectOption('custom');
+    await enabled(false);
+    await p.$(`#${id}`).fill('{{status}}');
+    await enabled(true);
+  }
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('还原默认样式时保留本机别名、别名位置和服务关键词', {}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  await p.$('#style-device').fill('公司');
+  await p.$('#style-position').selectOption('footer');
+  await p.$('#style-keyword').fill('提醒');
+  await p.$('#style-preset').selectOption('session');
+  await p.$('#style-show-title').click();
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+
+  await p.$('#style-default').click();
+  await p.expectText('#style-result', /已还原.*本机别名、服务关键词和自定义内容仍保留/);
+  assert.equal(await p.$('#style-preset').inputValue(), 'status');
+  assert.equal(await p.$('#style-device').inputValue(), '公司');
+  assert.equal(await p.$('#style-position').inputValue(), 'footer');
+  assert.equal(await p.$('#style-keyword').inputValue(), '提醒');
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+  assert.deepEqual((await p.snapshot()).style,
+    { ...DEFAULT_STYLE, device: '公司', devicePosition: 'footer', keyword: '提醒' });
+});
 
 panelTest('默认概览，标签支持点击和键盘，切页不写入', {}, async (p) => {
   await p.ready();

@@ -6,7 +6,7 @@ const MAX_DEPTH = 16;
 
 const STRING_VARS = ['title', 'body', 'type', 'workspace', 'event', 'time',
   'session', 'code', 'agent', 'status', 'detail', 'icon'];
-const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'color']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'color', 'device']);
 const COLORS = new Set(['green', 'red', 'orange', 'blue']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -32,7 +32,7 @@ function checkVars(input) {
   for (const name of STRING_VARS) {
     if (typeof vars.get(name) !== 'string') fail('变量无效');
   }
-  for (const name of REPLY_FIELDS) {
+  for (const name of [...REPLY_FIELDS, 'device']) {
     if (!Object.hasOwn(input, name)) vars.set(name, '');
     if (typeof vars.get(name) !== 'string') fail('变量无效');
   }

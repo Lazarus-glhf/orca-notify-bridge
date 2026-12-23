@@ -1,5 +1,5 @@
 import { DEFAULT_CONTENT, analyzePrompt, analyzeReply, isSafe } from './content.mjs';
-import { DEFAULT_STYLE, renderStyle } from './style.mjs';
+import { DEFAULT_STYLE, renderMessage } from './style.mjs';
 import { renderPayload } from './template.mjs';
 
 const KINDS = new Map([
@@ -103,7 +103,7 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
     event: kind === 'success' ? 'completed' : kind,
     color: colors[type],
   };
-  return { ...vars, ...renderStyle(style, vars, content) };
+  return { ...vars, ...renderMessage(style, vars, content) };
 }
 
 export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE, content = DEFAULT_CONTENT) {

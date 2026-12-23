@@ -18,6 +18,7 @@ const VARS = Object.freeze({
 });
 
 const UNSAFE = '包含禁用的提及、标签或链接';
+const EMPTY_BODY = '部分通知的正文会为空，例如没有回复内容时。请在正文模板中加入固定文字或 {{status}}，或保留服务关键词。';
 const style = (overrides = {}) => ({ ...DEFAULT_STYLE, ...overrides });
 const custom = (templates, vars = {}) =>
   renderStyle(style({ preset: 'custom', title: '标题', body: '正文', ...templates }), { ...VARS, ...vars });
@@ -35,6 +36,7 @@ test('导出契约', () => {
   for (const item of Object.values(STYLES)) assert.deepEqual(Object.keys(item), ['title', 'body']);
   assert.deepEqual(DEFAULT_STYLE, {
     preset: 'status', title: STYLES.status.title, body: STYLES.status.body, showTitle: true,
+    device: '', devicePosition: 'title', keyword: 'Notify',
   });
   assert.ok(Object.isFrozen(STYLES) && Object.isFrozen(STYLES.status) && Object.isFrozen(DEFAULT_STYLE));
 });
@@ -74,12 +76,75 @@ for (const [preset, expected] of Object.entries(EXPECTED)) {
   });
 }
 
-test('normalizeStyle 返回四个字段的副本', () => {
+test('normalizeStyle 返回完整样式的副本', () => {
   const input = style();
   const result = normalizeStyle(input);
   assert.deepEqual(result, input);
   assert.notEqual(result, input);
   assert.deepEqual(normalizeStyle(DEFAULT_STYLE), DEFAULT_STYLE);
+});
+
+test('旧版样式保留标题、正文、开关和默认关键词', () => {
+  const legacy = { preset: 'custom', title: '旧版', body: '{{detail}}', showTitle: false };
+  assert.deepEqual(normalizeStyle(legacy), { ...DEFAULT_STYLE, ...legacy });
+  assert.deepEqual(renderStyle(legacy, VARS), { title: '旧版', body: '观察 55 秒 · Notify' });
+});
+
+test('别名可放在标题或关键词之前，自定义变量接管位置', () => {
+  const device = '  笔记本-2  ';
+  assert.deepEqual(custom({ device }), { title: '【笔记本-2】标题', body: '正文 · Notify' });
+  assert.deepEqual(custom({ device, devicePosition: 'footer', body: '正文 · Notify · Notify' }),
+    { title: '标题', body: '正文 【笔记本-2】 · Notify' });
+  assert.deepEqual(custom({ device, body: '{{device}}｜正文', keyword: '提醒' }),
+    { title: '标题', body: '笔记本-2｜正文 · 提醒' });
+  assert.deepEqual(custom({ device, title: '来自{{device}}', devicePosition: 'footer', keyword: '' }),
+    { title: '来自笔记本-2', body: '正文' });
+  assert.equal(custom({ keyword: '提醒', body: '正文 · 提醒 · 提醒' }).body, '正文 · 提醒');
+  assert.equal(custom({ keyword: '', body: '正文 · Notify' }).body, '正文 · Notify');
+  assert.equal(custom({ device: '  ', body: '{{device}}正文' }).body, '正文 · Notify');
+  rejects(() => custom({ keyword: '', body: '{{device}}' }), EMPTY_BODY);
+});
+
+test('模板为空与渲染后为空分别提示，按提示修改后可用', () => {
+  const body = '{{reply}}';
+  rejects(() => custom({ keyword: '', body: ' \n' }), '正文不能为空');
+  rejects(() => custom({ keyword: '', body }), EMPTY_BODY);
+  rejects(() => custom({ keyword: '', body: `${body}\n{{summary}}` }), EMPTY_BODY);
+  assert.equal(custom({ keyword: '', body }, { reply: '已处理' }).body, '已处理');
+  assert.equal(custom({ keyword: '', body: `{{status}}${body}` }).body, '正常结束');
+  assert.equal(custom({ keyword: '', body: `本轮结果${body}` }).body, '本轮结果');
+  assert.equal(custom({ body }).body, '· Notify');
+});
+
+test('别名在正文末尾时，关键词独立成行的换行保留', () => {
+  const footer = (body, rest) => custom({ device: '公司', devicePosition: 'footer', body, ...rest }).body;
+  for (const [body, expected] of [
+    ['正文\n· Notify', '正文\n【公司】 · Notify'],
+    ['正文\n\n· Notify\n', '正文\n\n【公司】 · Notify'],
+    ['正文\n· Notify\n· Notify', '正文\n【公司】 · Notify'],
+    ['正文\n· Notify · Notify', '正文\n【公司】 · Notify'],
+    ['第一行\n第二行 · Notify', '第一行\n第二行 【公司】 · Notify'],
+    ['正文\n', '正文 【公司】 · Notify'],
+    ['· Notify', '【公司】 · Notify'],
+    ['{{reply}}\n· Notify', '【公司】 · Notify'],
+  ]) assert.equal(footer(body), expected);
+  assert.equal(footer('正文\n· 提醒', { keyword: '提醒' }), '正文\n【公司】 · 提醒');
+  assert.equal(footer('正文\n· Notify', { keyword: '提醒' }), '正文\n· Notify 【公司】 · 提醒');
+  assert.equal(footer('正文\n· Notify', { keyword: '' }), '正文\n· Notify 【公司】');
+  assert.equal(footer('正文\n· Notify', { device: '' }), '正文\n· Notify');
+  assert.equal(footer('正文\n· Notify', { devicePosition: 'title' }), '正文\n· Notify');
+  assert.equal(footer('正文', { preset: 'status' }), `${EXPECTED.status.body.replace(' · Notify', '')} 【公司】 · Notify`);
+});
+
+test('别名和关键词限制长度并拒绝控制字符、模板注入和错误类型', () => {
+  for (const [key, name] of [['device', '本机别名'], ['keyword', '服务关键词']]) {
+    for (const bad of [null, 123, [], {}, 'a\nb', '@all', '{{session}}', '<at>', 'a\u200db', '机'.repeat(25)]) {
+      rejects(() => normalizeStyle(style({ [key]: bad })), `${name}限 24 字，仅支持文字、数字、空格、短横线和下划线`);
+    }
+    normalizeStyle(style({ [key]: '机'.repeat(24) }));
+  }
+  rejects(() => normalizeStyle(style({ devicePosition: 'other' })), '别名位置无效');
+  rejects(() => custom({ device: 'PC', title: '{{session}}'.repeat(2) }, { session: '字'.repeat(149) }), '通知内容过长');
 });
 
 test('选择内置样式时保留并校验草稿，但不用于渲染', () => {
