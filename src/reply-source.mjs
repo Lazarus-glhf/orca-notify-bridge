@@ -5,6 +5,8 @@ import path from 'node:path';
 const TIMEOUT_MS = 5000; // 整次读取的总时限，包含列表与消息核对
 const MAX_BYTES = 1024 * 1024;
 const MAX_ID_LENGTH = 512;
+const PREVIEW_LENGTH = 200; // Orca 的 Chat 预览上限
+const PREVIEW_SCAN = PREVIEW_LENGTH * 8 + 64; // Orca 生成预览时最多扫描的原文长度
 // 前者会让 Electron 程序变成普通 Node，后者可注入代码或参数。
 const OMITTED_ENV = new Set(['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'BUN_BE_BUN', 'BUN_OPTIONS']);
 
@@ -54,7 +56,18 @@ function run(execFile, file, args, options, signal) {
   });
 }
 
-function matchRow(stdout, worktreeId, paneKey, receivedAt) {
+/**
+ * 列表时间须与事件时间完全相同。Chat 的列表时间来自会话日志，
+ * 因此也接受与本轮主 Agent 成功结束时间完全相同的值，不设任何容差。
+ */
+function isSameTurn(row, { receivedAt, mainAgent }) {
+  if (row.updatedAt === receivedAt) return true;
+  return row.kind === 'chat' && mainAgent?.state === 'done' && mainAgent.outcome === 'success'
+    && Number.isFinite(mainAgent.stateStartedAt) && mainAgent.stateStartedAt <= receivedAt
+    && row.updatedAt === mainAgent.stateStartedAt;
+}
+
+function matchRow(stdout, worktreeId, payload) {
   let response;
   try {
     response = JSON.parse(stdout);
@@ -65,16 +78,26 @@ function matchRow(stdout, worktreeId, paneKey, receivedAt) {
   // 列表不完整时无法证明匹配唯一。
   if (!Array.isArray(result?.agents) || result.truncated !== false) return '';
 
-  const matches = result.agents.filter(row => row?.worktreeId === worktreeId && row.paneKey === paneKey);
+  const matches = result.agents.filter(row => row?.worktreeId === worktreeId && row.paneKey === payload.paneKey);
   if (matches.length !== 1) return null;
   const [row] = matches;
-  if (row.state !== 'done' || row.updatedAt !== receivedAt || !isId(row.agent)
+  if (row.state !== 'done' || !isSameTurn(row, payload) || !isId(row.agent)
     || !['chat', 'terminal'].includes(row.kind) || !isId(row.orcaSessionId)
     || !/^[\w-]+$/.test(row.orcaSessionId) || row.lastAssistantMessageIsToolOutput
     || typeof row.lastAssistantMessage !== 'string' || !row.lastAssistantMessage.trim()
     || /(?:…|\.\.\.)$/.test(row.lastAssistantMessage.trim())) return null;
   return row;
 }
+
+/** 与 Orca 的 normalizeOptionalField(text, 200) 等价：只折叠换行，按 UTF-16 单元截断，不留半个代理对。 */
+function chatPreview(text) {
+  const line = text.slice(0, PREVIEW_SCAN).trimStart().replace(/[\r\n\u2028\u2029]+/g, ' ');
+  if (line.length < PREVIEW_LENGTH) return line.trimEnd();
+  return line.slice(0, PREVIEW_LENGTH).replace(/[\ud800-\udbff]$/, '');
+}
+
+const normalize = (value) => value.trim().replace(/\s+/gu, ' ');
+const isFullText = (text, row) => normalize(text) === normalize(row.lastAssistantMessage);
 
 // 列表不区分工具与助手。仅核对这一会话最后一项，禁止向前寻找旧回答。
 function verifiedText(stdout, row) {
@@ -87,9 +110,14 @@ function verifiedText(stdout, row) {
   const [entry] = result.entries;
   if (entry?.kind !== 'message' || entry.role !== 'assistant' || entry.shortened
     || entry.tools?.length || typeof entry.text !== 'string' || entry.text.length > 20_000) return '';
-  const normalize = value => value.trim().replace(/\s+/gu, ' ');
-  return normalize(entry.text) === normalize(row.lastAssistantMessage) ? entry.text.trim() : '';
+  // 全文不一致时，只有 Chat 的截断预览可以比正文短，且必须逐字相同。
+  return isFullText(entry.text, row)
+    || (row.kind === 'chat' && row.lastAssistantMessage === chatPreview(entry.text)) ? entry.text.trim() : '';
 }
+
+// 工作区、窗格和结束状态已由 matchRow 核对；标题可能随时更新，不参与比较。
+const STABLE_FIELDS = ['orcaSessionId', 'hostId', 'kind', 'agent', 'updatedAt', 'lastAssistantMessage'];
+const isUnchanged = (before, after) => Boolean(after) && STABLE_FIELDS.every((key) => before[key] === after[key]);
 
 async function read(payload, signal, {
   platform = process.platform,
@@ -128,12 +156,21 @@ async function read(payload, signal, {
     };
     const invoke = args => run(execFile, file, args, options, controller.signal);
     const selector = id.startsWith('identity:') ? id : `id:${id}`;
-    const stdout = await invoke(['agent', 'list', '--worktree', selector, '--json']);
-    if (controller.signal.aborted) return '';
-    const row = matchRow(stdout, id, paneKey, receivedAt);
-    if (!row) return '';
+    const listRow = async () => matchRow(
+      await invoke(['agent', 'list', '--worktree', selector, '--json']), id, payload,
+    );
+    const row = await listRow();
+    if (controller.signal.aborted || !row) return '';
     const last = await invoke(['agent', 'read', `orca_session_id:${row.orcaSessionId}`, '--limit', '1', '--json']);
-    return controller.signal.aborted ? '' : verifiedText(last, row);
+    if (controller.signal.aborted) return '';
+    const text = verifiedText(last, row);
+    if (!text) return '';
+    // 预览被截断或两个时钟不同时，单次核对不足以排除读取期间开始了新一轮。
+    if (row.updatedAt !== receivedAt || !isFullText(text, row)) {
+      const again = await listRow();
+      if (controller.signal.aborted || !isUnchanged(row, again)) return '';
+    }
+    return text;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', cancel);

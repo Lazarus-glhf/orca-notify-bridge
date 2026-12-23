@@ -145,6 +145,26 @@ test('AOT 宿主和正式聊天记录', async () => {
   assert.equal(calls[0].file, CLI);
 });
 
+test('Chat 预览被截断时，重核要求主机不变', async () => {
+  const text = '镜头检查。'.repeat(60);
+  const chat = { ...row, kind: 'chat', hostId: 'local', lastAssistantMessage: text.slice(0, 200) };
+  const read = transcript({ kind: 'chat', source: 'chat', entries: [{ kind: 'message', role: 'assistant', text }] });
+  for (const [change, expected] of [[{}, text], [{ hostId: 'ssh:other' }, ''], [{ hostId: undefined }, '']]) {
+    const { calls, options } = setup((args, count) => reply([count === 1 ? chat : { ...chat, ...change }]), {}, read);
+    assert.equal(await readReply(payload, signal(), options), expected, JSON.stringify(change));
+    assert.equal(calls.length, 3);
+  }
+});
+
+test('Chat 预览遵循 Orca 的扫描上限', async () => {
+  const text = `甲${'\n'.repeat(1700)}乙`; // Orca 只扫描前 1664 个单元，预览为「甲」
+  const read = transcript({ kind: 'chat', source: 'chat', entries: [{ kind: 'message', role: 'assistant', text }] });
+  for (const [lastAssistantMessage, expected] of [['甲', text], ['甲 ', '']]) {
+    const { options } = setup(() => reply([{ ...row, kind: 'chat', lastAssistantMessage }]), {}, read);
+    assert.equal(await readReply(payload, signal(), options), expected);
+  }
+});
+
 test('形似选项的工作区 ID 只能作为选择器的值', async () => {
   const { calls, options } = setup(() => reply([]));
   await readReply({ ...payload, workspaceId: '--help & calc' }, signal(), options);

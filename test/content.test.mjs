@@ -182,6 +182,13 @@ test('主题只取原文写明的内容，最长 24 个字符', () => {
   assert.equal([...analyze(`主题：${'长'.repeat(40)}`).topic].length, 24);
 });
 
+test('带参数的命令不作主题，同样位置的类名仍保留', () => {
+  for (const text of ['执行命令：ShowFrameStats 1。', 'Then run ShowFrameStats 0.', '打开 ShowFrameStats true 再看。',
+    '用 ShowFrameStats 1 处理异常帧。']) assert.equal(analyze(text).topic, '', text);
+  for (const text of ['用 OrderExporter 处理 3 个文件。', '运行 OrderExporter 2 次，结果一致。',
+    '运行 ShowFrameStats 1 后，OrderExporter 恢复正常。']) assert.equal(analyze(text).topic, 'OrderExporter', text);
+});
+
 test('各字段分别限长，不拆开 emoji', () => {
   const long = analyze(`结论：${'😀好'.repeat(200)}。\n\n需要你确认：${'是否保留'.repeat(60)}？`, { maxChars: 50 });
   for (const key of ['reply', 'summary', 'question', 'conclusion']) {
