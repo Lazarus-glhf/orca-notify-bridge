@@ -17,6 +17,13 @@ function unique(rows, predicate) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+// Repeated records of one session count as one only when they do not conflict.
+function agreed(rows, predicate) {
+  const matches = Array.isArray(rows) ? rows.filter(row => row && predicate(row)) : [];
+  const [first] = matches;
+  return matches.every(row => row.title === first.title && row.agent === first.agent) ? first : undefined;
+}
+
 // A slow or unsupported host method must not hide other successful lookups.
 async function lookup(host, name, args, signal, ms) {
   if (signal.aborted) return;
@@ -54,9 +61,12 @@ export async function sessionContext(host, payload, showTitle, salt, signal, tim
     if (sessionId && row.sessionId) return row.sessionId === sessionId;
     return terminalId && row.terminalId === terminalId;
   });
-  const past = unique(history?.sessions, row => row.workspaceId === workspaceId
+  const past = agreed(history?.sessions, row => row.workspaceId === workspaceId
     && row.sessionId === sessionId && (!current?.agent || row.agent === current.agent));
   const agent = past?.agent || current?.agent;
-  const session = showTitle ? safeTitle(past?.title) || pane || safeTitle(current?.title) : '';
+  // The dispatched task names this session only when the host confirms the same session ID.
+  const task = sessionId && current?.sessionId === sessionId ? current.task?.title : '';
+  const session = showTitle
+    ? safeTitle(past?.title) || safeTitle(task) || pane || safeTitle(current?.title) : '';
   return { workspace, session, agent, code };
 }

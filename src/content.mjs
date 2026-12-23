@@ -63,27 +63,89 @@ const SECRETS = [
   /(?:passw(?:or)?d|passphrase|pwd|secret|token|credential|(?:api|access|private|auth)[_\s-]?key|密码|口令|密钥|秘钥|令牌|凭据|凭证|私钥|验证码|授权码)[\w-]{0,20}["'\s]{0,8}(?:[:=]|是(?!否)|为|is\b|(?=[\w!@#$%^&.+/-]{0,40}\d)[\w!@#$%^&.+/-]{6})/i,
   /:\/\/[^\s/@]{1,256}@/, // 网址中的账号
   /[\w.+-]@[a-z0-9-]{1,63}(?:\.[a-z0-9-]{1,63}){0,4}\.[a-z]{2}/i, // 邮箱
-  /(?<!\w)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\w)/, // 手机号
-  /(?<!\w)\d{17}[\dx](?!\w)/i, // 身份证号
-  /(?<!\w)\d{4}(?:[ -]?\d{4}){3}(?:[ -]?\d{1,3})?(?!\w)/, // 银行卡号
   /(?:身份证|银行卡|手机|电话|住址)号?码?\s{0,4}(?:[:=]|是(?!否)|为)/,
   /(?<![\w.])(?!127\.0\.0\.1|0\.0\.0\.0)(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/, // IPv4
 ];
+// 只看数字排列的规则，可能误中 UUID 内部的数字段。
+const NUMBERS = [
+  /(?<!\w)(?:\+?86[- ]?)?1[3-9]\d[- ]?\d{4}[- ]?\d{4}(?!\w)/, // 手机号
+  /(?<!\w)\d{17}[\dx](?!\w)/i, // 身份证号
+  /(?<!\w)\d{4}(?:[ -]?\d{4}){3}(?:[ -]?\d{1,3})?(?!\w)/, // 银行卡号
+];
 const LONG_TOKEN = /[A-Za-z0-9+_=-]{32,}/g;
 
+const UUID = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}';
+const EMBEDDED_UUID = new RegExp(UUID, 'i');
+const HEX_RUN = /[0-9a-f]{32}/i;
+
 function looksRandom(token) {
+  if (EMBEDDED_UUID.test(token)) return true;
   if (!/\d/.test(token)) return false;
-  if (/^[0-9a-f-]+$/i.test(token)) return true;
+  if (/^[0-9a-f-]+$/i.test(token) || HEX_RUN.test(token)) return true;
   return /[a-z]/.test(token) && /[A-Z]/.test(token) && token.replace(/\D/g, '').length >= 3;
 }
 
-function hasSecret(text) {
-  // 归一化全角字符，并去掉可用来拆开密钥的 Markdown 符号。
+/** 不要求含数字的十六进制长串，也识别用连字符分组的写法。 */
+const isHexToken = (token) => HEX_RUN.test(token)
+  || (/^[a-f-]+$/i.test(token) && token.replaceAll('-', '').length >= 32);
+
+/** 归一化全角字符，并给出去掉 Markdown 符号的版本，这些符号可用来拆开密钥。 */
+function foldings(text) {
   const folded = text.normalize('NFKC');
-  return [folded, folded.replace(/[\\*`]/g, '')].some((value) => (
-    SECRETS.some((pattern) => pattern.test(value))
-    || (value.match(LONG_TOKEN) ?? []).some(looksRandom)
-  ));
+  return [folded, folded.replace(/[\\*`]/g, '')];
+}
+
+const matchesAny = (text, patterns) => foldings(text)
+  .some((value) => patterns.some((pattern) => pattern.test(value)));
+
+const hasToken = (text, check) => foldings(text)
+  .some((value) => (value.match(LONG_TOKEN) ?? []).some(check));
+
+const hasSecret = (text) => matchesAny(text, SECRETS) || matchesAny(text, NUMBERS) || hasToken(text, looksRandom);
+
+// ---- 开发 ID ----
+// 只认独立的 UUID，以及紧跟在提交、校验值标签后且长度正确的十六进制串。
+// 路径、网址、赋值和更长标识中的 ID 不在此列，仍按未知长串处理。
+
+const ID_START = String.raw`(?<![\w./\\=+@%~$&?#-])`;
+const ID_END = String.raw`(?![\w/\\=+@%-]|\.\w)`;
+const LABEL_GAP = String.raw`(?:\s?(?:id|hash|sha(?:-?\d{1,3})?|号|值|哈希|记录)){0,2}`
+  + String.raw`[\s"'*（(` + '`' + String.raw`]{0,4}(?:[:：=]|是|为)?[\s"'*（(` + '`]{0,4}';
+const labelled = (label, lengths) => `(?=[0-9a-f]{32})(?<=(?:${label})${LABEL_GAP})`
+  + `(?:${lengths.map((length) => `[0-9a-f]{${length}}`).join('|')})${ID_END}`;
+const DEV_ID = new RegExp([
+  `${ID_START}${UUID}${ID_END}`,
+  labelled('(?<![a-z0-9_-])(?:commit|revision|rev)|提交|修订', [64, 40]),
+  labelled('(?<![a-z0-9_-])(?:sha-?(?:1|224|256|384|512)|md5|checksum|digest)|校验(?:值|和|码)',
+    [128, 96, 64, 56, 40, 32]),
+].join('|'), 'gi');
+const HIDDEN_ID = '【已隐藏】';
+
+// 附近出现这些词时，看似普通的 ID 也可能是凭据。
+const CREDENTIAL_WORD = /passw(?:or)?d|passphrase|pwd|secret|token|credential|bearer|authorization|cookie|signature|hmac|(?:api|access|private|auth)[_\s-]?key|\b(?:keys?|otp)\b|密码|口令|密钥|秘钥|密匙|令牌|凭据|凭证|私钥|公钥|签名|验证码|授权码|激活码/i;
+// ID 内部的数字段像卡号时，附近又提到卡或账户，就不再当作开发 ID。
+const ACCOUNT_WORD = /银行|信用卡|储蓄卡|借记卡|卡号|账[号户]|\b(?:card|cvv|iban|account)\b/i;
+const CONTEXT_BEFORE = 80;
+const CONTEXT_AFTER = 40;
+
+/** 去掉控制字符并隐藏开发 ID；含凭据、未知长串或过长时返回 null。须在清理和截断之前调用。 */
+function sanitize(text) {
+  if (typeof text !== 'string' || text.length > MAX_INPUT) return null;
+  const source = text
+    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
+    .replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, '');
+  // 先用未改动的全文检查凭据，隐藏 ID 不能让凭据失去上下文。
+  if (matchesAny(source, SECRETS)) return null;
+  let suspicious = false;
+  const hidden = source.replace(DEV_ID, (id, offset) => {
+    const context = source.slice(Math.max(0, offset - CONTEXT_BEFORE), offset + id.length + CONTEXT_AFTER);
+    suspicious ||= matchesAny(context, [CREDENTIAL_WORD])
+      || (matchesAny(id, NUMBERS) && matchesAny(context, [ACCOUNT_WORD]));
+    return HIDDEN_ID;
+  });
+  // 卡号等数字规则在隐藏完整 ID 之后检查，ID 以外的数字仍全部参与。
+  return suspicious || matchesAny(hidden, NUMBERS) || hasToken(hidden, looksRandom) || hasToken(hidden, isHexToken)
+    ? null : hidden;
 }
 
 // 与 style.mjs 的成品检查保持一致，并多查一层变量和代码标记。
@@ -91,9 +153,57 @@ const MARKUP = /<\s*[a-z/!?]|&(?:#x?[0-9a-f]+|[a-z][a-z0-9]*);|\]\(|\]:|[{}`]/i;
 const MENTION = /@\s*_?(?:所有人|全体成员|(?:all|everyone|here|channel)(?![a-z0-9]))/i;
 const LINK = /:\/\/|\bwww\.|\b(?:javascript|vbscript|mailto):/i;
 
-function isSafe(text) {
+export function isSafe(text) {
   const folded = text.normalize('NFKC');
   return !MARKUP.test(text) && !MENTION.test(folded) && !LINK.test(folded) && !hasSecret(text);
+}
+
+// 名称检查沿用 isSafe；回复和问题还不允许出现不含数字的十六进制长串。
+const isSafeContent = (text) => isSafe(text) && !hasToken(text, isHexToken);
+
+// ---- 结构化问题的检查 ----
+// 问题可能夹带命令或工具输入。清理会去掉标记、留下片段，因此须在清理前对全文判断，
+// 命中任何一条就整条放弃。规则宁可误拒，误拒时只是显示原来的基础提醒。
+
+const COMMAND_NAMES = 'git|npm|npx|pnpm|yarn|bun|deno|pip3?|pipx|uv|cargo|docker|podman|kubectl|helm|terraform|curl|wget'
+  + '|ssh|grep|rg|tar|unzip|powershell|pwsh|bash|zsh|sh|python3?|ruby|perl|php|javac|gcc|clang|cmake|msbuild|dotnet|mvn'
+  + '|gradle|apt|apt-get|brew|choco|winget|systemctl|psql|mysql|adb|gh|svn|ffmpeg|openssl|echo|eval';
+const SUBCOMMANDS = 'add|commit|push|pull|fetch|clone|clean|reset|checkout|switch|restore|merge|rebase|stash|tag|init'
+  + '|publish|install|uninstall|update|upgrade|remove|run|exec|build|test|start|stop|restart|deploy|apply|delete|login|ci';
+const OPERATIONAL = [
+  /[`{}<>|$\\=@]|&&|~{3}|&#?\w{1,31};|%\w{1,64}%/, // 代码、变量、赋值、标记
+  /\]\(|\]:|\bwww\.|\b(?:mailto|javascript|vbscript|data|file):\S/i, // 链接
+  /^(?: {4}|\t)[^\S\n]*(?![-*+\s]|\d{1,3}[.)])\S/m, // 缩进代码块
+  /[\p{L}\p{N}_-]\.(?!x\b)(?:[a-z][a-z0-9]*|7z)/iu, // 文件名、域名
+  /(?<![\w.])\.[a-z]/i, // .env 等
+  /\b(?:Dockerfile|Makefile|Jenkinsfile)\b/i,
+  /\blocalhost\b|\b[a-z]{2,}:\d{2,5}\b|(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])/, // 主机
+  /(?<![\w-])--?[a-z]/i, // 命令选项
+  /[a-z0-9]_[a-z0-9]/i, // 代码标识符
+  /\w\((?!e?s\))[\x21-\x7e]/, // 调用
+  /(?:命令|指令|脚本|参数)[\s:"'“‘「『(]{0,6}[a-z]/i,
+  /\b(?:command|cmd|args?|arguments?|input|script|params?|parameters?|pattern)\s?:/i,
+  // “执行 A 方案”中的单个大写字母是选项，不是命令。
+  /(?:执行|运行|调用|键入|输入|跑|敲)(?:一下|一次|下|以下|这个|该|此)?[\s:"'“‘「『(]{0,6}(?![A-Z](?![\w-]))[A-Za-z]/,
+  /\b(?:run|execute|invoke|launch)\s+(?!(?:the|an?|this|that|these|those|it|them|all|any|both|more|another|again|your|our|my|its|full|unit|integration|regression|tests?|now|first|next|in|on|with|for|and|or|after|before|once|twice)\b)["'“‘]?[a-z]/i,
+  /(?<![\w-])(?:rm|rmdir|mkdir|mv|cp|ls|cd|chmod|chown|sudo|sed|awk|scp|pkill|killall|taskkill)(?![\w-])|\bkill\s+\d/,
+  new RegExp(`(?<![\\w-])(?:${COMMAND_NAMES})(?![\\w-])\\s+`
+    + `(?!(?:for|to|and|or|as|in|on|with|be|is|instead|here|now|from|history|repo|repository|hooks?)\\b)["'“]?\\w`),
+  new RegExp(`(?<![\\w-])(?:${COMMAND_NAMES}|go)\\s+(?:${SUBCOMMANDS})\\b`, 'i'),
+  /\bmake\s+(?:clean|install|deploy|all|build|dist)\b/i,
+  /\b(?:drop|truncate|alter|create)\s+(?:table|database|schema)\b|\bdelete\s+from\b|\binsert\s+into\b/i,
+  /\b(?:Get|Set|Remove|New|Start|Stop|Invoke|Copy|Move|Out|Write|Add|Clear|Restart|Import|Export)-[A-Z]\w/,
+  // 中文句子里连续的小写英文词，多为“ng serve”这类未列出的命令。
+  /(?<=\p{Script=Han}[\s:"'“‘「『(]{0,3})[a-z][\w-]{0,40}\s+["'“]?[A-Za-z]/u,
+];
+const NATURAL_DOTS = /\b(?:e\.g|i\.e|a\.m|p\.m)\b/gi;
+const NATURAL_SLASH = /(?<![\w./~-])(?:[A-Z]{1,5}\/[A-Z]{1,5}|\d{1,4}(?:\/\d{1,4}){1,2}|and\/or|[Yy]es\/[Nn]o)(?![\w/-]|\.\w)|是\/否|和\/或/g;
+
+function hasOperation(text) {
+  return foldings(text).some((value) => {
+    const plain = value.replace(NATURAL_DOTS, ' ').replace(NATURAL_SLASH, ' ');
+    return plain.includes('/') || OPERATIONAL.some((pattern) => pattern.test(plain));
+  });
 }
 
 // ---- 清理 ----
@@ -214,7 +324,7 @@ function parseBlocks(prose) {
       .replace(/^\s*\[[ x]\]\s+/i, ''));
     for (const part of line.split(SENTENCE_END)) {
       const text = part.trim();
-      if (!/[\p{L}\p{N}]/u.test(text) || !isSafe(text)) continue;
+      if (!/[\p{L}\p{N}]/u.test(text) || !isSafeContent(text)) continue;
       const lead = heading || /[：:]$/.test(text);
       block.push({ text, heading, lead, conclusive: conclusive && !lead });
       conclusive = lead && CONCLUSION_LABEL.test(text);
@@ -398,22 +508,48 @@ const emptyResult = () => ({
   reply: '', summary: '', question: '', conclusion: '', topic: '', replyStatus: '',
 });
 
+/** 读取和摘要两个开关都开启时返回设置，否则返回 null。 */
+function activeOptions(content) {
+  try {
+    const options = normalizeContent(content);
+    return options.enabled && options.showSummary ? options : null;
+  } catch {
+    return null;
+  }
+}
+
+const PROMPT_STATUS = new Map([['question', '等待回答'], ['approval', '等待授权']]);
+// 授权标题可能由 Agent 填写，直接写成命令或路径，因此只接受 Orca 的固定标题、
+// 单个工具名，以及不含任何字母、数字和符号的中文问句。
+const APPROVAL_TITLES = new Set([
+  'Run a command?', 'Apply file changes?', 'Approve this action?', 'Allow this tool call?', 'Review proposed plan',
+]);
+const APPROVAL_TITLE = /^(?:Allow [A-Za-z][\w-]{0,63}\?|(?:是否)?(?:允许|批准|授权|同意)[\p{Script=Han}，、]{1,60}[？?])$/u;
+
+/** 整理待回答的问题或授权标题；类型不符、内容缺失或不安全时，所有字段都是空字符串。 */
+export function analyzePrompt(prompt, content) {
+  const options = activeOptions(content);
+  const status = PROMPT_STATUS.get(prompt?.kind);
+  const source = options && status ? sanitize(prompt.text) : null;
+  if (source === null) return emptyResult();
+
+  let text = source.trim();
+  if (prompt.kind === 'question') {
+    if (hasOperation(source)) return emptyResult();
+    text = joinAll(parseBlocks(dropCode(source)).flat());
+  } else if (!APPROVAL_TITLES.has(text) && !APPROVAL_TITLE.test(text)) return emptyResult();
+  text = clip(text, options.maxChars);
+  if (!text || !isSafeContent(text)) return emptyResult();
+  return { ...emptyResult(), reply: text, question: text, replyStatus: options.detectStatus ? status : '' };
+}
+
 /** 提取失败、内容缺失或不安全时，所有字段都是空字符串。 */
 export function analyzeReply(text, content, kind) {
-  let options;
-  try {
-    options = normalizeContent(content);
-  } catch {
-    return emptyResult();
-  }
-  if (!options.enabled || !options.showSummary || kind !== 'success') return emptyResult();
-  if (typeof text !== 'string' || text.length > MAX_INPUT) return emptyResult();
-
-  const source = text
-    .replace(/\r\n?|[\u2028\u2029]/g, '\n')
-    .replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, '');
-  // 先扫描全文，再清理和截断，避免只截掉密钥的一部分。
-  if (hasSecret(source)) return emptyResult();
+  const options = activeOptions(content);
+  if (!options || kind !== 'success') return emptyResult();
+  // 先检查全文，再清理和截断，避免只截掉密钥的一部分。
+  const source = sanitize(text);
+  if (source === null) return emptyResult();
 
   const prose = dropCode(source);
   const blocks = parseBlocks(prose);
@@ -446,5 +582,5 @@ export function analyzeReply(text, content, kind) {
     replyStatus,
   };
   // 拼接后再查一次，防止清理后的片段重新组成禁用内容。
-  return Object.values(result).every(isSafe) ? result : emptyResult();
+  return Object.values(result).every(isSafeContent) ? result : emptyResult();
 }
