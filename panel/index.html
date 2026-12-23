@@ -165,7 +165,7 @@
         </div>
 
         <label class="row"><span>读取本轮回复</span><input id="content-enabled" class="switch" type="checkbox" role="switch" aria-describedby="content-privacy content-hint" disabled></label>
-        <p id="content-privacy" class="notice">默认关闭。开启后，本机 Orca CLI 会列出工作区会话（含其他窗格的末条消息），再核对目标会话的最后一条助手回复。插件只将匹配的回复片段随通知发给已配置的服务。过滤可能遗漏敏感信息。</p>
+        <p id="content-privacy" class="notice">默认关闭。开启后，本机 Orca CLI 会列出工作区会话（含其他窗格的末条消息），再核对目标会话的最后一条助手回复。“需要处理”通知会读取原生 Chat 和 Bot 最近的条目，查找待回答的问题或授权标题。匹配的回复片段、问题和授权标题会随通知发给已配置的服务。从旧版升级会沿用此开关，已开启时问题和授权标题也会发送。过滤可能遗漏敏感信息。</p>
         <p id="content-hint" class="muted spaced"></p>
 
         <div id="content-reply-fields" hidden>
@@ -281,7 +281,7 @@
         </div>
 
         <label class="row spaced"><span>显示会话标题</span><input id="style-show-title" class="switch" type="checkbox" role="switch" aria-describedby="style-show-title-help" disabled></label>
-        <p id="style-show-title-help" class="muted">优先读取 Orca 历史标题，可能是首条消息的片段。缺失时回退到窗格或终端名，再到 Agent 或工作区。关闭后不查询历史，不发送窗格名，也不展示主题。此开关不影响回复正文，正文由“消息内容”单独控制，其中仍可能提到标题或主题。</p>
+        <p id="style-show-title-help" class="muted">优先读取 Orca 历史标题，可能是首条消息的片段。缺失时依次使用已派发任务的标题、窗格或终端名、Agent 或工作区。关闭后不查询历史，不发送任务标题和窗格名，也不展示主题。此开关不影响回复正文、问题和授权标题，它们由“消息内容”单独控制，其中仍可能提到标题或主题。</p>
 
         <p id="style-stale-note" class="notice" hidden>已保存的样式已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
         <div class="actions">

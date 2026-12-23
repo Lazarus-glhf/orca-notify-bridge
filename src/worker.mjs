@@ -6,7 +6,7 @@ import {
   DEFAULT_POLICY, GRACE_MS, activeSince, describePolicy, idleLimit, isIdle, parseSample,
   requirePolicy, restorePolicy,
 } from './policy.mjs';
-import { readReply as defaultReadReply } from './reply-source.mjs';
+import { readPrompt as defaultReadPrompt, readReply as defaultReadReply } from './reply-source.mjs';
 import { normalizeTarget, sendCard } from './transport.mjs';
 import { loadSalt, sessionContext } from './session.mjs';
 import { DEFAULT_STYLE, STYLES, normalizeStyle } from './style.mjs';
@@ -53,6 +53,8 @@ const REPLY_EXAMPLES = Object.freeze({
 
 /** 只有正常结束且开启了摘要的通知才需要回复。 */
 const wantsReply = (kind, content) => kind === 'success' && content.enabled && content.showSummary;
+/** 「需要处理」沿用同样的开关，读取待回答的问题或授权标题。 */
+const wantsPrompt = (kind, content) => kind === 'attention' && content.enabled && content.showSummary;
 
 function restoreConfig(stored) {
   return Object.fromEntries(CONFIG_KEYS.map((key) => [
@@ -73,6 +75,7 @@ export function createWorker(orca, {
   startMonitor = defaultStartMonitor,
   renderCard = defaultRenderCard,
   readReply = defaultReadReply,
+  readPrompt = defaultReadPrompt,
   now = Date.now,
   timers = globalThis,
 } = {}) {
@@ -212,46 +215,60 @@ export function createWorker(orca, {
     }
   }
 
-  /** 读取失败、超时或取消都返回空文本；回复与底层错误均不记录。 */
-  async function fetchReply(payload, signal) {
+  /** 读取失败、超时或取消都返回 undefined；内容与底层错误均不记录。 */
+  async function readBounded(read, payload, signal) {
+    const workspaceId = payload.workspaceListId ?? payload.workspaceId;
+    const listAgents = () => orca.host.call('agents.list', { workspaceId });
     const controller = new AbortController();
     const cancel = () => controller.abort();
     const aborted = new Promise((resolve) => {
-      controller.signal.addEventListener('abort', () => resolve(''), { once: true });
+      controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
     });
     signal.addEventListener('abort', cancel, { once: true });
     const timer = timers.setTimeout(cancel, REPLY_TIMEOUT_MS);
     timer?.unref?.();
     try {
-      const text = await Promise.race([readReply(payload, controller.signal), aborted]);
-      return typeof text === 'string' && text.trim() ? text : '';
+      return await Promise.race([read(payload, controller.signal, { listAgents }), aborted]);
     } catch {
-      return '';
+      return undefined;
     } finally {
       timers.clearTimeout(timer);
       signal.removeEventListener('abort', cancel);
     }
   }
 
-  async function deliver(job, { kind, seconds }, payload) {
+  /** 按事件类型读取回复或待处理项，返回要并入卡片输入的字段。 */
+  async function fetchContent(kind, payload, signal) {
+    if (wantsReply(kind, content)) {
+      const replyText = await readBounded(readReply, payload, signal);
+      if (typeof replyText === 'string' && replyText.trim()) return { replyText };
+    } else if (wantsPrompt(kind, content)) {
+      const prompt = await readBounded(readPrompt, payload, signal);
+      if (prompt) return { prompt };
+    }
+    return {};
+  }
+
+  async function deliver(job, { kind, seconds, sessionId }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
 
     const destination = target;
     if (!destination) return;
 
-    // 满足条件后才查询标题和回复，各一次；查询是异步的，之后须用当时的采样再确认一次。
+    // 满足条件后才查询标题和内容，各一次；查询是异步的，之后须用当时的采样再确认一次。
+    // 标题可沿用本轮已知的会话 ID；读取内容只认事件自带的 ID，不用旧值补证。
     let context = null;
-    let replyText = '';
+    let extra = {};
     for (;;) {
       if (job.limit !== null && !isIdle(latest, job.at, job.limit, now())) {
         await new Promise((resolve) => { job.wake = resolve; });
       } else if (context) {
         break;
       } else {
-        [context, replyText] = await Promise.all([
-          sessionContext(orca.host, payload, style.showTitle, salt, signal),
-          wantsReply(kind, content) ? fetchReply(payload, signal) : '',
+        [context, extra] = await Promise.all([
+          sessionContext(orca.host, { ...payload, sessionId }, style.showTitle, salt, signal),
+          fetchContent(kind, payload, signal),
         ]);
       }
       if (signal.aborted) return;
@@ -261,7 +278,7 @@ export function createWorker(orca, {
     let card;
     try {
       // 显示事件发生的时间，而不是等待后的发送时间。
-      const input = { ...context, kind, seconds, now: job.at, ...(replyText && { replyText }) };
+      const input = { ...context, kind, seconds, now: job.at, ...extra };
       card = renderCard(input, destination, style, content);
     } catch {
       setLast(`未发送（${label}）：生成卡片失败`);
@@ -319,7 +336,7 @@ export function createWorker(orca, {
       job.timer = timers.setTimeout(() => drop(job, '无法确认是否无人操作'), limit + GRACE_MS);
       job.timer?.unref?.();
     }
-    deliver(job, output, { ...payload, sessionId: output.sessionId })
+    deliver(job, output, payload)
       .catch(() => {})
       .finally(() => release(job));
   }
