@@ -8,292 +8,393 @@
   <script src="panel.js" defer></script>
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <symbol id="i-bell" viewBox="0 0 16 16"><path d="M4 11V7a4 4 0 0 1 8 0v4l1 1.2H3zM6.7 14.2h2.6"/></symbol>
+    <symbol id="i-right" viewBox="0 0 16 16"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 16 16"><path d="M3 8h10"/></symbol>
+    <symbol id="i-check" viewBox="0 0 16 16"><path d="m3 8.5 3.2 3.2L13 5"/></symbol>
+    <symbol id="i-attention" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.9v3.6M8 11h.1"/></symbol>
+    <symbol id="i-success" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="m5.4 8.2 1.8 1.8 3.4-3.7"/></symbol>
+    <symbol id="i-failure" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="m6 6 4 4M10 6l-4 4"/></symbol>
+    <symbol id="i-cancelled" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.3 8h5.4"/></symbol>
+    <symbol id="i-neutral" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.4 6.4a1.7 1.7 0 1 1 2.3 1.6c-.5.2-.7.5-.7 1M8 11.2h.1"/></symbol>
+  </svg>
+
   <main id="panel" aria-busy="true">
-    <header>
-      <div class="heading">
-        <h1>Notify Bridge</h1>
-        <p id="summary" class="muted">正在读取设置…</p>
+    <div id="top" class="top">
+      <header>
+        <span class="mark" aria-hidden="true"><svg class="icon"><use href="#i-bell"/></svg></span>
+        <div class="heading">
+          <h1>Notify Bridge</h1>
+          <p id="summary" class="muted">正在读取设置…</p>
+          <p id="message" class="status" role="status"></p>
+        </div>
+        <input id="enabled" class="switch" type="checkbox" role="switch" data-key="enabled" aria-label="启用通知" aria-describedby="summary" disabled>
+      </header>
+      <div class="tabs" role="tablist" aria-label="设置分区">
+        <button id="tab-overview" type="button" role="tab" data-page="overview" aria-controls="page-overview" aria-selected="true" tabindex="0">概览</button>
+        <button id="tab-rules" type="button" role="tab" data-page="rules" aria-controls="page-rules" aria-selected="false" tabindex="-1">规则<span id="dirty-rules" class="dirty" hidden><span class="sr-only">，有未保存的修改</span></span></button>
+        <button id="tab-message" type="button" role="tab" data-page="message" aria-controls="page-message" aria-selected="false" tabindex="-1">消息<span id="dirty-message" class="dirty" hidden><span class="sr-only">，有未保存的修改</span></span></button>
+        <button id="tab-service" type="button" role="tab" data-page="service" aria-controls="page-service" aria-selected="false" tabindex="-1">服务<span id="dirty-service" class="dirty" hidden><span class="sr-only">，有未保存的修改</span></span></button>
       </div>
-      <input id="enabled" class="switch" type="checkbox" role="switch" data-key="enabled" aria-label="启用通知" aria-describedby="summary" disabled>
-    </header>
+    </div>
 
-    <p id="message" class="status" role="status"></p>
     <button id="retry" type="button" hidden>重新读取</button>
-    <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”。</p>
 
-    <section id="policy" aria-labelledby="policy-title">
-      <div class="section-head">
-        <h2 id="policy-title">发送策略</h2>
-        <span id="policy-state" class="badge">—</span>
+    <div id="page-overview" role="tabpanel" aria-labelledby="tab-overview">
+      <div id="setup" class="card fill setup" hidden>
+        <span>先配置消息服务，再开启通知。</span>
+        <button class="primary" type="button" data-go="service" data-focus="target-title">去配置</button>
       </div>
-      <select id="policy-mode" class="spaced" aria-labelledby="policy-title" aria-describedby="policy-hint" disabled>
-        <option value="orca">Orca 不活跃时发送（默认）</option>
-        <option value="system">操作系统不活跃时发送</option>
-        <option value="always">永远发送</option>
-        <option value="never">永远不发送</option>
-      </select>
-      <label id="policy-orca-field" class="row spaced" hidden><span>Orca 不活跃（分钟）</span><input id="policy-orca" class="minutes" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-describedby="policy-hint policy-result" disabled></label>
-      <label id="policy-system-field" class="row spaced" hidden><span>系统不活跃（分钟）</span><input id="policy-system" class="minutes" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-describedby="policy-hint policy-result" disabled></label>
-      <p id="policy-hint" class="muted spaced"></p>
-      <p class="muted spaced">总开关和通知类型仍然有效。</p>
+      <p id="overview-drafts" class="notice" hidden></p>
 
-      <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
-      <div class="actions">
-        <button id="policy-save" class="primary" type="button" disabled>保存策略</button>
-        <button id="policy-discard" type="button" hidden>放弃修改</button>
-      </div>
-      <p id="policy-result" class="status" role="status" tabindex="-1"></p>
-    </section>
+      <button id="go-rules" class="card fill" type="button" data-go="rules" data-focus="policy-title">
+        <span class="card-top">发送条件<svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></span>
+        <span id="overview-condition" class="big num">—</span>
+        <span id="overview-reason" class="muted"></span>
+      </button>
 
-    <section aria-labelledby="state-title">
-      <h2 id="state-title">状态</h2>
-      <dl>
-        <dt>目标</dt><dd id="current-target">—</dd>
-        <dt>最近</dt><dd id="last">—</dd>
-      </dl>
-    </section>
-
-    <section aria-labelledby="types-title">
-      <h2 id="types-title">通知类型</h2>
-      <div class="rows">
-        <label class="row"><span>需要处理</span><input class="switch" type="checkbox" role="switch" data-key="attention" disabled></label>
-        <label class="row"><span>正常结束</span><input class="switch" type="checkbox" role="switch" data-key="success" disabled></label>
-        <label class="row"><span>执行失败</span><input class="switch" type="checkbox" role="switch" data-key="failure" disabled></label>
-        <label class="row"><span>取消</span><input class="switch" type="checkbox" role="switch" data-key="cancelled" disabled></label>
-        <label class="row"><span>结果未确认</span><input class="switch" type="checkbox" role="switch" data-key="neutral" disabled></label>
-      </div>
-    </section>
-
-    <section id="content" aria-labelledby="content-title">
-      <div class="section-head">
-        <h2 id="content-title">消息内容</h2>
-        <span id="content-state" class="badge">—</span>
-      </div>
-
-      <label class="row spaced"><span>读取本轮回复</span><input id="content-enabled" class="switch" type="checkbox" role="switch" aria-describedby="content-privacy content-hint" disabled></label>
-      <p id="content-privacy" class="notice">默认关闭。开启后，本机 Orca CLI 会列出工作区会话（含其他窗格的末条消息），再核对目标会话的最后一条助手回复。插件只将匹配的回复片段随通知发给已配置的服务。过滤可能遗漏敏感信息。</p>
-      <p id="content-hint" class="muted spaced"></p>
-
-      <div id="content-reply-fields" hidden>
-        <label class="row"><span>显示回复摘要</span><input id="content-summary" class="switch" type="checkbox" role="switch" aria-describedby="content-hint" disabled></label>
-        <label class="field-label" for="content-mode">提取方式</label>
-        <select id="content-mode" aria-describedby="content-hint" disabled>
-          <option value="rules">本地规则提取（默认）</option>
-          <option value="excerpt">原文摘录</option>
-        </select>
-        <label class="row spaced"><span>最多字数（50–1000）</span><input id="content-max" class="chars" type="number" min="50" max="1000" step="1" inputmode="numeric" autocomplete="off" aria-describedby="content-result" disabled></label>
-        <label class="row"><span>优先展示待确认事项</span><input id="content-question" class="switch" type="checkbox" role="switch" disabled></label>
-        <label class="row"><span>自动识别回复状态</span><input id="content-detect" class="switch" type="checkbox" role="switch" disabled></label>
-      </div>
-
-      <div role="group" aria-labelledby="content-fields-title" aria-describedby="content-fields-help">
-        <p id="content-fields-title" class="field-label">内置样式显示</p>
-        <label class="row"><span>工作区</span><input id="content-workspace" class="switch" type="checkbox" role="switch" disabled></label>
-        <label class="row"><span>Agent</span><input id="content-agent" class="switch" type="checkbox" role="switch" disabled></label>
-        <label class="row"><span>会话短码</span><input id="content-code" class="switch" type="checkbox" role="switch" disabled></label>
-        <label class="row"><span>时长</span><input id="content-duration" class="switch" type="checkbox" role="switch" disabled></label>
-        <label class="row"><span>北京时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
-        <p id="content-fields-help" class="muted">以上五项只影响内置样式，自定义样式由模板选择字段。</p>
-      </div>
-
-      <p id="content-stale-note" class="notice" hidden>已保存的消息内容设置已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
-      <div class="actions">
-        <button id="content-save" class="primary" type="button" disabled>保存内容设置</button>
-        <button id="content-discard" type="button" hidden>放弃修改</button>
-      </div>
-      <p id="content-result" class="status" role="status" tabindex="-1"></p>
-    </section>
-
-    <section id="style" aria-labelledby="style-heading">
-      <div class="section-head">
-        <h2 id="style-heading">通知样式</h2>
-        <span id="style-state" class="badge">—</span>
-      </div>
-
-      <select id="style-preset" class="spaced" aria-labelledby="style-heading" aria-describedby="style-hint" disabled>
-        <option value="status">状态/待办优先（默认）</option>
-        <option value="session">会话优先</option>
-        <option value="compact">极简两行</option>
-        <option value="detail">字段明细</option>
-        <option value="custom">自定义</option>
-      </select>
-      <p id="style-hint" class="muted"></p>
-
-      <div id="style-sample" class="sample" role="group" aria-label="通知示例" hidden>
-        <p id="style-sample-title" class="sample-title"></p>
-        <p id="style-sample-body" class="sample-body"></p>
-      </div>
-      <p id="style-sample-result" class="status" role="status"></p>
-      <div class="sample-bar">
-        <select id="style-kind" aria-label="示例事件" disabled>
-          <option value="attention">需要处理</option>
-          <option value="success">正常结束</option>
-          <option value="failure">执行失败</option>
-          <option value="cancelled">取消</option>
-          <option value="neutral">结果未确认</option>
-        </select>
-        <label class="check"><input id="style-missing" type="checkbox" disabled><span>模拟无标题</span></label>
-      </div>
-      <label class="field-label" for="style-reply">模拟回复</label>
-      <select id="style-reply" aria-describedby="style-reply-hint" disabled>
-        <option value="question">待确认（清扫目标审查）</option>
-        <option value="completed">已完成</option>
-        <option value="replied">普通回复</option>
-        <option value="missing">未取得回复</option>
-        <option value="sensitive">含敏感信息</option>
-      </select>
-      <p id="style-reply-hint" class="muted">需开启“读取本轮回复”和“显示回复摘要”，并选择“正常结束”事件。</p>
-      <p class="muted spaced">示例使用模拟数据在本地生成，不读取真实回复，也不会发送。</p>
-
-      <div id="style-fields" hidden>
-        <div class="field-head">
-          <label for="style-title">标题模板</label>
-          <span id="style-title-count" class="muted"></span>
+      <section class="card" aria-labelledby="overview-types-title">
+        <div class="section-head">
+          <h2 id="overview-types-title">通知类型</h2>
+          <span id="types-count" class="muted num">—</span>
         </div>
-        <input id="style-title" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled>
-        <div class="field-head">
-          <label for="style-body">正文模板</label>
-          <span id="style-body-count" class="muted"></span>
+        <div class="chips" role="group" aria-labelledby="overview-types-title">
+          <button class="chip" type="button" data-toggle="attention" aria-pressed="false" disabled><svg class="icon on" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-plus"/></svg>需要处理</button>
+          <button class="chip" type="button" data-toggle="success" aria-pressed="false" disabled><svg class="icon on" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-plus"/></svg>正常结束</button>
+          <button class="chip" type="button" data-toggle="failure" aria-pressed="false" disabled><svg class="icon on" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-plus"/></svg>执行失败</button>
+          <button class="chip" type="button" data-toggle="cancelled" aria-pressed="false" disabled><svg class="icon on" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-plus"/></svg>取消</button>
+          <button class="chip" type="button" data-toggle="neutral" aria-pressed="false" disabled><svg class="icon on" aria-hidden="true"><use href="#i-check"/></svg><svg class="icon off" aria-hidden="true"><use href="#i-plus"/></svg>结果未确认</button>
         </div>
-        <textarea id="style-body" rows="5" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled></textarea>
-        <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。末尾会自动补上 Notify。</p>
-        <details>
-          <summary>样式变量</summary>
-          <ul class="vars">
-            <li><code>{{session}}</code> 会话标题</li>
-            <li><code>{{code}}</code> 会话短码</li>
-            <li><code>{{agent}}</code> Agent</li>
-            <li><code>{{workspace}}</code> 工作区</li>
-            <li><code>{{status}}</code> 状态</li>
-            <li><code>{{icon}}</code> 状态图标</li>
-            <li><code>{{detail}}</code> 详情</li>
-            <li><code>{{duration}}</code> 时长</li>
-            <li><code>{{time}}</code> 时间</li>
-            <li><code>{{event}}</code> 事件</li>
-            <li><code>{{type}}</code> 类型</li>
-            <li><code>{{color}}</code> 颜色</li>
-            <li><code>{{reply}}</code> 回复内容</li>
-            <li><code>{{summary}}</code> 回复摘要</li>
-            <li><code>{{question}}</code> 待确认事项</li>
-            <li><code>{{conclusion}}</code> 结论</li>
-            <li><code>{{topic}}</code> 主题</li>
-            <li><code>{{replyStatus}}</code> 回复状态</li>
-          </ul>
-          <p class="muted">回复相关变量需在“消息内容”中开启读取和回复摘要。<code>{{topic}}</code> 还受“显示会话标题”控制。</p>
-        </details>
-      </div>
+      </section>
 
-      <label class="row spaced"><span>显示会话标题</span><input id="style-show-title" class="switch" type="checkbox" role="switch" aria-describedby="style-show-title-help" disabled></label>
-      <p id="style-show-title-help" class="muted">优先读取 Orca 历史标题，可能是首条消息的片段。缺失时回退到窗格或终端名，再到 Agent 或工作区。关闭后不查询历史，不发送窗格名，也不展示主题。此开关不影响回复正文，正文由“消息内容”单独控制，其中仍可能提到标题或主题。</p>
+      <section class="card" aria-labelledby="overview-sample-heading">
+        <div class="section-head">
+          <h2 id="overview-sample-heading">消息示例</h2>
+          <button id="go-message" class="link" type="button" data-go="message" data-focus="content-title">编辑消息</button>
+        </div>
+        <div id="overview-sample" class="sample" role="group" aria-label="通知示例" tabindex="-1" hidden>
+          <p id="overview-sample-title" class="sample-title"></p>
+          <p id="overview-sample-body" class="sample-body"></p>
+        </div>
+        <p id="overview-sample-result" class="status" role="status"></p>
+        <button id="overview-sample-retry" class="spaced" type="button" hidden>重试示例</button>
+        <p class="muted spaced">模拟数据，按已保存的内容和样式生成。</p>
+      </section>
 
-      <p id="style-stale-note" class="notice" hidden>已保存的样式已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
-      <div class="actions">
-        <button id="style-save" class="primary" type="button" disabled>保存样式</button>
-        <button id="style-discard" type="button" hidden>放弃修改</button>
-        <button id="style-copy" type="button" disabled>复制为自定义</button>
-        <button id="style-default" type="button" disabled>还原默认</button>
+      <div class="pair">
+        <button id="go-service" class="card" type="button" data-go="service" data-focus="target-title">
+          <span class="card-top">消息服务<svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></span>
+          <span id="current-target" class="strong">—</span>
+          <span id="current-host" class="muted"></span>
+        </button>
+        <div class="card">
+          <h2 class="card-top">最近</h2>
+          <p id="last" class="last">—</p>
+        </div>
       </div>
-      <div id="style-confirm" class="confirm" role="group" aria-labelledby="style-confirm-text" hidden>
-        <p id="style-confirm-text">已有自定义内容，要用当前预设覆盖吗？</p>
+    </div>
+
+    <div id="page-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
+      <section id="policy" class="card" aria-labelledby="policy-title">
+        <div class="section-head">
+          <h2 id="policy-title" tabindex="-1">发送策略</h2>
+          <span id="policy-state" class="badge">—</span>
+        </div>
+        <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”。</p>
+        <fieldset id="policy-mode" class="lines" aria-labelledby="policy-title" aria-describedby="policy-hint" disabled>
+          <label class="option"><input type="radio" name="policy-mode" value="orca" checked><span>Orca 不活跃时发送<span class="muted">（默认）</span></span></label>
+          <div id="policy-orca-field" class="minutes-field">
+            <span class="stepper">
+              <button type="button" data-step="-1" aria-label="减少一分钟"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <input id="policy-orca" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-label="Orca 不活跃分钟数，1 到 120" aria-describedby="policy-hint policy-result" disabled>
+              <button type="button" data-step="1" aria-label="增加一分钟"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            </span>
+            <span>分钟</span>
+          </div>
+          <label class="option"><input type="radio" name="policy-mode" value="system"><span>操作系统不活跃时发送</span></label>
+          <div id="policy-system-field" class="minutes-field" hidden>
+            <span class="stepper">
+              <button type="button" data-step="-1" aria-label="减少一分钟"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
+              <input id="policy-system" type="number" min="1" max="120" step="1" inputmode="numeric" autocomplete="off" aria-label="系统不活跃分钟数，1 到 120" aria-describedby="policy-hint policy-result" disabled>
+              <button type="button" data-step="1" aria-label="增加一分钟"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
+            </span>
+            <span>分钟</span>
+          </div>
+          <label class="option"><input type="radio" name="policy-mode" value="always"><span>永远发送</span></label>
+          <label class="option"><input type="radio" name="policy-mode" value="never"><span>永远不发送</span></label>
+        </fieldset>
+        <p id="policy-hint" class="muted"></p>
+        <p class="muted">总开关和通知类型仍然有效。</p>
+
+        <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
         <div class="actions">
-          <button id="style-confirm-copy" type="button">覆盖</button>
-          <button id="style-cancel-copy" type="button">保留</button>
+          <button id="policy-save" class="primary" type="button" disabled>保存策略</button>
+          <button id="policy-discard" type="button" hidden>放弃修改</button>
         </div>
-      </div>
-      <p id="style-result" class="status" role="status" tabindex="-1"></p>
-    </section>
+        <p id="policy-result" class="status" role="status" tabindex="-1"></p>
+      </section>
 
-    <section id="target" aria-labelledby="target-title">
-      <div class="section-head">
-        <h2 id="target-title">消息服务</h2>
-        <span id="target-state" class="badge">—</span>
-      </div>
+      <section class="card" aria-labelledby="types-title">
+        <div class="section-head">
+          <h2 id="types-title">通知类型</h2>
+          <span class="badge">即时保存</span>
+        </div>
+        <div class="lines">
+          <label class="row"><svg class="icon kind-attention" aria-hidden="true"><use href="#i-attention"/></svg><span>需要处理</span><input class="switch" type="checkbox" role="switch" data-key="attention" disabled></label>
+          <label class="row"><svg class="icon kind-success" aria-hidden="true"><use href="#i-success"/></svg><span>正常结束</span><input class="switch" type="checkbox" role="switch" data-key="success" disabled></label>
+          <label class="row"><svg class="icon kind-failure" aria-hidden="true"><use href="#i-failure"/></svg><span>执行失败</span><input class="switch" type="checkbox" role="switch" data-key="failure" disabled></label>
+          <label class="row"><svg class="icon kind-cancelled" aria-hidden="true"><use href="#i-cancelled"/></svg><span>取消</span><input class="switch" type="checkbox" role="switch" data-key="cancelled" disabled></label>
+          <label class="row"><svg class="icon kind-neutral" aria-hidden="true"><use href="#i-neutral"/></svg><span>结果未确认</span><input class="switch" type="checkbox" role="switch" data-key="neutral" disabled></label>
+        </div>
+      </section>
+    </div>
 
-      <label class="field-label" for="preset">请求体格式</label>
-      <select id="preset" disabled>
-        <option value="apprise">Apprise</option>
-        <option value="feishu">飞书卡片</option>
-        <option value="custom">自定义 JSON</option>
-      </select>
-
-      <label class="field-label" for="url">服务 HTTPS 地址</label>
-      <input id="url" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="url-help target-result" disabled>
-      <p id="url-help" class="muted"></p>
-
-      <div id="headers-field">
-        <label class="field-label" for="headers">请求头 JSON</label>
-        <input id="headers" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder='{"Authorization":"Basic …"}' aria-describedby="headers-help target-result" disabled>
-        <p id="headers-help" class="muted"></p>
+    <div id="page-message" role="tabpanel" aria-labelledby="tab-message" hidden>
+      <div class="jump" role="group" aria-label="快速定位">
+        <span class="muted">定位到</span>
+        <button class="link" type="button" data-jump="content-title">消息内容</button>
+        <button class="link" type="button" data-jump="style-heading">通知样式</button>
       </div>
 
-      <div id="template-field" hidden>
-        <label class="field-label" for="template">JSON 模板</label>
-        <textarea id="template" rows="9" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="template-help target-result" disabled></textarea>
-        <p id="template-help" class="muted">模板会在面板中显示，请勿写入密钥。</p>
-        <button id="use-example" class="spaced" type="button" disabled>填入 Apprise 示例</button>
-        <details>
-          <summary>可用变量</summary>
-          <ul class="vars">
-            <li><code>{{title}}</code> 标题</li>
-            <li><code>{{body}}</code> 正文</li>
-            <li><code>{{session}}</code> 会话标题</li>
-            <li><code>{{code}}</code> 会话短码</li>
-            <li><code>{{agent}}</code> Agent</li>
-            <li><code>{{status}}</code> 状态</li>
-            <li><code>{{detail}}</code> 详情</li>
-            <li><code>{{icon}}</code> 状态图标</li>
-            <li><code>{{workspace}}</code> 工作区</li>
-            <li><code>{{type}}</code> 类型</li>
-            <li><code>{{event}}</code> 事件</li>
-            <li><code>{{duration}}</code> 时长</li>
-            <li><code>{{time}}</code> 时间</li>
-            <li><code>{{color}}</code> 颜色</li>
-            <li><code>{{reply}}</code> 回复内容</li>
-            <li><code>{{summary}}</code> 回复摘要</li>
-            <li><code>{{question}}</code> 待确认事项</li>
-            <li><code>{{conclusion}}</code> 结论</li>
-            <li><code>{{topic}}</code> 主题</li>
-            <li><code>{{replyStatus}}</code> 回复状态</li>
-          </ul>
-          <p class="muted">回复相关变量需在“消息内容”中开启读取和回复摘要。<code>{{topic}}</code> 还受“显示会话标题”控制。</p>
-          <p class="muted">文字变量请放在引号内。不加引号的 <code>{{duration}}</code> 输出数字。</p>
-        </details>
-      </div>
+      <section id="content" class="card" aria-labelledby="content-title">
+        <div class="section-head">
+          <h2 id="content-title" tabindex="-1">消息内容</h2>
+          <span id="content-state" class="badge">—</span>
+        </div>
 
-      <p id="stale-note" class="notice" hidden>已保存的目标已在别处更改。草稿仍保留，保存前请重新填写地址和请求头。</p>
-      <p id="draft-note" class="notice" hidden>有未保存的修改，已保存的目标尚未改变。</p>
-      <div class="actions">
-        <button id="save" class="primary" type="button" disabled>保存目标</button>
-        <button id="discard" type="button" hidden>放弃修改</button>
-        <button id="clear" type="button" hidden>清除</button>
-      </div>
-      <p class="muted spaced">保存后总开关会自动关闭，核对后请手动开启。</p>
-      <div id="confirm" class="confirm" role="group" aria-labelledby="confirm-text" hidden>
-        <p id="confirm-text">确定清除已保存的地址和请求头？通知将关闭，未保存的目标修改也会丢弃。</p>
+        <label class="row"><span>读取本轮回复</span><input id="content-enabled" class="switch" type="checkbox" role="switch" aria-describedby="content-privacy content-hint" disabled></label>
+        <p id="content-privacy" class="notice">默认关闭。开启后，本机 Orca CLI 会列出工作区会话（含其他窗格的末条消息），再核对目标会话的最后一条助手回复。插件只将匹配的回复片段随通知发给已配置的服务。过滤可能遗漏敏感信息。</p>
+        <p id="content-hint" class="muted spaced"></p>
+
+        <div id="content-reply-fields" hidden>
+          <label class="row"><span>显示回复摘要</span><input id="content-summary" class="switch" type="checkbox" role="switch" aria-describedby="content-hint" disabled></label>
+          <label class="field-label" for="content-mode">提取方式</label>
+          <select id="content-mode" aria-describedby="content-hint" disabled>
+            <option value="rules">本地规则提取（默认）</option>
+            <option value="excerpt">原文摘录</option>
+          </select>
+          <label class="row spaced"><span>最多字数（50–1000）</span><input id="content-max" class="chars" type="number" min="50" max="1000" step="1" inputmode="numeric" autocomplete="off" aria-describedby="content-result" disabled></label>
+          <label class="row"><span>优先展示待确认事项</span><input id="content-question" class="switch" type="checkbox" role="switch" disabled></label>
+          <label class="row"><span>自动识别回复状态</span><input id="content-detect" class="switch" type="checkbox" role="switch" disabled></label>
+        </div>
+
+        <div role="group" aria-labelledby="content-fields-title" aria-describedby="content-fields-help">
+          <p id="content-fields-title" class="field-label">内置样式显示</p>
+          <div class="fields">
+            <label class="row"><span>工作区</span><input id="content-workspace" class="switch" type="checkbox" role="switch" disabled></label>
+            <label class="row"><span>Agent</span><input id="content-agent" class="switch" type="checkbox" role="switch" disabled></label>
+            <label class="row"><span>会话短码</span><input id="content-code" class="switch" type="checkbox" role="switch" disabled></label>
+            <label class="row"><span>时长</span><input id="content-duration" class="switch" type="checkbox" role="switch" disabled></label>
+            <label class="row"><span>北京时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
+          </div>
+          <p id="content-fields-help" class="muted">以上五项只影响内置样式，自定义样式由模板选择字段。</p>
+        </div>
+
+        <p id="content-stale-note" class="notice" hidden>已保存的消息内容设置已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
         <div class="actions">
-          <button id="confirm-clear" class="danger" type="button">确认清除</button>
-          <button id="cancel-clear" type="button">保留</button>
+          <button id="content-save" class="primary" type="button" disabled>保存内容设置</button>
+          <button id="content-discard" type="button" hidden>放弃修改</button>
         </div>
-      </div>
-      <p id="target-result" class="status" role="status" tabindex="-1"></p>
-    </section>
+        <p id="content-result" class="status" role="status" tabindex="-1"></p>
+      </section>
 
-    <section aria-labelledby="preview-title">
-      <h2 id="preview-title">消息预览</h2>
-      <p class="muted">用当前消息内容、样式和目标草稿离线生成完整请求体，沿用上方的模拟回复，不发送也不保存。</p>
-      <div class="preview-bar">
-        <select id="preview-kind" aria-label="预览事件" disabled>
-          <option value="attention">需要处理</option>
-          <option value="success">正常结束</option>
-          <option value="failure">执行失败</option>
-          <option value="cancelled">取消</option>
-          <option value="neutral">结果未确认</option>
+      <section id="style" class="card" aria-labelledby="style-heading">
+        <div class="section-head">
+          <h2 id="style-heading" tabindex="-1">通知样式</h2>
+          <span id="style-state" class="badge">—</span>
+        </div>
+
+        <select id="style-preset" class="spaced" aria-labelledby="style-heading" aria-describedby="style-hint" disabled>
+          <option value="status">状态/待办优先（默认）</option>
+          <option value="session">会话优先</option>
+          <option value="compact">极简两行</option>
+          <option value="detail">字段明细</option>
+          <option value="custom">自定义</option>
         </select>
-        <button id="preview" type="button" disabled>预览</button>
-      </div>
-      <p id="preview-result" class="status" role="status"></p>
-      <pre id="preview-body" tabindex="0" role="region" aria-label="预览内容" hidden></pre>
-    </section>
+        <p id="style-hint" class="muted"></p>
+
+        <div id="style-sample" class="sample" role="group" aria-label="草稿通知示例" tabindex="-1" hidden>
+          <p id="style-sample-title" class="sample-title"></p>
+          <p id="style-sample-body" class="sample-body"></p>
+        </div>
+        <p id="style-sample-result" class="status" role="status"></p>
+        <button id="style-sample-retry" class="spaced" type="button" hidden>重试示例</button>
+        <div class="sample-bar">
+          <select id="style-kind" aria-label="示例事件" disabled>
+            <option value="attention">需要处理</option>
+            <option value="success">正常结束</option>
+            <option value="failure">执行失败</option>
+            <option value="cancelled">取消</option>
+            <option value="neutral">结果未确认</option>
+          </select>
+          <label class="check"><input id="style-missing" type="checkbox" disabled><span>模拟无标题</span></label>
+        </div>
+        <label class="field-label" for="style-reply">模拟回复</label>
+        <select id="style-reply" aria-describedby="style-reply-hint" disabled>
+          <option value="question">待确认（清扫目标审查）</option>
+          <option value="completed">已完成</option>
+          <option value="replied">普通回复</option>
+          <option value="missing">未取得回复</option>
+          <option value="sensitive">含敏感信息</option>
+        </select>
+        <p id="style-reply-hint" class="muted">需开启“读取本轮回复”和“显示回复摘要”，并选择“正常结束”事件。</p>
+        <p class="muted spaced">示例反映本页当前草稿，使用模拟数据在本地生成，不读取真实回复，也不会发送。</p>
+
+        <div id="style-fields" hidden>
+          <div class="field-head">
+            <label for="style-title">标题模板</label>
+            <span id="style-title-count" class="muted"></span>
+          </div>
+          <input id="style-title" type="text" maxlength="120" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled>
+          <div class="field-head">
+            <label for="style-body">正文模板</label>
+            <span id="style-body-count" class="muted"></span>
+          </div>
+          <textarea id="style-body" rows="5" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled></textarea>
+          <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。末尾会自动补上 Notify。</p>
+          <details>
+            <summary>样式变量</summary>
+            <ul class="vars">
+              <li><code>{{session}}</code> 会话标题</li>
+              <li><code>{{code}}</code> 会话短码</li>
+              <li><code>{{agent}}</code> Agent</li>
+              <li><code>{{workspace}}</code> 工作区</li>
+              <li><code>{{status}}</code> 状态</li>
+              <li><code>{{icon}}</code> 状态图标</li>
+              <li><code>{{detail}}</code> 详情</li>
+              <li><code>{{duration}}</code> 时长</li>
+              <li><code>{{time}}</code> 时间</li>
+              <li><code>{{event}}</code> 事件</li>
+              <li><code>{{type}}</code> 类型</li>
+              <li><code>{{color}}</code> 颜色</li>
+              <li><code>{{reply}}</code> 回复内容</li>
+              <li><code>{{summary}}</code> 回复摘要</li>
+              <li><code>{{question}}</code> 待确认事项</li>
+              <li><code>{{conclusion}}</code> 结论</li>
+              <li><code>{{topic}}</code> 主题</li>
+              <li><code>{{replyStatus}}</code> 回复状态</li>
+            </ul>
+            <p class="muted">回复相关变量需在“消息内容”中开启读取和回复摘要。<code>{{topic}}</code> 还受“显示会话标题”控制。</p>
+          </details>
+        </div>
+
+        <label class="row spaced"><span>显示会话标题</span><input id="style-show-title" class="switch" type="checkbox" role="switch" aria-describedby="style-show-title-help" disabled></label>
+        <p id="style-show-title-help" class="muted">优先读取 Orca 历史标题，可能是首条消息的片段。缺失时回退到窗格或终端名，再到 Agent 或工作区。关闭后不查询历史，不发送窗格名，也不展示主题。此开关不影响回复正文，正文由“消息内容”单独控制，其中仍可能提到标题或主题。</p>
+
+        <p id="style-stale-note" class="notice" hidden>已保存的样式已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
+        <div class="actions">
+          <button id="style-save" class="primary" type="button" disabled>保存样式</button>
+          <button id="style-discard" type="button" hidden>放弃修改</button>
+          <button id="style-copy" type="button" disabled>复制为自定义</button>
+          <button id="style-default" type="button" disabled>还原默认</button>
+        </div>
+        <div id="style-confirm" class="confirm" role="group" aria-labelledby="style-confirm-text" hidden>
+          <p id="style-confirm-text">已有自定义内容，要用当前预设覆盖吗？</p>
+          <div class="actions">
+            <button id="style-confirm-copy" type="button">覆盖</button>
+            <button id="style-cancel-copy" type="button">保留</button>
+          </div>
+        </div>
+        <p id="style-result" class="status" role="status" tabindex="-1"></p>
+      </section>
+    </div>
+
+    <div id="page-service" role="tabpanel" aria-labelledby="tab-service" hidden>
+      <section id="target" class="card" aria-labelledby="target-title">
+        <div class="section-head">
+          <h2 id="target-title" tabindex="-1">消息服务</h2>
+          <span id="target-state" class="badge">—</span>
+        </div>
+        <p id="saved-target" class="muted"></p>
+
+        <label class="field-label" for="preset">请求体格式</label>
+        <select id="preset" disabled>
+          <option value="apprise">Apprise</option>
+          <option value="feishu">飞书卡片</option>
+          <option value="custom">自定义 JSON</option>
+        </select>
+
+        <label class="field-label" for="url">服务 HTTPS 地址</label>
+        <input id="url" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="url-help target-result" disabled>
+        <p id="url-help" class="muted"></p>
+
+        <div id="headers-field">
+          <label class="field-label" for="headers">请求头 JSON</label>
+          <input id="headers" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder='{"Authorization":"Basic …"}' aria-describedby="headers-help target-result" disabled>
+          <p id="headers-help" class="muted"></p>
+        </div>
+
+        <div id="template-field" hidden>
+          <label class="field-label" for="template">JSON 模板</label>
+          <textarea id="template" rows="9" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="template-help target-result" disabled></textarea>
+          <p id="template-help" class="muted">模板会在面板中显示，请勿写入密钥。</p>
+          <button id="use-example" class="spaced" type="button" disabled>填入 Apprise 示例</button>
+          <details>
+            <summary>可用变量</summary>
+            <ul class="vars">
+              <li><code>{{title}}</code> 标题</li>
+              <li><code>{{body}}</code> 正文</li>
+              <li><code>{{session}}</code> 会话标题</li>
+              <li><code>{{code}}</code> 会话短码</li>
+              <li><code>{{agent}}</code> Agent</li>
+              <li><code>{{status}}</code> 状态</li>
+              <li><code>{{detail}}</code> 详情</li>
+              <li><code>{{icon}}</code> 状态图标</li>
+              <li><code>{{workspace}}</code> 工作区</li>
+              <li><code>{{type}}</code> 类型</li>
+              <li><code>{{event}}</code> 事件</li>
+              <li><code>{{duration}}</code> 时长</li>
+              <li><code>{{time}}</code> 时间</li>
+              <li><code>{{color}}</code> 颜色</li>
+              <li><code>{{reply}}</code> 回复内容</li>
+              <li><code>{{summary}}</code> 回复摘要</li>
+              <li><code>{{question}}</code> 待确认事项</li>
+              <li><code>{{conclusion}}</code> 结论</li>
+              <li><code>{{topic}}</code> 主题</li>
+              <li><code>{{replyStatus}}</code> 回复状态</li>
+            </ul>
+            <p class="muted">回复相关变量需在“消息内容”中开启读取和回复摘要。<code>{{topic}}</code> 还受“显示会话标题”控制。</p>
+            <p class="muted">文字变量请放在引号内。不加引号的 <code>{{duration}}</code> 输出数字。</p>
+          </details>
+        </div>
+
+        <p id="stale-note" class="notice" hidden>已保存的目标已在别处更改。草稿仍保留，保存前请重新填写地址和请求头。</p>
+        <p id="draft-note" class="notice" hidden>有未保存的修改，已保存的目标尚未改变。</p>
+        <div class="actions">
+          <button id="save" class="primary" type="button" disabled>保存目标</button>
+          <button id="discard" type="button" hidden>放弃修改</button>
+          <button id="clear" type="button" hidden>清除</button>
+        </div>
+        <p class="muted spaced">保存后总开关会自动关闭，核对后请手动开启。</p>
+        <div id="confirm" class="confirm" role="group" aria-labelledby="confirm-text" hidden>
+          <p id="confirm-text">确定清除已保存的地址和请求头？通知将关闭，未保存的目标修改也会丢弃。</p>
+          <div class="actions">
+            <button id="confirm-clear" class="danger" type="button">确认清除</button>
+            <button id="cancel-clear" type="button">保留</button>
+          </div>
+        </div>
+        <p id="target-result" class="status" role="status" tabindex="-1"></p>
+      </section>
+
+      <section class="card" aria-labelledby="preview-title">
+        <h2 id="preview-title">完整请求体预览</h2>
+        <p class="muted">用当前消息内容、样式和目标草稿离线生成，沿用“消息”页的模拟回复。不含地址和请求头，不发送也不保存。</p>
+        <div class="preview-bar">
+          <select id="preview-kind" aria-label="预览事件" disabled>
+            <option value="attention">需要处理</option>
+            <option value="success">正常结束</option>
+            <option value="failure">执行失败</option>
+            <option value="cancelled">取消</option>
+            <option value="neutral">结果未确认</option>
+          </select>
+          <button id="preview" type="button" disabled>预览</button>
+        </div>
+        <p id="preview-result" class="status" role="status"></p>
+        <pre id="preview-body" tabindex="0" role="region" aria-label="预览内容" hidden></pre>
+      </section>
+    </div>
   </main>
 </body>
 </html>
