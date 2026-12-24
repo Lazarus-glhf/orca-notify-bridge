@@ -125,6 +125,10 @@
           <label class="option"><input type="radio" name="policy-mode" value="always"><span>永远发送</span></label>
           <label class="option"><input type="radio" name="policy-mode" value="never"><span>永远不发送</span></label>
         </fieldset>
+        <div id="policy-wait-field">
+          <label class="option"><input id="policy-wait" type="checkbox" aria-describedby="policy-wait-hint" checked disabled><span>达到不活跃时长后补发</span></label>
+          <p id="policy-wait-hint" class="muted"></p>
+        </div>
         <p id="policy-hint" class="muted"></p>
         <p class="muted">总开关和通知类型仍然有效。</p>
 

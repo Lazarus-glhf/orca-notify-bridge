@@ -9,18 +9,21 @@ export const MAX_SAMPLE_AGE_MS = 3000;
 /** 事件后一直无人操作时，最迟在阈值时长内满足条件；再留出检测短暂中断的余量。 */
 export const GRACE_MS = 30_000;
 
-export const DEFAULT_POLICY = Object.freeze({ mode: 'orca', orcaMinutes: 3, systemMinutes: 3 });
+export const DEFAULT_POLICY = Object.freeze({
+  mode: 'orca', orcaMinutes: 3, systemMinutes: 3, waitForIdle: true,
+});
 
 const isMinutes = (value) => Number.isInteger(value) && value >= 1 && value <= MAX_MINUTES;
 
-/** 校验用户输入，三个字段都必须有效。 */
+/** 旧版策略没有 waitForIdle，沿用原来的等待行为。 */
 export function requirePolicy(input) {
-  const { mode, orcaMinutes, systemMinutes } = input ?? {};
+  const { mode, orcaMinutes, systemMinutes, waitForIdle = DEFAULT_POLICY.waitForIdle } = input ?? {};
   if (!MODES.includes(mode)) throw new Error('推送策略无效');
   if (!isMinutes(orcaMinutes) || !isMinutes(systemMinutes)) {
     throw new Error(`等待时长须为 1 至 ${MAX_MINUTES} 的整数分钟`);
   }
-  return { mode, orcaMinutes, systemMinutes };
+  if (typeof waitForIdle !== 'boolean') throw new Error('到时补发设置无效');
+  return { mode, orcaMinutes, systemMinutes, waitForIdle };
 }
 
 /** 从未保存过则用默认值；策略本身损坏时抛错，由调用方决定如何安全降级。 */
@@ -29,6 +32,7 @@ export function restorePolicy(stored) {
   const minutes = (key) => (isMinutes(stored[key]) ? stored[key] : DEFAULT_POLICY[key]);
   return requirePolicy({
     mode: stored.mode, orcaMinutes: minutes('orcaMinutes'), systemMinutes: minutes('systemMinutes'),
+    waitForIdle: stored.waitForIdle,
   });
 }
 
@@ -40,12 +44,13 @@ export function idleLimit({ mode, orcaMinutes, systemMinutes }) {
 }
 
 /** 状态栏文字与说明。 */
-export function describePolicy({ mode, orcaMinutes, systemMinutes }) {
+export function describePolicy({ mode, orcaMinutes, systemMinutes, waitForIdle = true }) {
+  const timing = waitForIdle ? '后发送' : '时才发送，未满不补发';
   switch (mode) {
     case 'orca':
-      return { text: `Orca ${orcaMinutes} 分钟`, hint: `Orca 内无操作满 ${orcaMinutes} 分钟后发送` };
+      return { text: `Orca ${orcaMinutes} 分钟`, hint: `Orca 内无操作满 ${orcaMinutes} 分钟${timing}` };
     case 'system':
-      return { text: `系统 ${systemMinutes} 分钟`, hint: `整台电脑无操作满 ${systemMinutes} 分钟后发送` };
+      return { text: `系统 ${systemMinutes} 分钟`, hint: `整台电脑无操作满 ${systemMinutes} 分钟${timing}` };
     case 'always':
       return { text: '始终发送', hint: '不检测操作，直接发送' };
     default:

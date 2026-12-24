@@ -10,8 +10,20 @@ const T0 = 1_700_000_000_000;
 
 test('四种策略和 1 至 120 的整数分钟有效，多余字段被丢弃', () => {
   for (const mode of ['orca', 'system', 'always', 'never']) {
-    const policy = { mode, orcaMinutes: 1, systemMinutes: 120 };
+    const policy = { mode, orcaMinutes: 1, systemMinutes: 120, waitForIdle: false };
     assert.deepEqual(requirePolicy({ ...policy, extra: 1 }), policy);
+  }
+});
+
+test('旧策略默认补发，关闭后重启仍保留，拒绝非布尔值', () => {
+  const legacy = { mode: 'orca', orcaMinutes: 3, systemMinutes: 3 };
+  assert.equal(restorePolicy(legacy).waitForIdle, true);
+  assert.equal(requirePolicy(legacy).waitForIdle, true);
+  const policy = { ...legacy, waitForIdle: false };
+  assert.deepEqual(restorePolicy(policy), policy);
+  assert.match(describePolicy(policy).hint, /不补发/);
+  for (const waitForIdle of [0, 'false', null]) {
+    assert.throws(() => requirePolicy({ ...legacy, waitForIdle }));
   }
 });
 
@@ -31,7 +43,7 @@ test('恢复：未保存用默认值，时长损坏逐项回退，策略损坏�
   assert.deepEqual(restorePolicy(null), DEFAULT_POLICY);
   assert.deepEqual(
     restorePolicy({ mode: 'system', orcaMinutes: 5, systemMinutes: 500 }),
-    { mode: 'system', orcaMinutes: 5, systemMinutes: 3 },
+    { mode: 'system', orcaMinutes: 5, systemMinutes: 3, waitForIdle: true },
   );
   for (const stored of [{}, 'never', { mode: 'other' }]) {
     assert.throws(() => restorePolicy(stored));

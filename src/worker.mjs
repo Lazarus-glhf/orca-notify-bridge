@@ -261,6 +261,12 @@ export function createWorker(orca, {
     let context = null;
     let extra = {};
     for (;;) {
+      // 采样可能恰好跨过阈值。关闭补发时，扣除事件到采样之间的时间。
+      if (job.limit !== null && !policy.waitForIdle && latest && latest.at > job.at
+        && latest.idleMs - (latest.at - job.at) < job.limit) {
+        drop(job, '事件发生时不活跃时长未满，不补发');
+        return;
+      }
       if (job.limit !== null && !isIdle(latest, job.at, job.limit, now())) {
         await new Promise((resolve) => { job.wake = resolve; });
       } else if (context) {
@@ -326,14 +332,15 @@ export function createWorker(orca, {
 
     const at = now(); // 固定为收到事件的本地时间，与采样同一时钟
     const limit = idleLimit(policy);
+    const timeout = limit === null ? Infinity : (policy.waitForIdle ? limit : 0) + GRACE_MS;
     const job = {
       round: output.id, session, kind: output.kind, at, limit,
-      deadline: limit === null ? Infinity : at + limit + GRACE_MS,
+      deadline: at + timeout,
       sending: false, controller: new AbortController(), timer: undefined, wake: null,
     };
     jobs.add(job);
     if (limit !== null) {
-      job.timer = timers.setTimeout(() => drop(job, '无法确认是否无人操作'), limit + GRACE_MS);
+      job.timer = timers.setTimeout(() => drop(job, '无法确认是否无人操作'), timeout);
       job.timer?.unref?.();
     }
     deliver(job, output, payload)
