@@ -7,7 +7,7 @@
   const LOCKABLE = [
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
     "preview-kind", "preview",
-    "policy-mode", "policy-orca", "policy-system", "policy-discard",
+    "policy-mode", "policy-orca", "policy-system", "policy-wait", "policy-discard",
     "content-enabled", "content-summary", "content-mode", "content-max", "content-question", "content-detect",
     "content-workspace", "content-agent", "content-code", "content-duration", "content-time", "content-discard",
     "style-device", "style-position", "style-keyword",
@@ -16,8 +16,8 @@
   ];
 
   const POLICY_HINTS = {
-    orca: "仅 Windows。Orca 在前台但无人操作，或切到其他软件，都会计时。未满时长则等待剩余时间，期间回到 Orca 操作或提醒过时就取消。",
-    system: "仅 Windows。整机没有键盘和鼠标输入时计时。未满时长则等待剩余时间，期间有输入或提醒过时就取消。",
+    orca: "仅 Windows。Orca 在前台但无人操作，或切到其他软件，都会计时。切回 Orca 时重新计时。",
+    system: "仅 Windows。整机没有键盘和鼠标输入时计时。在任何应用中操作都会重新计时。",
     always: "不检测活跃状态，直接发送，不限平台。",
     never: "不检测，也不发送任何通知。",
   };
@@ -113,6 +113,7 @@
       || !Object.hasOwn(POLICY_HINTS, value.policy?.mode)
       || !validMinutes(value.policy.orcaMinutes)
       || !validMinutes(value.policy.systemMinutes)
+      || typeof value.policy.waitForIdle !== "boolean"
       || !Object.hasOwn(CONTENT_HINTS, value.content?.mode)
       || !validChars(value.content.maxChars)
       || Object.keys(CONTENT_FLAGS).some((key) => typeof value.content[key] !== "boolean")
@@ -131,6 +132,7 @@
         mode: value.policy.mode,
         orcaMinutes: value.policy.orcaMinutes,
         systemMinutes: value.policy.systemMinutes,
+        waitForIdle: value.policy.waitForIdle,
       },
       content: {
         mode: value.content.mode,
@@ -210,11 +212,13 @@
     mode: policyMode(),
     orcaMinutes: readMinutes("policy-orca"),
     systemMinutes: readMinutes("policy-system"),
+    waitForIdle: $("policy-wait").checked,
   });
 
   // NaN 不等于任何值，因此无效输入始终视为未保存。
   const samePolicy = (a, b) => (
     a.mode === b.mode && a.orcaMinutes === b.orcaMinutes && a.systemMinutes === b.systemMinutes
+    && a.waitForIdle === b.waitForIdle
   );
 
   const isPolicyDirty = () => Boolean(snapshot) && !samePolicy(readPolicy(), snapshot.policy);
@@ -225,6 +229,7 @@
 
   function resetPolicy() {
     $("policy-mode").querySelector(`input[value="${snapshot.policy.mode}"]`).checked = true;
+    $("policy-wait").checked = snapshot.policy.waitForIdle;
     for (const { field, key } of Object.values(POLICY_TIMERS)) $(field).value = String(snapshot.policy[key]);
     policyStale = false;
     clearPolicyInvalid();
@@ -568,6 +573,10 @@
     const mode = policyMode();
     const dirty = isPolicyDirty();
     for (const [key, { field }] of Object.entries(POLICY_TIMERS)) $(`${field}-field`).hidden = key !== mode;
+    $("policy-wait-field").hidden = !Object.hasOwn(POLICY_TIMERS, mode);
+    $("policy-wait-hint").textContent = $("policy-wait").checked
+      ? "未满时只等剩余时间。期间恢复活跃或提醒过时就取消。"
+      : "仅发送事件发生时已满时长的通知，未满则跳过，之后不补发。";
     $("policy-hint").textContent = POLICY_HINTS[mode];
     $("policy-state").textContent = dirty ? "未保存" : "已保存";
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
@@ -624,7 +633,8 @@
     $("setup").hidden = configured;
     $("overview-condition").textContent = conditionText(policy);
     $("overview-reason").textContent = reason || (policy.mode === "always"
-      ? "直接发送已开启的通知类型" : "达到条件后，发送已开启的通知类型");
+      ? "直接发送已开启的通知类型"
+      : policy.waitForIdle ? "达到条件后，发送已开启的通知类型" : "事件发生时未满时长就跳过，不补发");
     $("overview-reason").dataset.tone = reason ? "warn" : "";
     for (const chip of chips) chip.setAttribute("aria-pressed", String(config[chip.dataset.toggle]));
     $("types-count").textContent = `已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
@@ -874,6 +884,7 @@
     }
     policyChanged();
   });
+  $("policy-wait").addEventListener("change", policyChanged);
   $("policy-orca").addEventListener("input", policyChanged);
   $("policy-system").addEventListener("input", policyChanged);
 

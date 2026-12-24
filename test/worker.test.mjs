@@ -19,7 +19,7 @@ const ALL_ON = {
 };
 const DEFAULTS = { ...ALL_ON, enabled: false, cancelled: false, neutral: false };
 
-const DEFAULT_POLICY = { mode: 'orca', orcaMinutes: 3, systemMinutes: 3 };
+const DEFAULT_POLICY = { mode: 'orca', orcaMinutes: 3, systemMinutes: 3, waitForIdle: true };
 const ORCA = DEFAULT_POLICY;
 const SYSTEM = { ...DEFAULT_POLICY, mode: 'system' };
 const ALWAYS = { ...DEFAULT_POLICY, mode: 'always' };
@@ -746,7 +746,7 @@ test('从旧版升级：默认 orca 策略，原有开关、目标和样式不�
   assert.deepEqual(orca.stored.get('config'), ALL_ON);
   assert.deepEqual(monitor.active(), ['orca']);
 
-  const policy = { mode: 'system', orcaMinutes: 1, systemMinutes: 120 };
+  const policy = { mode: 'system', orcaMinutes: 1, systemMinutes: 120, waitForIdle: false };
   const saved = await orca.request('notify.policy', { policy });
   assert.equal(saved.ok, true);
   assert.deepEqual(saved.snapshot, await orca.request('notify.snapshot'));
@@ -911,6 +911,31 @@ test('never 不检测、不查询、不发送；切换后进行中的任务可�
 });
 
 for (const policy of [{ ...ORCA, systemMinutes: 1 }, { ...SYSTEM, orcaMinutes: 1 }]) {
+  test(`${policy.mode}：关闭补发，事件时未满时长就跳过，不查询内容也不留待发通知`, async () => {
+    const { orca, sample, clock, reads, requests, last } = await setup({
+      policy: { ...policy, waitForIdle: false }, content: SUMMARY,
+    });
+    finish(orca);
+    await sample(61_000);
+    assert.equal(clock.pending.size, 0);
+    assert.match(await last(), /未满.*不补发/);
+    await sample(LIMIT, 119_000);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(lookups(orca), []);
+    assert.equal(reads.length, 0);
+  });
+
+  test(`${policy.mode}：关闭补发，以事件时刻为准，下一次采样刚跨过阈值也不补发`, async () => {
+    for (const delta of [-1, 0, 1]) {
+      const { orca, sample, requests, clock } = await setup({ policy: { ...policy, waitForIdle: false } });
+      finish(orca);
+      await sample(LIMIT + 1000 + delta);
+      await sample(LIMIT + 2000 + delta);
+      assert.equal(requests.length, delta < 0 ? 0 : 1, `事件时距阈值 ${delta} 毫秒`);
+      assert.equal(clock.pending.size, 0);
+    }
+  });
+
   test(`${policy.mode}：未满阈值等待剩余时间，恰好满时发送一次`, async () => {
     const { orca, requests, sample, clock } = await setup({ policy });
     finish(orca); // 此时已有 60 秒无操作
@@ -925,6 +950,33 @@ for (const policy of [{ ...ORCA, systemMinutes: 1 }, { ...SYSTEM, orcaMinutes: 1
     assert.equal(requests.length, 1);
   });
 }
+
+test('关闭补发时仍需事件后的有效采样，监测中断超过 30 秒则放弃', async () => {
+  const { orca, sample, monitor, requests, clock } = await setup({ policy: { ...ORCA, waitForIdle: false } });
+  await sample(LIMIT);
+  finish(orca);
+  monitor.runs[0].onSample(null);
+  await flush();
+  assert.equal(requests.length, 0);
+  clock.advance(30_000);
+  assert.equal(clock.pending.size, 0);
+  await sample(LIMIT + 31_000);
+  assert.equal(requests.length, 0);
+});
+
+test('保存关闭补发后，清除原先等待中的通知，后续达标的新通知仍发送', async () => {
+  const { orca, sample, policy, clock, kinds } = await setup({ policy: ORCA });
+  finish(orca);
+  await sample(61_000);
+  assert.equal(clock.pending.size, 1);
+  assert.equal((await policy({ ...ORCA, waitForIdle: false })).ok, true);
+  assert.equal(clock.pending.size, 0);
+  await sample(LIMIT, 119_000);
+  orca.emit(ev('working', 2));
+  orca.emit(ev('done', 3, { outcome: 'failure' }));
+  await sample(LIMIT + 1000);
+  assert.deepEqual(kinds(), ['failure']);
+});
 
 test('已满阈值时，在事件后的第一次采样即发送，不使用事件前的采样', async () => {
   const { orca, requests, sample } = await setup({ policy: ORCA });

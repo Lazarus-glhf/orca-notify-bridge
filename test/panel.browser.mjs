@@ -437,6 +437,32 @@ panelTest('草稿跨页保留并标记，推送不覆盖，概览只反映已保
   assert.deepEqual(p.writes(), []);
 });
 
+panelTest('到时补发仅在计时策略下显示，支持放弃、保存和重新打开', {}, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  const toggle = p.$('#policy-wait');
+  assert.equal(await toggle.isChecked(), true);
+  await toggle.uncheck();
+  await p.expectText('#policy-wait-hint', /不补发/);
+  await p.$('#policy-discard').click();
+  assert.equal(await toggle.isChecked(), true);
+  await toggle.uncheck();
+  for (const mode of ['always', 'never', 'system']) {
+    await p.$(`#policy-mode input[value="${mode}"]`).check();
+    assert.equal(await toggle.isVisible(), mode === 'system');
+  }
+  assert.equal(await toggle.isChecked(), false);
+  await p.$('#policy-save').click();
+  await p.expectText('#policy-result', '策略已保存。');
+  assert.equal((await p.snapshot()).policy.waitForIdle, false);
+  await p.page.reload();
+  await p.ready();
+  await p.expectText('#overview-reason', /不补发/);
+  await p.tab('rules');
+  assert.equal(await toggle.isChecked(), false);
+  assert.equal(await p.$('#policy-save').isDisabled(), true);
+});
+
 panelTest('策略校验、加减分钟、失败后重试', {}, async (p) => {
   await p.ready();
   await p.tab('rules');
