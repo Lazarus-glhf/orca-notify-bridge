@@ -13,6 +13,8 @@
     "style-device", "style-position", "style-keyword",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
+    "control-install", "control-check", "control-uninstall", "control-confirm-uninstall",
+    "control-cancel-uninstall",
   ];
 
   const POLICY_HINTS = {
@@ -83,7 +85,9 @@
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
   let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
   let contentStale = false; // 编辑草稿期间，已保存的消息内容设置被别处更改
+  let policyBase = null; // 策略开始编辑时的原值，用于阻止旧草稿覆盖新值
   let messageTimer = 0;
+  let muteTimer = 0;
   // 两处示例互相独立。job 为最近一次请求，其他响应一律丢弃。
   const draftSample = { card: "style-sample", params: draftSampleParams, job: null, timer: 0 };
   const savedSample = { card: "overview-sample", params: savedSampleParams, job: null, timer: 0 };
@@ -109,6 +113,16 @@
   const validChars = (value) => Number.isInteger(value) && value >= CHARS_MIN && value <= CHARS_MAX;
 
   function parseSnapshot(value) {
+    const missingControl = value?.control === undefined;
+    if (!missingControl && (typeof value.control?.enabled !== "boolean"
+      || typeof value.control.available !== "boolean"
+      || typeof value.control.running !== "boolean"
+      || typeof value.control.installed !== "boolean"
+      || typeof value.control.error !== "string"
+      || !Number.isFinite(value.control.muteUntil)
+      || value.control.muteUntil < 0)) {
+      throw new Error("invalid control snapshot");
+    }
     if (KEYS.some((key) => typeof value?.config?.[key] !== "boolean")
       || !Object.hasOwn(POLICY_HINTS, value.policy?.mode)
       || !validMinutes(value.policy.orcaMinutes)
@@ -154,6 +168,11 @@
         showTitle: value.style.showTitle !== false,
       },
       styles: Object.fromEntries(BUILTIN_STYLES.map((key) => [key, parseTemplates(value.styles[key])])),
+      // 旧 worker 没有 control 字段时仍可使用原有面板，只把快捷命令标为不可用。
+      control: missingControl ? {
+        enabled: false, available: false, running: false, installed: false, error: "", muteUntil: 0,
+        known: false,
+      } : { ...value.control, error: text(value.control.error), known: true },
     };
   }
 
@@ -185,6 +204,7 @@
         // 离开页面时收起待确认的操作，避免回来后误点。
         $("confirm").hidden = true;
         $("style-confirm").hidden = true;
+        $("control-uninstall-confirm").hidden = true;
       }
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
@@ -231,8 +251,17 @@
     $("policy-mode").querySelector(`input[value="${snapshot.policy.mode}"]`).checked = true;
     $("policy-wait").checked = snapshot.policy.waitForIdle;
     for (const { field, key } of Object.values(POLICY_TIMERS)) $(field).value = String(snapshot.policy[key]);
+    policyBase = null;
     policyStale = false;
     clearPolicyInvalid();
+  }
+
+  function trackPolicyBase() {
+    if (isPolicyDirty()) policyBase ??= { ...snapshot.policy };
+    else {
+      policyBase = null;
+      policyStale = false;
+    }
   }
 
   // ---- 消息内容草稿，与其他草稿互不影响 ----
@@ -550,6 +579,18 @@
     $("style-reply-hint").hidden = canSimulate;
     $("style-default").disabled = locked
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
+    const control = snapshot?.control;
+    const canControl = !locked && control?.known && control.available;
+    $("control-enabled").disabled = !canControl || (!control.installed && !control.enabled);
+    $("control-install").disabled = !canControl;
+    $("control-check").disabled = !canControl || !control.installed;
+    $("control-uninstall").disabled = !canControl || !control.installed;
+    $("control-confirm-uninstall").disabled = !canControl || !control.installed;
+    $("control-cancel-uninstall").disabled = locked;
+    const canUnmute = !locked && control?.known && isMuted(control);
+    for (const id of ["header-unmute", "overview-unmute", "rules-unmute"]) {
+      $(id).disabled = !canUnmute;
+    }
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
     renderDrafts();
@@ -601,18 +642,82 @@
     $("content-stale-note").hidden = busy || !contentStale || !dirty;
   }
 
+  const isMuted = (control = snapshot?.control) => control?.muteUntil > Date.now();
+
+  function localTime(value) {
+    return new Intl.DateTimeFormat(undefined, {
+      year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    }).format(new Date(value));
+  }
+
+  const muteText = (control = snapshot.control) => (
+    isMuted(control) ? `静音至 ${localTime(control.muteUntil)}（电脑本地时间）` : "当前未静音"
+  );
+
+  function scheduleMuteExpiry() {
+    clearTimeout(muteTimer);
+    muteTimer = 0;
+    const left = snapshot.control.muteUntil - Date.now();
+    if (left <= 0) return;
+    muteTimer = setTimeout(() => render(), Math.min(left + 50, 2_147_483_647));
+  }
+
+  function renderMute() {
+    const muted = isMuted();
+    const description = muteText();
+    $("header-unmute").hidden = !muted;
+    $("overview-mute").hidden = !muted;
+    $("overview-mute-until").textContent = description;
+    $("mute-state").textContent = muted ? "已静音" : "未静音";
+    $("mute-state").dataset.tone = muted ? "warn" : "ok";
+    $("mute-description").textContent = muted
+      ? `${description}。到时自动恢复；也可现在取消。`
+      : "快捷命令设置的临时静音会显示在这里。";
+    $("rules-unmute").hidden = !muted;
+    scheduleMuteExpiry();
+  }
+
+  function renderControl() {
+    const control = snapshot.control;
+    const state = !control.known ? "版本不支持"
+      : !control.available ? "本机不可用"
+        : !control.installed ? "未安装"
+          : !control.enabled ? "控制已关闭"
+            : control.running ? "已连接" : "待检查";
+    $("control-state").textContent = state;
+    $("control-state").dataset.tone = control.running ? "ok"
+      : control.error || !control.available ? "warn" : "";
+    $("control-description").textContent = !control.known
+      ? "当前插件版本未提供快捷命令，请更新 Notify Bridge。"
+      : !control.available
+        ? "快捷命令仅支持 Windows 桌面版，本机设置不会改变。"
+        : control.installed
+          ? `${control.enabled ? "已允许" : "未允许"}本机当前用户进程控制；${control.running ? "连接正常。" : "可检查与 Orca 的连接。"}`
+          : "尚未安装命令行工具。安装后需重启 Orca，再开启本机控制。";
+    $("control-error").hidden = !control.error;
+    $("control-error").textContent = control.error;
+    $("control-enabled").checked = control.enabled;
+    $("control-install").textContent = control.installed ? "更新" : "安装";
+    if (!control.installed) $("control-uninstall-confirm").hidden = true;
+    const directCopy = window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
+    for (const button of document.querySelectorAll("[data-copy-command]")) {
+      button.textContent = directCopy ? "复制" : "选中";
+    }
+  }
+
   // 页头和概览只反映已保存的设置，不受草稿影响。
   const timerUnsupported = ({ platform, policy }) => (
     platform !== "" && !/^win/i.test(platform) && Object.hasOwn(POLICY_TIMERS, policy.mode)
   );
 
   // 当前设置下不会发送的首要原因，会发送时为空。
-  function silentReason({ config, configured, policy, platform }) {
+  function silentReason({ config, configured, policy, platform, control }) {
     if (!configured) return "尚未配置消息服务，不会发送";
     if (!config.enabled) return "总开关已关闭，不会发送";
     if (policy.mode === "never") return "策略为永远不发送";
     if (!KEYS.slice(1).some((key) => config[key])) return "未开启任何通知类型，不会发送";
     if (timerUnsupported({ platform, policy })) return "当前不是 Windows 桌面版，此策略不会发送";
+    if (isMuted(control)) return `${muteText(control)}，暂不发送`;
     return "";
   }
 
@@ -627,7 +732,8 @@
     const reason = silentReason(snapshot);
     const format = PRESETS[target.preset];
     const state = config.enabled ? "已开启" : "已关闭";
-    const detail = !configured ? "未配置服务" : config.enabled && reason ? "当前不会发送" : format;
+    const detail = isMuted() ? muteText() : !configured ? "未配置服务"
+      : config.enabled && reason ? "当前不会发送" : format;
     $("summary").textContent = `${state} · ${detail}`;
 
     $("setup").hidden = configured;
@@ -694,6 +800,8 @@
       renderContent();
       renderStyle();
       renderForm();
+      renderMute();
+      renderControl();
     }
     updateControls();
   }
@@ -711,7 +819,10 @@
     if (keepContent && !sameContent(next.content, snapshot.content)) contentStale = true;
     snapshot = next;
     if (!keepPolicy && isPolicyDirty()) resetPolicy();
-    if (!isPolicyDirty()) policyStale = false;
+    if (!isPolicyDirty()) {
+      policyStale = false;
+      policyBase = null;
+    }
     if (!keepContent && isContentDirty()) resetContent();
     if (!isContentDirty()) contentStale = false;
     if (!keepStyle && isStyleDirty()) resetStyle();
@@ -780,8 +891,10 @@
   // 不展示或记录底层错误，防止其中夹带地址或凭据。
   async function configure(params, statusId, failureText) {
     showStatus(statusId, "正在保存…");
+    const guarded = params?.config && !Object.hasOwn(params, "baseConfig")
+      ? { ...params, baseConfig: { ...snapshot.config } } : params;
     try {
-      applySnapshot(await request("notify.configure", params));
+      applySnapshot(await request("notify.configure", guarded));
       return true;
     } catch {
       showStatus(statusId, failureText, "error");
@@ -868,6 +981,7 @@
 
   function policyChanged() {
     if (!snapshot) return;
+    trackPolicyBase();
     clearPolicyInvalid();
     showStatus("policy-result");
     renderPolicy();
@@ -911,6 +1025,7 @@
   $("policy-save").addEventListener("click", async () => {
     if (busy || !snapshot || !isPolicyDirty()) return;
     const policy = readPolicy();
+    const basePolicy = { ...(policyBase ?? snapshot.policy) };
     clearPolicyInvalid();
     const wrong = Object.values(POLICY_TIMERS).find(({ key }) => Number.isNaN(policy[key]));
     if (wrong) {
@@ -922,8 +1037,9 @@
     await exclusive(async () => {
       showStatus("policy-result", "正在保存…");
       try {
-        const result = await request("notify.policy", { policy });
+        const result = await request("notify.policy", { policy, basePolicy });
         if (result?.ok !== true) {
+          if (result?.snapshot) applySnapshot(result.snapshot);
           showStatus("policy-result", text(result?.error) || "策略未保存，请检查后重试。", "error");
           return;
         }
@@ -1274,6 +1390,106 @@
       }
     });
   });
+
+  // ---- Windows 本机快捷命令 ----
+
+  async function controlAction(action, statusId, successText) {
+    if (busy || !snapshot?.control.known || (action !== "unmute" && !snapshot.control.available)) return;
+    await exclusive(async () => {
+      showStatus(statusId, "正在处理…");
+      try {
+        const result = await request("notify.control", { action });
+        if (result?.snapshot) applySnapshot(result.snapshot);
+        if (result?.ok !== true) {
+          showStatus(statusId, text(result?.error) || "操作失败，请检查后重试。", "error");
+          return;
+        }
+        if (!result.snapshot) {
+          showStatus(statusId, "操作已完成，但未能确认最新状态，请重新打开面板。", "warn");
+          return;
+        }
+        const feedback = typeof successText === "function" ? successText(snapshot.control) : successText;
+        showStatus(statusId, typeof feedback === "string" ? feedback : feedback.message,
+          typeof feedback === "string" ? "ok" : feedback.tone);
+      } catch {
+        showStatus(statusId, "操作失败，请确认插件仍在运行后重试。", "error");
+      }
+    });
+  }
+
+  $("control-enabled").addEventListener("change", (event) => {
+    const enabled = event.target.checked;
+    controlAction(enabled ? "enable" : "disable", "control-result",
+      enabled ? "已允许本机当前用户进程控制。" : "本机控制已关闭。");
+  });
+
+  $("control-install").addEventListener("click", () => {
+    const updating = snapshot?.control.installed;
+    controlAction("install", "control-result", updating
+      ? "快捷命令已更新，请重启 Orca。"
+      : "快捷命令已安装并加入当前用户 PATH，请重启 Orca。");
+  });
+
+  $("control-check").addEventListener("click", () => {
+    controlAction("check", "control-result", (control) => ({
+      message: control.running
+        ? "本机连接正常，请在新终端运行 orca-notify status 确认 PATH 已生效。"
+        : "尚未连接。请确认已开启本机控制，并在安装或更新后重启 Orca。",
+      tone: control.running ? "ok" : "warn",
+    }));
+  });
+
+  $("control-uninstall").addEventListener("click", () => {
+    if (busy || !snapshot?.control.installed) return;
+    $("control-uninstall-confirm").hidden = false;
+    $("control-cancel-uninstall").focus();
+  });
+
+  $("control-cancel-uninstall").addEventListener("click", () => {
+    $("control-uninstall-confirm").hidden = true;
+    $("control-uninstall").focus();
+  });
+
+  $("control-confirm-uninstall").addEventListener("click", async () => {
+    await controlAction("uninstall", "control-result",
+      "快捷命令已卸载，本机控制已关闭；已有静音保持不变。");
+    $("control-uninstall-confirm").hidden = true;
+    $(snapshot?.control.installed ? "control-uninstall" : "control-install").focus();
+  });
+
+  for (const [id, statusId] of [
+    ["header-unmute", "message"], ["overview-unmute", "message"], ["rules-unmute", "mute-result"],
+  ]) {
+    $(id).addEventListener("click", () => controlAction("unmute", statusId, "已取消静音。"));
+  }
+
+  function selectCommand(node) {
+    node.focus();
+    const selection = window.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  for (const button of document.querySelectorAll("[data-copy-command]")) {
+    const command = button.previousElementSibling;
+    button.setAttribute("aria-label", `复制 ${command.dataset.command}`);
+    button.addEventListener("click", async () => {
+      const value = command.dataset.command;
+      if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
+        try {
+          await navigator.clipboard.writeText(value);
+          showStatus("control-copy-result", `已复制：${value}`, "ok");
+          return;
+        } catch {
+          // 宿主或系统可能拒绝剪贴板；继续提供手动复制退路。
+        }
+      }
+      selectCommand(command);
+      showStatus("control-copy-result", "无法直接写入剪贴板，已选中命令，请按 Ctrl+C 复制。", "warn");
+    });
+  }
 
   $("retry").addEventListener("click", load);
 

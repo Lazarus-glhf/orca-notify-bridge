@@ -1,5 +1,7 @@
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
+import { createControl, localTime } from './control.mjs';
+import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
 import {
@@ -41,9 +43,9 @@ const LABELS = {
 
 /** 预览与保存校验用的模拟回复，全部为虚构内容。 */
 const REPLY_EXAMPLES = Object.freeze({
-  question: 'OrderExport.h 只面向手动模式和单表。\n'
-    + '所以我的结论是：就代码审查而言，这两个文件可以先不改，但还没有编译和实测。\n\n'
-    + '需要你确认：这个导出任务会不会用在定时批量作业里？会的话，每个子进程会各自查询和写入，'
+  question: 'OrderExport.h 只面向示例数据和预览。\n'
+    + '所以我的结论是：就导出格式而言，这两个字段可以先不改，但还没有编译和实测。\n\n'
+    + '需要你确认：这个导出任务会不会用在多人共享目录里？会的话，每个使用者会各自生成和覆盖，'
     + '需要先改设计；不会的话，就按现状继续。',
   completed: '订单导出功能已完成，单元测试全部通过。',
   replied: '这个开关只影响新建的会话，已有会话保持原来的设置。',
@@ -78,6 +80,7 @@ export function createWorker(orca, {
   readPrompt = defaultReadPrompt,
   now = Date.now,
   timers = globalThis,
+  bridge = localBridge(),
 } = {}) {
   let config = { ...DEFAULT_CONFIG };
   let target = null;
@@ -97,7 +100,23 @@ export function createWorker(orca, {
   const disposables = [];
 
   const stopped = () => lifetime.signal.aborted;
-  const allowed = (kind) => config.enabled && config[kind] && policy.mode !== 'never';
+  const control = createControl({
+    bridge, storage: orca.storage, now, timers, stopped, publish, busy: () => editing > 0,
+    read: () => ({
+      device: style.device, configured: Boolean(target), config, policy,
+      types: Object.keys(LABELS).filter((key) => config[key]).map((key) => LABELS[key]),
+      // Only expose a fixed outcome, never a transport error or a target address.
+      outcome: /^(已发送|发送失败|未发送)（/.exec(last)?.[1] ?? '暂无记录',
+    }),
+    setEnabled: (enabled) => change({ ...config, enabled }),
+    setPolicy: (next) => savePolicy({ policy: next }),
+    onMute(muted) {
+      if (muted) cancelJobs();
+      syncMonitor();
+      publish();
+    },
+  });
+  const allowed = (kind) => config.enabled && config[kind] && policy.mode !== 'never' && !control.activeUntil();
 
   function snapshot() {
     return {
@@ -105,7 +124,7 @@ export function createWorker(orca, {
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '' },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
-      policy: { ...policy }, content: { ...content },
+      policy: { ...policy }, content: { ...content }, control: control.snapshot(),
     };
   }
 
@@ -120,7 +139,10 @@ export function createWorker(orca, {
 
   async function updateStatusBar() {
     if (stopped()) return;
-    const { text, hint } = describePolicy(policy);
+    const until = control.activeUntil();
+    const { text, hint } = until
+      ? { text: `静音至 ${localTime(until)}`, hint: '临时静音，到期按保存的设置发送' }
+      : describePolicy(policy);
     const action = config.enabled ? `${hint}，点击关闭通知` : '点击开启通知';
     try {
       await orca.host.call('statusBar.update', {
@@ -189,7 +211,7 @@ export function createWorker(orca, {
 
   /** 让监视器与当前开关、目标和策略一致，可重复调用。 */
   function syncMonitor() {
-    const needed = !stopped() && config.enabled && target && idleLimit(policy) !== null;
+    const needed = !stopped() && config.enabled && target && !control.activeUntil() && idleLimit(policy) !== null;
     if (needed && monitor?.mode === policy.mode) return;
     stopMonitor();
     if (!needed) return;
@@ -317,6 +339,7 @@ export function createWorker(orca, {
   /** 同步返回，不等待发送，因此不会阻塞后续事件。 */
   function onStatus(payload) {
     if (!tracker || editing || stopped()) return;
+    control.refresh();
     const output = tracker(payload);
     if (!output) return;
 
@@ -411,6 +434,9 @@ export function createWorker(orca, {
 
   async function configure(params) {
     const next = requireConfig(params?.config);
+    if (params.baseConfig && CONFIG_KEYS.some((key) => params.baseConfig[key] !== config[key])) {
+      throw new Error('设置已在别处更改，请刷新后重试');
+    }
     if (editing || params.clear && params.target !== undefined) throw new Error('请刷新设置后重试');
     const replacement = params.clear === true ? null : params.target === undefined ? undefined
       : validateTarget(params.target, target);
@@ -488,6 +514,9 @@ export function createWorker(orca, {
   /** 独立保存，不改动开关、分类和目标。 */
   async function savePolicy(params) {
     if (stopped() || editing) return { ok: false, error: '请稍后重试' };
+    if (params?.basePolicy && Object.keys(DEFAULT_POLICY).some((key) => params.basePolicy[key] !== policy[key])) {
+      return { ok: false, error: '策略已在别处更改，请放弃旧草稿后重新编辑。', snapshot: snapshot() };
+    }
     let next;
     try {
       next = requirePolicy(params?.policy);
@@ -576,10 +605,12 @@ export function createWorker(orca, {
       last = '读取目标失败，请重新配置';
     }
     if (!target) config.enabled = false;
+    if (!await control.load()) config.enabled = false;
   }
 
   function stop() {
     lifetime.abort();
+    control.stop();
     cancelJobs();
     stopMonitor();
     tracker = null;
@@ -598,6 +629,10 @@ export function createWorker(orca, {
     if (config.enabled) tracker = createTracker({ onExpire: cancelRound });
     try {
       disposables.push(orca.panels.handle('notify.snapshot', async () => snapshot()));
+      disposables.push(orca.panels.handle('notify.control', async (params) => {
+        const error = await control.manage(params?.action);
+        return { ok: !error, error, snapshot: snapshot() };
+      }));
       disposables.push(orca.panels.handle('notify.configure', configure));
       disposables.push(orca.panels.handle('notify.policy', savePolicy));
       disposables.push(orca.panels.handle('notify.content', saveContent));
