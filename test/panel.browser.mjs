@@ -31,6 +31,9 @@ const CONFIG = {
   enabled: true, attention: true, success: true, failure: true, cancelled: false, neutral: false,
 };
 const POLICY = { mode: 'orca', orcaMinutes: 3, systemMinutes: 5 };
+const CONTROL = {
+  enabled: false, available: true, running: false, installed: false, error: '', muteUntil: 0,
+};
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style'];
 const PAGES = ['overview', 'rules', 'message', 'service'];
 
@@ -75,14 +78,27 @@ function fakeOrca({ config, policy, content, target }) {
 
 async function openPanel({
   config = CONFIG, policy = POLICY, content, target = TARGET, platform = 'win32',
-  width = 360, height = 720, colorScheme = 'light', hooks = {},
+  control = CONTROL, width = 360, height = 720, colorScheme = 'light', hooks = {},
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
 
   const orca = fakeOrca({ config, policy, content, target });
   orca.panels.owner = orca;
+  let installed = control?.installed ?? false;
+  let command;
+  if (control) await orca.storage.set('quickControl', { enabled: control.enabled, muteUntil: control.muteUntil });
   const worker = createWorker(orca, {
+    bridge: {
+      available: control?.available ?? false,
+      installed: async () => installed,
+      async install() { installed = true; },
+      async uninstall() { installed = false; },
+      async start(handle) { command = handle; },
+      stop() { command = undefined; },
+      running: () => Boolean(command),
+      async check() { assert.equal((await command('status')).ok, true); },
+    },
     startMonitor: () => () => {},
     readReply: async () => '',
     fetch: async () => { throw new Error('测试不应联网'); },
@@ -113,12 +129,15 @@ async function openPanel({
   });
 
   const adapt = (value) => {
-    if (value?.snapshot) return { ...value, snapshot: { ...value.snapshot, platform } };
-    return value?.config ? { ...value, platform } : value;
+    const snapshot = ({ control: state, ...next }) => ({ ...next, platform,
+      ...(control && { control: state }) });
+    if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
+    return value?.config ? snapshot(value) : value;
   };
   await page.exposeFunction('testRequest', async (method, params) => {
     calls.push({ method, params });
-    await hooks[method]?.(params);
+    const hooked = await hooks[method]?.(params);
+    if (hooked !== undefined) return adapt(hooked);
     return adapt(await orca.handlers.get(method)(params));
   });
   await page.addInitScript(() => {
@@ -137,10 +156,10 @@ async function openPanel({
   const $ = (selector) => page.locator(selector);
   const text = async (selector) => (await $(selector).textContent()).trim();
   return {
-    page, calls, hooks, problems, $, text,
+    page, calls, hooks, problems, $, text, command: (cmd) => command(cmd),
     writes: () => calls.filter(({ method }) => WRITES.includes(method)),
     handle: (method, params) => orca.handlers.get(method)(params),
-    snapshot: () => orca.handlers.get('notify.snapshot')(),
+    snapshot: async () => adapt(await orca.handlers.get('notify.snapshot')()),
     tab: (name) => $(`#tab-${name}`).click(),
     ready: () => eventually(async () => {
       assert.equal(await $('#enabled').isEnabled(), true);
@@ -352,12 +371,14 @@ panelTest('概览点选类型即时保存，与规则页同步', {}, async (p) =
   assert.equal(await p.text('#types-count'), '已开 4 / 5');
   assert.equal((await p.snapshot()).config.cancelled, true);
   await p.expectText('#message', '设置已保存。');
+  assert.deepEqual(p.writes()[0].params.baseConfig, CONFIG);
 
   await p.tab('rules');
   assert.equal(await p.$('[data-key="cancelled"]').isChecked(), true);
   await p.$('[data-key="cancelled"]').click();
   await eventually(async () => assert.equal(await chip.getAttribute('aria-pressed'), 'false'));
   assert.equal(p.writes().length, 2);
+  assert.equal(p.writes()[1].params.baseConfig.cancelled, true);
 });
 
 panelTest('类型保存失败时回到已保存状态，可以重试', {}, async (p) => {
@@ -578,6 +599,145 @@ panelTest('示例失败可重试，不影响其他设置', {
   await p.ready();
   assert.equal(await p.$('#overview-sample-retry').isVisible(), false);
   assert.equal(await p.text('#overview-sample-result'), '');
+});
+
+const COMMANDS = [
+  'orca-notify status',
+  'orca-notify on',
+  'orca-notify off',
+  'orca-notify mode always',
+  'orca-notify mode orca',
+  'orca-notify mode system',
+  'orca-notify mute 1h',
+  'orca-notify unmute',
+];
+
+panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八条模板可手工复制', {
+  control: { ...CONTROL, muteUntil: 4_102_444_800_000 },
+}, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  await p.$('#control-details').click();
+  assert.deepEqual(await p.$('[data-command]').evaluateAll((nodes) => nodes.map((node) => node.dataset.command)),
+    COMMANDS);
+  assert.match(await p.text('#control-install-help'), /%LOCALAPPDATA%\\OrcaNotifyBridge.*重启 Orca/);
+  assert.match(await p.text('.command-content > .field-label + .muted'), /更多 → 快捷命令 → 新建快捷命令.*终端命令.*全局.*追加 Enter/);
+
+  const firstCopy = p.$('[data-copy-command]').first();
+  assert.equal(await firstCopy.textContent(), '选中');
+  await firstCopy.click();
+  await p.expectText('#control-copy-result', /已选中命令.*Ctrl\+C/);
+  assert.equal(await p.page.evaluate(() => getSelection().toString()), COMMANDS[0]);
+
+  await p.$('#control-install').click();
+  await p.expectText('#control-result', /已安装.*重启 Orca/);
+  assert.equal((await p.snapshot()).control.installed, true);
+  assert.equal(await p.text('#control-install'), '更新');
+
+  await p.$('#control-enabled').click();
+  await p.expectText('#control-result', /已允许本机当前用户进程控制/);
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /连接正常/);
+  assert.equal((await p.snapshot()).control.running, true);
+
+  await p.$('#control-install').click();
+  await p.expectText('#control-result', /已更新.*重启 Orca/);
+  await p.$('#control-uninstall').click();
+  assert.equal(await p.$('#control-uninstall-confirm').isVisible(), true);
+  assert.equal(await p.focused(), 'control-cancel-uninstall');
+  await p.$('#control-confirm-uninstall').click();
+  await p.expectText('#control-result', /已卸载.*本机控制已关闭.*静音保持/);
+  assert.deepEqual((await p.snapshot()).control,
+    { ...CONTROL, installed: false, enabled: false, running: false, muteUntil: 4_102_444_800_000 });
+  assert.deepEqual(p.calls.filter(({ method }) => method === 'notify.control').map(({ params }) => params.action),
+    ['install', 'enable', 'check', 'install', 'uninstall']);
+});
+
+panelTest('静音在顶栏、概览和规则页显示电脑本地时间，并可取消', {
+  control: { ...CONTROL, installed: true, enabled: true, running: true, muteUntil: Date.now() + 3_600_000 },
+}, async (p) => {
+  await p.ready();
+  const { muteUntil } = (await p.snapshot()).control;
+  const expected = await p.page.evaluate((value) => `静音至 ${new Intl.DateTimeFormat(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  }).format(new Date(value))}（电脑本地时间）`, muteUntil);
+  assert.equal(await p.text('#summary'), `已开启 · ${expected}`);
+  assert.equal(await p.$('#header-unmute').isVisible(), true);
+  assert.equal(await p.$('#overview-mute').isVisible(), true);
+  assert.equal(await p.text('#overview-mute-until'), expected);
+  assert.match(await p.text('#overview-reason'), /静音.*暂不发送/);
+
+  await p.tab('rules');
+  assert.equal(await p.text('#mute-state'), '已静音');
+  assert.match(await p.text('#mute-description'), /电脑本地时间/);
+  await p.$('#rules-unmute').click();
+  await p.expectText('#mute-result', '已取消静音。');
+  assert.equal((await p.snapshot()).control.muteUntil, 0);
+  assert.equal(await p.$('#rules-unmute').isVisible(), false);
+  await p.tab('overview');
+  assert.equal(await p.$('#overview-mute').isVisible(), false);
+});
+
+panelTest('快捷命令失败与成功刷新都保留策略和服务草稿', {
+  control: { ...CONTROL, installed: true, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  await p.$('#policy-mode input[value="system"]').check();
+  await p.$('#policy-system').fill('42');
+  await p.tab('service');
+  await p.$('#url').fill('https://draft.example.test/control');
+  await p.tab('rules');
+  await p.$('#control-details').click();
+
+  p.hooks['notify.control'] = () => { throw new Error('private-control-detail'); };
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /操作失败/);
+  assert.equal((await p.page.content()).includes('private-control-detail'), false);
+  assert.equal(await p.$('#policy-system').inputValue(), '42');
+  await p.tab('service');
+  assert.equal(await p.$('#url').inputValue(), 'https://draft.example.test/control');
+
+  delete p.hooks['notify.control'];
+  await p.tab('rules');
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /连接正常/);
+  assert.equal(await p.$('#policy-system').inputValue(), '42');
+  await p.tab('service');
+  assert.equal(await p.$('#url').inputValue(), 'https://draft.example.test/control');
+  assert.equal(await p.$('#dirty-rules').isVisible(), true);
+  assert.equal(await p.$('#dirty-service').isVisible(), true);
+});
+
+panelTest('手机命令更新策略时保留电脑草稿，过期保存被拒绝', {
+  control: { ...CONTROL, installed: true, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  await p.$('#policy-mode input[value="system"]').check();
+  await p.$('#policy-system').fill('42');
+  assert.equal((await p.command('mode orca 9')).ok, true);
+  await eventually(async () => assert.equal(await p.$('#policy-stale-note').isVisible(), true));
+
+  await p.$('#policy-save').click();
+  await p.expectText('#policy-result', /已在别处更改/);
+  const sent = p.calls.find(({ method }) => method === 'notify.policy').params;
+  assert.equal(sent.basePolicy.orcaMinutes, 3);
+  assert.equal(sent.policy.mode, 'system');
+  assert.equal(sent.policy.systemMinutes, 42);
+  assert.equal((await p.snapshot()).policy.orcaMinutes, 9);
+  assert.equal(await p.$('#policy-system').inputValue(), '42');
+  assert.equal(await p.$('#dirty-rules').isVisible(), true);
+});
+
+panelTest('兼容没有 control 字段的旧快照', { control: null }, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  await p.$('#control-details').click();
+  assert.equal(await p.text('#control-state'), '版本不支持');
+  assert.match(await p.text('#control-description'), /当前插件版本未提供/);
+  assert.equal(await p.$('#control-install').isDisabled(), true);
+  assert.equal(await p.text('#mute-state'), '未静音');
 });
 
 for (const width of [240, 320, 360, 560]) {

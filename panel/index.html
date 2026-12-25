@@ -27,7 +27,10 @@
         <span class="mark" aria-hidden="true"><svg class="icon"><use href="#i-bell"/></svg></span>
         <div class="heading">
           <h1>Notify Bridge</h1>
-          <p id="summary" class="muted">正在读取设置…</p>
+          <div class="summary-line">
+            <p id="summary" class="muted">正在读取设置…</p>
+            <button id="header-unmute" class="link" type="button" hidden>取消静音</button>
+          </div>
           <p id="message" class="status" role="status"></p>
         </div>
         <input id="enabled" class="switch" type="checkbox" role="switch" data-key="enabled" aria-label="启用通知" aria-describedby="summary" disabled>
@@ -48,6 +51,14 @@
         <button class="primary" type="button" data-go="service" data-focus="target-title">去配置</button>
       </div>
       <p id="overview-drafts" class="notice" hidden></p>
+
+      <section id="overview-mute" class="card fill mute-card" aria-labelledby="overview-mute-title" hidden>
+        <div class="section-head">
+          <h2 id="overview-mute-title">通知已静音</h2>
+          <button id="overview-unmute" class="link" type="button">取消静音</button>
+        </div>
+        <p id="overview-mute-until" class="muted"></p>
+      </section>
 
       <button id="go-rules" class="card fill" type="button" data-go="rules" data-focus="policy-title">
         <span class="card-top">发送条件<svg class="icon" aria-hidden="true"><use href="#i-right"/></svg></span>
@@ -132,12 +143,24 @@
         <p id="policy-hint" class="muted"></p>
         <p class="muted">总开关和通知类型仍然有效。</p>
 
-        <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
+        <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留；为避免覆盖，该草稿不能直接保存，请放弃后重新编辑。</p>
         <div class="actions">
           <button id="policy-save" class="primary" type="button" disabled>保存策略</button>
           <button id="policy-discard" type="button" hidden>放弃修改</button>
         </div>
         <p id="policy-result" class="status" role="status" tabindex="-1"></p>
+      </section>
+
+      <section id="mute" class="card" aria-labelledby="mute-title">
+        <div class="section-head">
+          <h2 id="mute-title">静音</h2>
+          <span id="mute-state" class="badge">—</span>
+        </div>
+        <p id="mute-description" class="muted spaced">正在读取状态…</p>
+        <div class="actions">
+          <button id="rules-unmute" type="button" hidden>取消静音</button>
+        </div>
+        <p id="mute-result" class="status" role="status"></p>
       </section>
 
       <section class="card" aria-labelledby="types-title">
@@ -153,6 +176,50 @@
           <label class="row"><svg class="icon kind-neutral" aria-hidden="true"><use href="#i-neutral"/></svg><span>结果未确认</span><input class="switch" type="checkbox" role="switch" data-key="neutral" disabled></label>
         </div>
       </section>
+
+      <details id="control-details" class="card command-panel">
+        <summary class="command-summary">
+          <span id="control-title" class="command-title">快捷命令</span>
+          <span id="control-state" class="badge">—</span>
+        </summary>
+        <div class="command-content" aria-labelledby="control-title">
+          <p id="control-description" class="muted">正在读取本机控制状态…</p>
+          <p id="control-error" class="notice" hidden></p>
+
+          <label class="row spaced"><span>允许本机当前用户进程控制</span><input id="control-enabled" class="switch" type="checkbox" role="switch" aria-describedby="control-enabled-help" disabled></label>
+          <p id="control-enabled-help" class="muted">关闭时，快捷命令不能修改通知设置。</p>
+
+          <div class="actions">
+            <button id="control-install" class="primary" type="button" disabled>安装</button>
+            <button id="control-check" type="button" disabled>检查连接</button>
+            <button id="control-uninstall" class="danger" type="button" disabled>卸载</button>
+          </div>
+          <p id="control-install-help" class="muted spaced">安装到 <code>%LOCALAPPDATA%\OrcaNotifyBridge</code> 并加入当前用户 PATH。安装或更新后需重启 Orca。</p>
+
+          <div id="control-uninstall-confirm" class="confirm" role="group" aria-labelledby="control-uninstall-confirm-text" hidden>
+            <p id="control-uninstall-confirm-text">确定卸载快捷命令？本机控制会关闭，当前静音会保留。</p>
+            <div class="actions">
+              <button id="control-confirm-uninstall" class="danger" type="button">确认卸载</button>
+              <button id="control-cancel-uninstall" type="button">保留</button>
+            </div>
+          </div>
+
+          <p class="field-label">在 Orca 中手工添加</p>
+          <p class="muted">打开 Windows 本机 Git 工作区，依次选择“更多 → 快捷命令 → 新建快捷命令”。逐条选择“终端命令”，设为“全局”，并开启“追加 Enter”。</p>
+          <ul class="command-list" aria-label="快捷命令模板">
+            <li><code tabindex="-1" data-command="orca-notify status">orca-notify status</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify on">orca-notify on</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify off">orca-notify off</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify mode always">orca-notify mode always</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify mode orca">orca-notify mode orca</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify mode system">orca-notify mode system</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify mute 1h">orca-notify mute 1h</code><button type="button" data-copy-command>复制</button></li>
+            <li><code tabindex="-1" data-command="orca-notify unmute">orca-notify unmute</code><button type="button" data-copy-command>复制</button></li>
+          </ul>
+          <p id="control-copy-result" class="status" role="status"></p>
+          <p id="control-result" class="status" role="status"></p>
+        </div>
+      </details>
     </div>
 
     <div id="page-message" role="tabpanel" aria-labelledby="tab-message" hidden>
@@ -191,7 +258,7 @@
             <label class="row"><span>Agent</span><input id="content-agent" class="switch" type="checkbox" role="switch" disabled></label>
             <label class="row"><span>会话短码</span><input id="content-code" class="switch" type="checkbox" role="switch" disabled></label>
             <label class="row"><span>时长</span><input id="content-duration" class="switch" type="checkbox" role="switch" disabled></label>
-            <label class="row"><span>北京时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
+            <label class="row"><span>电脑本地时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
           </div>
           <p id="content-fields-help" class="muted">以上五项只影响内置样式，自定义样式由模板选择字段。</p>
         </div>

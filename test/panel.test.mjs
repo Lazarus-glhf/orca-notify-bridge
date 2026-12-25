@@ -34,3 +34,27 @@ test('面板没有内联脚本、内联样式或外部资源', () => {
   assert.doesNotMatch(css, /@import|url\(/i);
   assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|\beval\(|new Function/);
 });
+
+test('快捷命令模板固定为八条，仅使用既定控制动作', () => {
+  assert.deepEqual(all(html, /\sdata-command="([^"]+)"/g), [
+    'orca-notify status',
+    'orca-notify on',
+    'orca-notify off',
+    'orca-notify mode always',
+    'orca-notify mode orca',
+    'orca-notify mode system',
+    'orca-notify mute 1h',
+    'orca-notify unmute',
+  ]);
+  const actions = new Set(all(js, /controlAction\("([a-z]+)"/g));
+  assert.deepEqual([...actions].sort(), ['check', 'install', 'uninstall', 'unmute']);
+  assert.match(js, /enabled \? "enable" : "disable"/);
+  assert.doesNotMatch(js, /navigator\.permissions/);
+});
+
+test('面板说明使用电脑本地时间，并兼容缺少 control 的快照', () => {
+  assert.doesNotMatch(html, /北京时间/);
+  assert.match(html, /电脑本地时间/);
+  assert.match(js, /new Intl\.DateTimeFormat\(undefined/);
+  assert.match(js, /value\?\.control === undefined/);
+});

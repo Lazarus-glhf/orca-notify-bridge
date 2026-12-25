@@ -140,6 +140,7 @@ async function setup({
   const clock = fakeClock();
   const monitor = fakeMonitor();
   const shared = {
+    bridge: fakeBridge(),
     startMonitor: monitor.startMonitor, now: clock.now, timers: clock.timers,
     // 始终注入，测试绝不会调用真实 CLI。
     readReply: (payload, signal) => {
@@ -178,6 +179,137 @@ async function setup({
   };
 }
 
+function fakeBridge() {
+  let installed = false;
+  let handle;
+  return {
+    available: true,
+    installed: async () => installed,
+    async install() { installed = true; },
+    async uninstall() { installed = false; },
+    async start(fn, lost) { handle = fn; this.lost = lost; },
+    async check() { assert.ok((await handle('status')).ok); },
+    running: () => Boolean(handle),
+    send: (command) => handle(command),
+    stop() { handle = null; },
+  };
+}
+
+async function quick(options) {
+  const bridge = fakeBridge();
+  const ctx = await setup({ ...options, bridge });
+  const manage = (action) => ctx.orca.request('notify.control', { action });
+  assert.equal((await manage('enable')).ok, false);
+  assert.equal((await manage('install')).ok, true);
+  assert.equal(bridge.running(), false);
+  assert.equal((await manage('enable')).snapshot.control.running, true);
+  assert.equal((await manage('check')).ok, true);
+  return { ...ctx, bridge, manage, send: bridge.send };
+}
+
+test('快捷命令只返回通知状态，沿用旧策略和分类，保护过期草稿', async () => {
+  const { send, orca, monitor, worker } = await quick({ policy: { ...ORCA, waitForIdle: false } });
+  const before = await orca.request('notify.snapshot');
+  const status = await send('status');
+  assert.match(status.message, /已配置.*\n类型.*正常结束/);
+  for (const part of [PASSWORD, BASE64, 'notify.example', 'path-hidden', 'private-test', 'Authorization']) {
+    assert.equal(JSON.stringify(status).includes(part), false);
+  }
+  assert.equal((await send('off')).ok, true);
+  assert.deepEqual(orca.stored.get('config'), { ...ALL_ON, enabled: false });
+  assert.deepEqual(monitor.active(), []);
+  await assert.rejects(orca.request('notify.configure', { baseConfig: before.config, config: ALL_ON }), /别处/);
+  assert.equal((await send('on')).ok, true);
+  assert.equal((await send('mode system')).ok, true);
+  assert.deepEqual(monitor.active(), ['system']);
+  assert.equal((await orca.request('notify.policy', { basePolicy: before.policy, policy: ALWAYS })).ok, false);
+  assert.equal((await send('mode system 120')).ok, true);
+  assert.equal((await send('mode orca')).ok, true);
+  assert.deepEqual(orca.stored.get('policy'), { ...ORCA, systemMinutes: 120, waitForIdle: false });
+  assert.equal((await send('mode always')).ok, true);
+  assert.deepEqual(monitor.active(), []);
+  assert.equal(orca.posts.at(-1)[1].policy.mode, 'always');
+  assert.match(orca.calls.at(-1)[1].text, /始终发送/);
+  worker.stop();
+});
+
+test('静音撤销等待中的通知，到期自动恢复，只发送新任务', async () => {
+  const { send, orca, requests, clock, monitor, worker } = await quick({ policy: ORCA });
+  finish(orca);
+  await flush();
+  assert.equal((await send('mute 1h')).ok, true);
+  assert.deepEqual(monitor.active(), []);
+  assert.match(orca.calls.at(-1)[1].text, /静音至/);
+  assert.equal(orca.posts.at(-1)[1].control.muteUntil, T0 + 3_600_000);
+  await send('mode always');
+  orca.emit(ev('working', 2));
+  orca.emit(ev('done', 3, { outcome: 'success' }));
+  clock.advance(3_600_000);
+  await flush();
+  assert.match(orca.calls.at(-1)[1].text, /始终发送/);
+  assert.equal(requests.length, 0);
+  orca.emit(ev('working', 3601));
+  orca.emit(ev('done', 3602, { outcome: 'success' }));
+  await flush();
+  assert.equal(requests.length, 1);
+  assert.match((await send('status')).message, /最近.*已发送/);
+  worker.stop();
+});
+
+test('重启、停用和卸载保留静音，取消静音不会重开总开关', async () => {
+  const { send, orca, bridge, manage, worker, shared, clock } = await quick();
+  await send('mute 30m');
+  await send('off');
+  worker.stop();
+  assert.equal(bridge.running(), false);
+  assert.equal(clock.pending.size, 0);
+  const next = createWorker(orca, { ...shared, bridge });
+  await next.start();
+  assert.match((await send('status')).message, /总开关已关闭/);
+  assert.match((await send('unmute')).message, /总开关已关闭/);
+  await send('mute 1h');
+  assert.equal((await manage('disable')).snapshot.control.running, false);
+  await manage('enable');
+  const removed = await manage('uninstall');
+  assert.deepEqual(removed.snapshot.control, { installed: false, running: false, enabled: false,
+    available: true, error: '', muteUntil: T0 + 3_600_000 });
+  assert.equal((await manage('unmute')).snapshot.config.enabled, false);
+  assert.deepEqual(orca.stored.get('quickControl'), { enabled: false, muteUntil: 0 });
+  next.stop();
+});
+
+test('无服务、无效命令、并发操作和保存失败均不返回成功', async () => {
+  const { send, orca, manage, worker } = await quick({ target: null });
+  for (const cmd of ['on', 'mode system 121', 'mode always 2', 'mute 169h', 'mute 0m', 'status extra']) {
+    assert.equal((await send(cmd)).ok, false, cmd);
+  }
+  const block = deferred();
+  orca.storage.set = () => block.promise;
+  const pending = send('mute 1h');
+  assert.equal((await send('off')).ok, false);
+  assert.equal((await manage('disable')).ok, false);
+  block.reject(new Error(ENDPOINT));
+  const failed = await pending;
+  assert.equal(failed.ok, false);
+  assert.equal(failed.message.includes(ENDPOINT), false);
+  assert.equal((await orca.request('notify.snapshot')).control.muteUntil, 0);
+  worker.stop();
+});
+
+test('休眠越过静音结束时间后恢复检测，管道断开可从面板重连', async () => {
+  const { send, orca, manage, bridge, monitor, clock, worker } = await quick({ policy: SYSTEM });
+  await send('mute 1m');
+  bridge.stop();
+  bridge.lost('断开');
+  assert.equal(orca.posts.at(-1)[1].control.error, '断开');
+  assert.equal((await manage('check')).snapshot.control.running, true);
+  clock.jump(61000);
+  orca.emit(ev('working', 62));
+  assert.deepEqual(monitor.active(), ['system']);
+  assert.equal(orca.posts.at(-1)[1].control.muteUntil, 0);
+  worker.stop();
+});
+
 test('默认配置、快照与状态栏', async () => {
   const { orca, monitor } = await setup({ config: null, target: null, policy: null });
   assert.equal(monitor.runs.length, 0);
@@ -187,6 +319,8 @@ test('默认配置、快照与状态栏', async () => {
     target: { preset: 'apprise', host: '', template: '' }, example: snapshot.example,
     style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
+    control: { enabled: false, available: true, running: false,
+      installed: false, error: '', muteUntil: 0 },
   });
   const [name, params] = orca.calls.at(-1);
   assert.equal(name, 'statusBar.update');
@@ -541,7 +675,7 @@ test('关闭会中止进行中的请求', async () => {
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 9);
+  assert.equal(orca.handlers.size, 10);
   assert.equal(orca.handlers.has('notify.check'), false);
   assert.deepEqual(monitor.active(), ['orca']);
   worker.stop();
@@ -552,7 +686,7 @@ test('停止后释放全部注册和监视器', async () => {
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 9);
+  assert.equal(orca.handlers.size, 10);
   await deactivate();
   assert.equal(orca.handlers.size, 0);
   await deactivate();
