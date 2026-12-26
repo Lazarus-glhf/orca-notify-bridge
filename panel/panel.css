@@ -546,6 +546,15 @@ input + .muted, textarea + .muted, select + .muted { margin-top: 4px; }
 .chevron { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
 details[open] > summary > .chevron, [aria-expanded="true"] > .chevron { transform: rotate(180deg); }
 
+/* 概览的最近记录与诊断 */
+.diag-facts { display: grid; gap: 4px; margin: 0; font-size: 12px; }
+.diag-facts > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; }
+.diag-facts dt { color: var(--muted); }
+.diag-facts dd { margin: 0; }
+.diag-list { margin-top: 8px; padding: 0; border-top: 1px solid var(--border); list-style: none; font-size: 12px; }
+.diag-list li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.diag-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 10px; }
+
 .rules-list { display: grid; gap: 4px; padding: 0 0 0 18px; }
 .vars { padding: 6px 0; list-style: none; }
 code { font: 12px/1.5 var(--mono); }

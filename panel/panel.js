@@ -282,6 +282,7 @@
     // 参数未变时不会重复请求，只补上失败的示例。
     if (page === "overview") queue(savedSample, 0);
     if (page === "message") queue(draftSample, 0);
+    loadDiagnostics();
   }
 
   function openView(name) {
@@ -1834,6 +1835,197 @@
       showStatus("control-copy-result", "无法直接写入剪贴板，已选中命令，请按 Ctrl+C 复制。", "warn");
     });
   }
+
+  // ---- 最近记录与诊断 ----
+  // 只在概览中展开时定时读取，不占用保存锁，也不触发 render，因此不影响草稿和其他操作。
+  // worker 只给出固定代码，文字全部来自下面的表，未知代码不会原样显示或复制。
+
+  const DIAG_INTERVAL = 2000;
+  const DIAG_LIMIT = 20;
+  const DIAG_RESULTS = {
+    sent: { label: "已发送", tone: "ok" },
+    failed: { label: "发送失败", tone: "error" },
+    dropped: { label: "未发送", tone: "" },
+    unknown: { label: "结果未知", tone: "warn" },
+  };
+  const DIAG_REASONS = {
+    accepted: "服务已接收",
+    "accepted-unconfirmed": "服务已接收，未能确认是否为 Bot 会话",
+    auth: "认证失败",
+    "rate-limit": "服务限流（HTTP 429）",
+    "http-client": "服务拒绝请求（HTTP 4xx）",
+    "http-server": "服务端错误（HTTP 5xx）",
+    "http-other": "服务返回其他状态",
+    timeout: "请求超时",
+    network: "网络请求失败",
+    interrupted: "发送途中因静音或设置更改而中止",
+    activity: "等待期间有新操作",
+    expired: "等待超时，提醒已过时",
+    unconfirmed: "无法确认是否无人操作",
+    "not-idle": "不活跃时长未满，不补发",
+    superseded: "任务已恢复或被新状态取代",
+    duplicate: "本轮已提醒过",
+    muted: "临时静音",
+    "bot-muted": "Orca Bot 专属静音",
+    "type-off": "通知类型已关闭",
+    "policy-never": "策略为永远不发送",
+    settings: "设置已更改，待发通知已清空",
+    render: "生成卡片失败",
+    internal: "内部错误",
+  };
+  const DIAG_MONITORS = {
+    none: { label: "无需监测", tone: "" },
+    starting: { label: "启动中", tone: "" },
+    ok: { label: "正常", tone: "ok" },
+    unavailable: { label: "不可用", tone: "warn" },
+    stale: { label: "采样已过期", tone: "warn" },
+  };
+  const DIAG_TIME = new Intl.DateTimeFormat(undefined, {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  });
+
+  let diagnostics = null; // 最近一次有效数据，读取失败时为空
+  let diagJob = null; // 最近一次请求，其他响应一律丢弃
+  let diagTimer = 0;
+  let diagShown = ""; // 列表已显示的记录，未变时不重绘
+
+  function parseDiagnostics(value) {
+    const isCount = (number) => Number.isSafeInteger(number) && number >= 0;
+    const { policy, monitor, pending, sending, records } = value ?? {};
+    if (!Object.hasOwn(DIAG_MONITORS, monitor) || !isCount(pending) || !isCount(sending)
+      || !Object.hasOwn(POLICY_HINTS, policy?.mode) || !validMinutes(policy.orcaMinutes)
+      || !validMinutes(policy.systemMinutes) || !Array.isArray(records)) {
+      throw new Error("invalid diagnostics");
+    }
+    return {
+      version: /^\d+\.\d+\.\d+$/.test(value.version) ? value.version : "未知",
+      platform: /^[a-z\d]{1,16}$/.test(text(value.platform)) ? value.platform : "未知",
+      enabled: value.enabled === true,
+      muted: value.muted === true,
+      policy: {
+        mode: policy.mode, orcaMinutes: policy.orcaMinutes, systemMinutes: policy.systemMinutes,
+        waitForIdle: policy.waitForIdle === true,
+      },
+      monitor, pending, sending,
+      records: records.slice(0, DIAG_LIMIT).filter((item) => (
+        Number.isFinite(item?.at) && Math.abs(item.at) <= 8.64e15 && Object.hasOwn(TYPE_NAMES, item.kind)
+          && Object.hasOwn(DIAG_RESULTS, item.result) && isCount(item.count)
+      )).map(({ at, kind, result, reason, count }) => ({
+        time: DIAG_TIME.format(new Date(at)),
+        kind: TYPE_NAMES[kind],
+        result,
+        reason: (Object.hasOwn(DIAG_REASONS, reason) ? DIAG_REASONS[reason] : "其他原因")
+          + (count > 1 ? `（共 ${count} 次）` : ""),
+      })),
+    };
+  }
+
+  const pendingText = ({ pending, sending }) => `${pending} 条${sending ? `，另有 ${sending} 条发送中` : ""}`;
+
+  function diagnosticsText(data) {
+    const { policy, records } = data;
+    const timed = Object.hasOwn(POLICY_TIMERS, policy.mode);
+    return [
+      "Notify Bridge 诊断信息",
+      `版本：${data.version}`,
+      `平台：${data.platform}`,
+      `总开关：${data.enabled ? "开" : "关"}`,
+      `策略：${conditionText(policy)}${timed ? ` · ${policy.waitForIdle ? "到时补发" : "不补发"}` : ""}`,
+      `临时静音：${data.muted ? "是" : "否"}`,
+      `活动监测：${DIAG_MONITORS[data.monitor].label}`,
+      `待发通知：${pendingText(data)}`,
+      `最近记录：${records.length ? "" : "无"}`,
+      ...records.map(({ time, kind, result, reason }) => (
+        `- ${time} · ${kind} · ${DIAG_RESULTS[result].label} · ${reason}`)),
+    ].join("\n");
+  }
+
+  function diagnosticsItem({ time, kind, result, reason }) {
+    const make = (tag, className, content = "") => {
+      const node = document.createElement(tag);
+      node.className = className;
+      node.textContent = content;
+      return node;
+    };
+    const { label, tone } = DIAG_RESULTS[result];
+    const outcome = make("span", "", label);
+    outcome.dataset.tone = tone;
+    const title = make("span", "");
+    title.append(`${kind} · `, outcome);
+    const head = make("p", "diag-head");
+    head.append(title, " ", make("span", "muted num", time));
+    const item = make("li", "");
+    item.append(head, make("p", "muted", reason));
+    return item;
+  }
+
+  function renderDiagnostics(error = "") {
+    const monitor = diagnostics && DIAG_MONITORS[diagnostics.monitor];
+    $("diag-pending").textContent = diagnostics ? pendingText(diagnostics) : "—";
+    $("diag-monitor").textContent = monitor ? monitor.label : "—";
+    $("diag-monitor").dataset.tone = monitor ? monitor.tone : "";
+    $("diag-copy").disabled = !diagnostics;
+    // 内容未变时不重写，避免定时读取引起重复播报或打断选择。
+    if ($("diag-status").textContent !== error) showStatus("diag-status", error, error ? "error" : "");
+    const records = diagnostics ? diagnostics.records : [];
+    $("diag-empty").hidden = !diagnostics || records.length > 0;
+    $("diag-list").hidden = !records.length;
+    const shown = JSON.stringify(records);
+    if (shown === diagShown) return;
+    diagShown = shown;
+    $("diag-list").replaceChildren(...records.map(diagnosticsItem));
+  }
+
+  async function loadDiagnostics() {
+    clearTimeout(diagTimer);
+    const job = {};
+    diagJob = job; // 收起或离开后，未完成的响应也会作废
+    if (!$("diag").open || page !== "overview" || document.hidden) return;
+    let error = "";
+    let next = null;
+    try {
+      next = parseDiagnostics(await request("notify.diagnostics", {}));
+    } catch {
+      error = "暂时无法读取诊断信息，正在重试。若持续出现，请更新或重启插件。";
+    }
+    if (diagJob !== job) return;
+    diagnostics = next;
+    renderDiagnostics(error);
+    diagTimer = setTimeout(loadDiagnostics, DIAG_INTERVAL);
+  }
+
+  function clearDiagnosticsCopy() {
+    showStatus("diag-copy-result");
+    $("diag-text").textContent = "";
+    $("diag-text").hidden = true;
+  }
+
+  $("diag").addEventListener("toggle", () => {
+    if (!$("diag").open) clearDiagnosticsCopy();
+    loadDiagnostics();
+  });
+  document.addEventListener("visibilitychange", loadDiagnostics);
+
+  $("diag-copy").addEventListener("click", async () => {
+    if (!diagnostics) return;
+    const value = diagnosticsText(diagnostics);
+    clearDiagnosticsCopy();
+    if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        showStatus("diag-copy-result", "已复制诊断信息。", "ok");
+        return;
+      } catch {
+        // 宿主或系统可能拒绝剪贴板；继续提供手动复制退路。
+      }
+    }
+    // 等待剪贴板期间已收起或离开时，不再抢焦点。
+    if (!$("diag").open || page !== "overview") return;
+    $("diag-text").textContent = value;
+    $("diag-text").hidden = false;
+    selectCommand($("diag-text"));
+    showStatus("diag-copy-result", "无法直接写入剪贴板，已选中诊断信息，请按 Ctrl+C 复制。", "warn");
+  });
 
   $("retry").addEventListener("click", load);
 
