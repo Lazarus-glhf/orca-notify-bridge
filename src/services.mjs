@@ -56,6 +56,12 @@ export const SERVICE_PRESETS = Object.freeze(Object.keys(SERVICES));
 export const SERVICE_URL_ERRORS = Object.freeze(Object.fromEntries(
   SERVICE_PRESETS.map((name) => [name, SERVICES[name].urlError])));
 
+const OFFICIAL_HOSTS = new Set(Object.values(SERVICES).flatMap(({ hosts }) => hosts));
+
+/** 是否为上述服务的官方主机，与请求体格式、路径和端口无关，因此也能识别自定义 JSON。 */
+export const isServiceHost = (address) => URL.canParse(address)
+  && OFFICIAL_HOSTS.has(new URL(address).hostname.replace(/\.$/, ''));
+
 /** 校验规范化后的地址是否属于所选服务，其他格式原样返回。 */
 export function checkServiceUrl(preset, href) {
   if (!Object.hasOwn(SERVICES, preset)) return href;

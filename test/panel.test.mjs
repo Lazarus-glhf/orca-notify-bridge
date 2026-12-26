@@ -139,12 +139,30 @@ test('帮助按钮默认收起，位于所属页头，且不被其他控件引�
 
 test('外发核对和平台提示默认隐藏，核对位于保存目标之前，不占用概览', () => {
   const overview = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-rules"'));
-  assert.doesNotMatch(overview, /review-|外发/);
+  // 只匹配 review 本身和 review- 开头的完整名称，不误伤 prefs-preview-title。
+  assert.doesNotMatch(overview, /(?<![\w-])review(?![\w])|外发/);
+  const service = html.slice(html.indexOf('id="page-service"'));
+  const reviewIds = ids.filter((id) => /^review(?:-|$)/.test(id));
+  assert.ok(reviewIds.length > 1);
+  for (const id of reviewIds) assert.ok(service.includes(` id="${id}"`), `${id} 应在服务页内`);
   assert.match(html, /<div id="review"[^>]*aria-labelledby="review-title" hidden>/);
   assert.match(html, /<div id="platform-note"[^>]* hidden>/);
-  const service = html.indexOf('id="page-service"');
+  const start = html.indexOf('id="page-service"');
   const review = html.indexOf('id="review"');
-  assert.ok(service < review && review < html.indexOf('id="save"'));
+  assert.ok(start < review && review < html.indexOf('id="save"'));
+});
+
+test('偏好导入、重新发送和自动重试的确认框都默认隐藏，并可用 Esc 取消', () => {
+  const table = /const CONFIRMS = \{([\s\S]*?)\n {2}\};/.exec(js)[1];
+  const confirms = [...table.matchAll(/^ {4}"?([\w-]+)"?: "([\w-]+)",$/gm)].map(([, id, cancel]) => [id, cancel]);
+  assert.deepEqual(confirms, [
+    ['confirm', 'cancel-clear'], ['style-confirm', 'style-cancel-copy'], ['prefs-preview', 'prefs-cancel'],
+    ['resend-confirm', 'resend-cancel'], ['auto-retry-confirm', 'auto-retry-cancel'],
+  ]);
+  for (const [id, cancel] of confirms) {
+    assert.match(html, new RegExp(`<div id="${id}" class="confirm"[^>]* hidden>`));
+    assert.ok(ids.includes(cancel), cancel);
+  }
 });
 
 test('面板为全部检测支持代码提供文字，帮助说明各平台范围和所需工具', async () => {

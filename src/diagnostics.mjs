@@ -13,6 +13,11 @@ const KINDS = new Set(['attention', 'success', 'failure', 'cancelled', 'neutral'
 export const REASONS = Object.freeze({
   accepted: 'sent',
   'accepted-unconfirmed': 'sent', // 已发送，但未能确认是否为 Bot 会话
+  'accepted-unverified': 'sent', // 已知协议返回 2xx，但未能读到有效的业务返回码
+  business: 'failed',
+  'business-target': 'failed',
+  'business-security': 'failed',
+  'business-rate': 'failed',
   auth: 'failed',
   'rate-limit': 'failed',
   'http-client': 'failed',
@@ -55,7 +60,8 @@ function readVersion() {
 export const VERSION = readVersion();
 
 /** 把 sendCard 的固定结果归类为原因代码。 */
-export function sendReason({ ok, message }, unconfirmed = false) {
+export function sendReason({ ok, message, code }, unconfirmed = false) {
+  if (code !== undefined && Object.hasOwn(REASONS, code)) return code;
   if (ok) return unconfirmed ? 'accepted-unconfirmed' : 'accepted';
   if (message === '请求超时') return 'timeout';
   const status = Number(/HTTP (\d{3})/.exec(message)?.[1]);

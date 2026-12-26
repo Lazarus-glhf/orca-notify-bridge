@@ -5,6 +5,7 @@ import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
 import { configErrorCode } from './config-errors.mjs';
 import { createControl, localTime } from './control.mjs';
+import { createDelivery } from './delivery.mjs';
 import { VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
 import { idleSupport as defaultIdleSupport } from './desktop-idle.mjs';
 import { localBridge } from './local-bridge.mjs';
@@ -81,6 +82,7 @@ const TEST_ADVICE = [
   ['请求超时', '服务可能已收到，请先查看手机，再决定是否重试'],
   ['网络请求失败', '请检查地址、网络和证书，服务重定向也会被拒绝'],
   ['服务返回', '请检查服务地址、请求体格式和服务状态'],
+  ['业务失败', '请检查机器人地址、安全设置和请求体格式'],
 ];
 
 /** 只有正常结束且开启了摘要的通知才需要回复。 */
@@ -173,6 +175,34 @@ export function createWorker(orca, {
   });
   const allowed = (kind) => config.enabled && config[kind] && policy.mode !== 'never' && !control.activeUntil();
 
+  const unavailable = () => (stopped() ? '插件已停止' : editing ? '设置正在更新，请稍后重试' : '');
+  const delivery = createDelivery({
+    storage: orca.storage, fetch, now, timers, unavailable, publish: postSnapshot,
+    read: () => ({ id: targetId, destination: target }),
+    refuse(kind) {
+      const reason = unavailable() || (allowed(kind) ? '' : '当前设置不允许发送这类通知');
+      if (reason) return reason;
+      const code = ruleReason(kind);
+      return code && `当前规则不允许发送：${RULE_REASONS[code]}`;
+    },
+    ready: (job) => job.limit === null || isIdle(latest, job.at, job.limit, now()),
+    async write(key, value) {
+      editing++;
+      cancelJobs();
+      try {
+        await orca.storage.set(key, value);
+      } finally {
+        editing--;
+      }
+    },
+    onWait: ({ kind }, { message }) => setLast(`发送失败（${LABELS[kind]}）：${message}，稍后自动重试一次`),
+    settle(kind, result) {
+      records.add(now(), kind, result ? sendReason(result) : 'interrupted');
+      if (result) setLast(outcomeText(kind, result, '：手动重发'));
+      else postSnapshot();
+    },
+  });
+
   function snapshot() {
     return {
       config: { ...config }, configured: Boolean(target), last, platform: process.platform,
@@ -182,6 +212,7 @@ export function createWorker(orca, {
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
       policy: { ...policy }, content: { ...content }, ...bot, control: control.snapshot(),
       rules: { ...structuredClone(rules), ...(rulesDamaged && { damaged: true }) },
+      delivery: delivery.snapshot(),
     };
   }
 
@@ -222,6 +253,12 @@ export function createWorker(orca, {
     postSnapshot();
   }
 
+  function outcomeText(kind, { ok, message, code }, note = '') {
+    if (!ok) return `发送失败（${LABELS[kind]}）：${message}`;
+    const unverified = code === 'accepted-unverified' ? `${note ? '，' : '：'}未能确认业务结果` : '';
+    return `已发送（${LABELS[kind]}）${note}${unverified}`;
+  }
+
   function release(job) {
     timers.clearTimeout(job.timer);
     jobs.delete(job);
@@ -235,11 +272,12 @@ export function createWorker(orca, {
   }
 
   function discard(job, code) {
-    // 请求已发出时，中止后无法得知服务是否收到。
-    record(job, job.sending ? 'interrupted' : code);
+    // 请求已发出时，中止后无法得知服务是否收到。等待重试时首次结果已知，按该结果记录。
+    record(job, job.sending ? 'interrupted' : job.failed ? sendReason(job.failed) : code);
     job.controller.abort();
     release(job);
     job.wake?.(); // 让等待采样的 deliver 退出
+    if (job.failed) setLast(`${outcomeText(job.kind, job.failed)}，已取消自动重试`);
   }
 
   function drop(job, reason, code) {
@@ -249,6 +287,7 @@ export function createWorker(orca, {
 
   function cancelJobs(code = 'settings') {
     for (const job of jobs) discard(job, code);
+    delivery.cancel();
   }
 
   /** 诊断信息：只有固定代码、数字和开关，不含 last、目标、样式或内容设置。 */
@@ -262,7 +301,7 @@ export function createWorker(orca, {
       policy: { ...policy },
       monitor: monitorState({ needed: needsMonitor(), failed: monitorFailed, monitor, latest, now: now() }),
       pending: jobs.size - sending,
-      sending,
+      sending: sending + Number(delivery.resending()),
       records: records.list(),
     };
   }
@@ -273,7 +312,7 @@ export function createWorker(orca, {
     latest = parseSample(input, now());
     monitor.reported = sampleState(input, latest);
     for (const job of jobs) {
-      if (job.sending || job.limit === null) continue;
+      if (job.sending || job.failed || job.limit === null) continue; // 重试前另行确认
       // 系统休眠时定时器可能不走，这里按时钟再判断一次。
       if (now() > job.deadline) drop(job, '等待超时，提醒已过时', 'expired');
       else if (latest && activeSince(latest, job.at)) drop(job, '期间有新操作', 'activity');
@@ -390,9 +429,19 @@ export function createWorker(orca, {
       return Boolean(code);
     };
     // 只查名称和 Agent，不查标题。会话可能很快关闭，因此收到事件就查一次。
-    const refreshFacts = async () => {
+    const refreshFacts = async (from = signal) => {
       facts = ruleFacts(payload,
-        await sessionContext(orca.host, { ...payload, sessionId }, false, salt, signal), facts);
+        await sessionContext(orca.host, { ...payload, sessionId }, false, salt, from), facts);
+    };
+    // 自动重试和手动重发之前使用。规则或静音被修改时失败通知已清除，这里只会遇到名称或归属的变化。
+    job.recheck = async (from) => {
+      if (job.filtered) {
+        await refreshFacts(from);
+        const code = factsBlock(rules, facts);
+        if (code) return `当前规则不允许发送：${RULE_REASONS[code]}`;
+      }
+      if (!job.screened || from.aborted) return '';
+      return botMuteReason(kind, await readBounded(readBotWorker, payload, from));
     };
     if (job.filtered) {
       await refreshFacts();
@@ -461,38 +510,35 @@ export function createWorker(orca, {
     }
 
     // 从这里到发出请求没有 await，取消与去重不会有空隙。
-    job.sending = true;
     timers.clearTimeout(job.timer);
     if (kind !== 'attention') claimRound(job.round);
-    const result = await sendCard(card, destination, { fetch, signal });
-    if (signal.aborted) return;
+    const result = await delivery.send(job, card, destination);
+    if (!result) return;
     record(job, sendReason(result, Boolean(note)));
-    setLast(result.ok ? `已发送（${label}）${note}` : `发送失败（${label}）：${result.message}`);
+    setLast(outcomeText(kind, result, note));
+  }
+
+  /** 作废匹配的待发通知、等待中的重试和可重发的失败。发送中的不能收回，但之后不再重试或重发。 */
+  function supersede(match, keep = () => false) {
+    for (const job of jobs) {
+      if (!match(job)) continue;
+      if (job.sending) job.outdated = true;
+      else if (job.failed || !keep(job)) discard(job, 'superseded');
+    }
+    delivery.forget(match);
   }
 
   /** 该轮有了新状态，尚未发出的通知作废。 */
-  function cancelRound(id) {
-    for (const job of jobs) {
-      if (job.round === id && !job.sending) discard(job, 'superseded');
-    }
-  }
+  const cancelRound = (id) => supersede((job) => job.round === id);
 
   /**
    * tracker 判定旧提醒过时。直接发送时，查归属造成的延迟不应让核心 Bot 的上一轮回复丢失，
    * 因此新一轮开始不取消这类通知；superseded 等其他原因仍会取消。
    */
-  function expireRound(id) {
-    for (const job of jobs) {
-      if (job.round === id && !job.sending && !(starting && job.keep)) discard(job, 'superseded');
-    }
-  }
+  const expireRound = (id) => supersede((job) => job.round === id, (job) => starting && job.keep);
 
   /** 同一会话只保留最新一条待发通知。 */
-  function cancelSession(session) {
-    for (const job of jobs) {
-      if (job.session === session && !job.sending && !job.keep) discard(job, 'superseded');
-    }
-  }
+  const cancelSession = (session) => supersede((job) => job.session === session, (job) => job.keep);
 
   /** allowed 为 false 时的诊断原因，长期设置优先于临时静音。 */
   function blockReason(kind) {
@@ -540,6 +586,7 @@ export function createWorker(orca, {
       // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
       keep: (screened || filtered) && limit === null && output.kind !== 'attention',
       deadline: at + timeout,
+      failed: null, outdated: false, // 等待重试时为首次结果；发送期间任务有了新状态
       sending: false, recorded: false, controller: new AbortController(), timer: undefined, wake: null,
     };
     jobs.add(job);
@@ -562,6 +609,7 @@ export function createWorker(orca, {
     try {
       await settings.set(CONFIG_KEY, next);
       if (replacement !== undefined) {
+        await delivery.revoke();
         if (replacement === null) await orca.secrets.delete(TARGET_KEY);
         else await orca.secrets.set(TARGET_KEY, JSON.stringify(replacement));
         target = replacement;
@@ -883,6 +931,7 @@ export function createWorker(orca, {
   async function load() {
     salt = await loadSalt(orca.storage);
     if (await settings.recover()) last = '上次偏好导入未完成，已恢复原设置';
+    if (!await delivery.load()) last = '自动重试设置读取失败，已关闭自动重试';
     try {
       const saved = await settings.get(STYLE_KEY);
       if (saved != null) style = normalizeStyle(saved);
@@ -966,6 +1015,8 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.snapshot', async () => snapshot()));
       disposables.push(orca.panels.handle('notify.diagnostics', async () => diagnostics()));
       disposables.push(orca.panels.handle('notify.control', async (params) => {
+        // 任何设置更改都会清除可重发的失败；静音由 onMute 处理。
+        if (['enable', 'disable'].includes(params?.action)) delivery.forget();
         const error = await control.manage(params?.action);
         return { ok: !error, error, snapshot: snapshot() };
       }));
@@ -981,6 +1032,10 @@ export function createWorker(orca, {
       }));
       disposables.push(orca.panels.handle('notify.preview', preview));
       disposables.push(orca.panels.handle('notify.test', sendTest));
+      disposables.push(orca.panels.handle('notify.delivery', async (params) => {
+        const error = await delivery.handle(params);
+        return { ok: !error, error, snapshot: snapshot() };
+      }));
       disposables.push(orca.panels.handle('notify.sample', sample));
       disposables.push(orca.panels.handle('notify.style', saveStyle));
       disposables.push(orca.commands.register('toggle', toggle));
