@@ -12,12 +12,16 @@ test('静音期限按电脑日历计算，最长 7 天', () => {
   for (const value of ['169h', '0m', '-1h', '60', '1.5h', '30m extra']) assert.equal(muteEnd(value, now), 0);
 });
 
+const TOOL = 'C:\\Users\\me\\AppData\\Local\\OrcaNotifyBridge\\orca-notify.exe';
+const flush = () => new Promise((resolve) => { setImmediate(resolve); });
+
 function harness() {
   const children = [];
   const calls = [];
   const bridge = localBridge({ platform: 'win32',
+    locate: async () => ({ state: 'ready', file: TOOL }),
     launch(file, args, opts) {
-      assert.match(file, /bin[\\/]orca-notify\.exe$/);
+      assert.equal(file, TOOL);
       assert.deepEqual(args, ['--bridge']);
       assert.deepEqual(opts.stdio, ['pipe', 'pipe', 'ignore']);
       const proc = Object.assign(new EventEmitter(), {
@@ -28,7 +32,7 @@ function harness() {
       return proc;
     },
     async run(file, [arg]) {
-      assert.match(file, /bin[\\/]orca-notify\.exe$/);
+      assert.equal(file, TOOL);
       calls.push(arg);
       return { stdout: 'Notify Bridge · 本机' };
     },
@@ -44,6 +48,7 @@ test('子进程握手、分帧、请求异常、断开与重连', async () => {
     return { ok: true, message: '中文\n状态' };
   }, (msg) => lost.push(msg));
   const pending = start();
+  await flush();
   const [child] = children;
   child.stdout.write('rea');
   child.stdout.write('dy\r\n');
@@ -61,6 +66,7 @@ test('子进程握手、分帧、请求异常、断开与重连', async () => {
   assert.equal(bridge.running(), false);
   assert.equal(lost.length, 1);
   const again = start();
+  await flush();
   children[1].stdout.write('ready\n');
   await again;
   bridge.stop();
@@ -69,15 +75,17 @@ test('子进程握手、分帧、请求异常、断开与重连', async () => {
   assert.equal(lost.length, 1);
 });
 
-test('握手失败关闭子进程，安装和检查只调用随包工具', async () => {
+test('握手失败关闭子进程，检测和检查只调用已安装的工具', async () => {
   const { bridge, children, calls } = harness();
   const pending = bridge.start(assert.fail, assert.fail);
+  await flush();
   children[0].stdout.write('invalid\n');
   await assert.rejects(pending, /连接失败/);
+  assert.equal(children[0].killed, true);
   assert.equal(bridge.running(), false);
-  await bridge.install();
-  assert.equal(await bridge.installed(), true);
+  assert.equal(await bridge.inspect(), 'ready');
+  assert.deepEqual(calls, []);
+  assert.equal(await bridge.verify(), 'ready');
   await bridge.check();
-  await bridge.uninstall();
-  assert.deepEqual(calls, ['--install', '--installed', 'status', '--uninstall']);
+  assert.deepEqual(calls, ['--installed', 'status']);
 });
