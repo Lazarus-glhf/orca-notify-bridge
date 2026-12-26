@@ -56,7 +56,7 @@ test('Worker 设置只出现在 Orca Bot 子页，概览和规则首页没有', 
 test('插件与 package 版本一致', async () => {
   const [plugin, pack] = await Promise.all(['../orca-plugin.json', '../package.json']
     .map(async (name) => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'))));
-  assert.equal(plugin.version, '0.13.0');
+  assert.equal(plugin.version, '0.14.0');
   assert.equal(pack.version, plugin.version);
 });
 
