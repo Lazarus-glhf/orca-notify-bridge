@@ -8,12 +8,14 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest import mock
 import zipfile
+import zlib
 
 sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +51,30 @@ def sample():
     for name in release.CLI_LICENSES:
         files[f'bin/{name}'] = (ROOT / 'bin' / name).read_bytes()
     return files
+
+
+def png(width=1600, height=1000):
+    def chunk(kind, body):
+        return (len(body).to_bytes(4, 'big') + kind + body
+                + zlib.crc32(kind + body).to_bytes(4, 'big'))
+    header = width.to_bytes(4, 'big') + height.to_bytes(4, 'big') + b'\x08\x00\x00\x00\x00'
+    pixels = zlib.compress((b'\0' * (width + 1)) * height)
+    return (release.PNG_SIGNATURE + chunk(b'IHDR', header) + chunk(b'IDAT', pixels)
+            + chunk(b'IEND', b''))
+
+
+COVER, SHOT = 'images/cover.png', 'images/overview.png'
+
+
+def add_gallery(files, **changes):
+    """在清单中声明一张封面和一张截图，changes 可替换清单字段。"""
+    plugin = json.loads(files['orca-plugin.json'])
+    plugin.update({
+        'cover': {'path': COVER, 'alt': '封面'},
+        'screenshots': [{'path': SHOT, 'alt': '概览', 'caption': '概览说明'}],
+        **changes,
+    })
+    files.update({'orca-plugin.json': json.dumps(plugin).encode(), COVER: png(), SHOT: png()})
 
 
 class ReleaseTest(unittest.TestCase):
@@ -115,6 +141,69 @@ class ReleaseTest(unittest.TestCase):
         (self.repo / 'test/blob.txt').unlink()
         self.rejected('未知类型', lambda f: f.update({'src/notes.txt': b'x'}))
 
+    def test_declared_images_are_packaged_unchanged(self):
+        files = sample()
+        add_gallery(files)
+        out = self.temp / 'gallery'
+        release.build(self.repo, self.tree(files), self.exe, out)
+        with zipfile.ZipFile(out / f'orca-notify-bridge-{VERSION}.zip') as archive:
+            self.assertEqual(archive.namelist(), [
+                'LICENSE', 'README.md', 'cli/README.md', COVER, SHOT, 'orca-plugin.json',
+                'package.json', 'panel/index.html', 'panel/panel.js', 'src/tool.mjs', 'src/worker.mjs'])
+            for name in (COVER, SHOT):
+                self.assertEqual(archive.read(name), files[name])
+
+    def rejected_gallery(self, message, change=lambda files: None, **manifest):
+        shutil.rmtree(self.repo / 'images', ignore_errors=True)
+
+        def apply(files):
+            add_gallery(files, **manifest)
+            change(files)
+        self.rejected(message, apply)
+
+    def test_rejects_missing_and_undeclared_images(self):
+        self.rejected_gallery('缺少清单声明的图片：images/cover.png', lambda f: f.pop(COVER))
+        self.rejected_gallery('缺少清单声明的图片：images/overview.png', lambda f: f.pop(SHOT))
+        self.rejected_gallery('未声明的文件：images/extra.png', lambda f: f.update({'images/extra.png': png()}))
+        self.rejected_gallery('未声明的文件：images/notes.txt', lambda f: f.update({'images/notes.txt': b'x'}))
+        self.rejected_gallery('未声明的文件：images/overview.png', screenshots=[])
+        # 声明图片后，其他位置的二进制文件仍不允许。
+        self.rejected_gallery('未知二进制文件：test/extra.png', lambda f: f.update({'test/extra.png': png()}))
+
+    def test_rejects_invalid_gallery_manifest(self):
+        for path in ('src/cover.png', 'images/../cover.png', '/images/cover.png', 'images/cover.svg',
+                     'images/a/b.png', 'https://example.test/cover.png', 'README.md'):
+            with self.subTest(path=path):
+                self.rejected_gallery('图片路径无效', cover={'path': path, 'alt': '封面'})
+        shot = {'path': SHOT, 'alt': '概览', 'caption': '概览说明'}
+        for cover in (None, COVER, {'path': COVER}, {'path': COVER, 'alt': ' '},
+                      {'path': COVER, 'alt': '封面', 'extra': 'x'}):
+            with self.subTest(cover=cover):
+                self.rejected_gallery('cover 须只含非空文字', cover=cover)
+        self.rejected_gallery(r'screenshots\[0\] 须只含非空文字', screenshots=[{'path': SHOT, 'alt': '概览'}])
+        self.rejected_gallery('重复声明的图片', screenshots=[shot, shot])
+        self.rejected_gallery('screenshots 须为最多', screenshots=[shot] * (release.MAX_SCREENSHOTS + 1))
+        self.rejected_gallery('screenshots 须为最多', screenshots=shot)
+
+    def test_rejects_invalid_image_content(self):
+        valid = png()
+        for message, data in (
+                ('不是 PNG', b'text'),
+                ('尺寸为 800x500', png(800, 500)),
+                ('末尾有多余数据', valid + b'MZ'),
+                ('数据不完整', valid[:-12]),
+                ('数据损坏', valid[:-1] + bytes([valid[-1] ^ 1]))):
+            with self.subTest(message=message):
+                self.rejected_gallery(message, lambda f: f.update({COVER: data}))
+
+    def test_rejects_oversized_images(self):
+        limit = len(png()) - 1
+        for name, message in (('MAX_COVER_BYTES', '图片超过 .*cover'),
+                              ('MAX_SCREENSHOT_BYTES', '图片超过 .*overview'),
+                              ('MAX_IMAGES_BYTES', '图片总大小超过')):
+            with self.subTest(limit=name), mock.patch.object(release, name, limit):
+                self.rejected_gallery(message)
+
     def test_rejects_symlink_in_tree(self):
         self.tree(sample())
         oid = self.git('rev-parse', ':README.md')
@@ -174,6 +263,15 @@ class ReleaseTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(release.main(['check', '--ref', tree], self.repo), 0)
             self.assertEqual(release.main(['check', '--ref', 'missing'], self.repo), 1)
+
+
+class ManifestGalleryTest(unittest.TestCase):
+    def test_real_manifest_declares_valid_gallery(self):
+        images, problems = release.gallery(
+            {'orca-plugin.json': (ROOT / 'orca-plugin.json').read_bytes()})
+        self.assertEqual(problems, [])
+        self.assertEqual(list(images), [
+            'images/cover.png', 'images/overview.png', 'images/rules.png', 'images/services.png'])
 
 
 class PinnedHashTest(unittest.TestCase):
