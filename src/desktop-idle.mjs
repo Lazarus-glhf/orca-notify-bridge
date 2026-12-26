@@ -142,6 +142,7 @@ export function startDesktopIdle(mode, onSample, {
   let activity = 0;
   let inOrca = true;
   let previous = 0;
+  let probed = 0; // 上次启动空闲工具的时刻
 
   function reset() {
     input = null;
@@ -297,12 +298,14 @@ export function startDesktopIdle(mode, onSample, {
     if (ended - previous > GAP_MS) reset();
     previous = ended;
 
-    // 真实输入时刻必在 [lower, upper] 内。沿用仍在范围内的旧估算，避免进程耗时的抖动被当成新操作；
-    // 有新输入时取较晚的一端，宁可少算空闲时长。
+    // 真实输入时刻必在 [lower, upper] 内。上次读取之后的新输入不会早于 probed，因此 upper 早于 probed
+    // 时必无新输入，沿用仍在范围内的旧估算，避免进程耗时的抖动被当成新操作。
+    // 有新输入或无法排除时取较晚的一端，宁可少算空闲时长。
     const lower = started - idle;
     const upper = ended - idle;
     const first = input === null;
-    if (first || input < lower - SLACK_MS || input > upper) input = upper;
+    if (first || upper >= probed || input < lower - SLACK_MS || input > upper) input = upper;
+    probed = started;
 
     if (mode === 'system') activity = input;
     else {
