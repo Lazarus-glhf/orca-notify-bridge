@@ -84,7 +84,7 @@ test('按归属区分 Worker、核心 Bot、独立会话和独立编排', async 
     ['Bot 名下工作区', [below([agent()])], TASK, 'worker'],
     ['同 Home Worker', [home([core, child])], HOME, 'worker'],
     ['同 Home，父窗格已关闭', [home([child])], HOME, 'worker'],
-    ['Home 或 Side Chat', [home([agent()])], HOME, 'other'],
+    ['Home 或 Side Chat', [home([agent()])], HOME, 'core'],
     ['无 Bot 工作区，父在 Home', [home([core]), plain([child])], PLAIN, 'worker'],
     ['无 Bot 工作区，父在 Bot 名下工作区', [below([core]), plain([child])], PLAIN, 'worker'],
     ['独立 Chat 或终端', [home([core]), plain([agent()])], PLAIN, 'other'],
@@ -220,7 +220,75 @@ test('列表稍晚更新时只重查一次', async () => {
   assert.equal(never.calls.length, 2);
 });
 
-test('事件无效或仍需用户处理时不启动命令', async () => {
+/** 等待用户处理的事件，以及列表中与之对应的行。 */
+const asking = (id, state, change = {}) => event(id, 'worker', {
+  state, mainAgent: { state, stateStartedAt: STARTED }, ...change,
+});
+const asker = (state, parentPaneKey = null, change = {}) => agent('worker', parentPaneKey, {
+  state, mainAgent: { state, stateStartedAt: STARTED }, ...change,
+});
+
+test('需要处理：提问和授权都按同样的归属规则区分', async () => {
+  const core = agent('core');
+  for (const state of ['blocked', 'waiting']) {
+    const cases = [
+      ['核心 Bot', [home([asker(state)])], HOME, 'core'],
+      ['Home Worker', [home([core, asker(state, 'core')])], HOME, 'worker'],
+      ['Bot 名下工作区', [below([asker(state)])], TASK, 'worker'],
+      ['其他工作区，父在 Home', [home([core]), plain([asker(state, 'core')])], PLAIN, 'worker'],
+      ['独立 Chat 或终端', [home([core]), plain([asker(state)])], PLAIN, 'other'],
+      ['独立编排', [plain([core, asker(state, 'core')])], PLAIN, 'other'],
+      ['父窗格找不到', [plain([asker(state, 'closed')])], PLAIN, 'unknown'],
+      ['父窗格循环', [home([asker(state, 'worker')])], HOME, 'unknown'],
+      ['同窗格两处', [home([asker(state)]), plain([asker(state)])], HOME, 'unknown'],
+    ];
+    for (const [name, worktrees, id, expected] of cases) {
+      assert.equal(await verdict(worktrees, asking(id, state)), expected, `${state} ${name}`);
+    }
+    const remote = { hostId: 'ssh:box' };
+    const both = { hostScope: { hostIds: ['local', 'ssh:box'], omittedHostIds: [] } };
+    assert.equal(await verdict([home([asker(state)]), home([], remote)], asking(HOME, state), both), 'unknown');
+    assert.equal(await verdict([home([core], remote), plain([asker(state, 'core')])],
+      asking(PLAIN, state), both), 'unknown');
+    assert.equal(await verdict([home([asker(state)])], asking(HOME, state), { truncated: true }), 'unknown');
+  }
+});
+
+test('需要处理：状态或时间有任何不符都无法确认', async () => {
+  const main = (state, stateStartedAt = STARTED) => ({ mainAgent: { state, stateStartedAt } });
+  const cases = [
+    ['只有更新时间不同', { updatedAt: AT + 50 }, 'core'],
+    ['列表没有主 Agent', { mainAgent: undefined }, 'core'],
+    ['已恢复工作', { state: 'working', ...main('working', AT + 9) }, 'unknown'],
+    ['时间相同但整行状态不同', { state: 'working' }, 'unknown'],
+    ['等待类型不同', { state: 'blocked', ...main('blocked') }, 'unknown'],
+    ['主 Agent 状态不同', main('working'), 'unknown'],
+    ['已进入下一次等待', main('waiting', AT + 9), 'unknown'],
+    ['缺少时间', { mainAgent: { state: 'waiting' } }, 'unknown'],
+    ['重启后未确认的行', { restoredUnconfirmed: true }, 'unknown'],
+  ];
+  for (const [name, change, expected] of cases) {
+    const { calls, lookup } = setup(() => output([home([asker('waiting', null, change)])]));
+    assert.equal(await lookup(asking(HOME, 'waiting'), signal()), expected, name);
+    assert.equal(calls.length, 1, name);
+  }
+  // 旧事件没有 mainAgent，只认完全相同的更新时间。
+  const old = asking(HOME, 'waiting', { mainAgent: undefined });
+  assert.equal(await verdict([home([asker('waiting')])], old), 'core');
+  assert.equal(await verdict([home([asker('waiting', null, { updatedAt: AT + 1 })])], old), 'unknown');
+  // 列表稍晚更新时只重查一次。
+  const stale = output([home([asker('working', null, main('working', STARTED - 100))])]);
+  const late = setup((count) => (count === 1 ? stale : output([home([asker('waiting')])])));
+  assert.equal(await late.lookup(asking(HOME, 'waiting'), signal()), 'core');
+  assert.equal(late.calls.length, 2);
+  // 事件自身的整体状态与主 Agent 不一致时不查询。
+  const odd = setup(() => output([home([asker('waiting')])]));
+  assert.equal(await odd.lookup(asking(HOME, 'waiting', main('blocked')), signal()), 'unknown');
+  assert.equal(await odd.lookup(asking(HOME, 'working', main('waiting')), signal()), 'unknown');
+  assert.equal(odd.calls.length, 0);
+});
+
+test('事件无效或状态自相矛盾时不启动命令', async () => {
   for (const payload of [
     null, {}, event(undefined), event(TASK, ''), event(TASK, 'worker', { receivedAt: NaN }),
     event(TASK, 'worker', { state: 'blocked' }), event(TASK, 'worker', { state: 'waiting' }),

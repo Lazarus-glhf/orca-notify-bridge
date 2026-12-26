@@ -56,7 +56,7 @@ test('Worker 设置只出现在 Orca Bot 子页，概览和规则首页没有', 
 test('插件与 package 版本一致', async () => {
   const [plugin, pack] = await Promise.all(['../orca-plugin.json', '../package.json']
     .map(async (name) => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'))));
-  assert.equal(plugin.version, '0.11.0');
+  assert.equal(plugin.version, '0.12.0');
   assert.equal(pack.version, plugin.version);
 });
 
@@ -84,11 +84,72 @@ test('快捷命令模板固定为八条，仅使用既定控制动作', () => {
   assert.doesNotMatch(js, /navigator\.permissions/);
 });
 
-test('Orca Bot 页说明静音范围和本机读取的内容', () => {
-  assert.match(html, /id="workers-mute"[^>]*aria-describedby="workers-help workers-scope workers-privacy workers-result"/);
-  assert.match(html, /id="workers-help"[^>]*>默认关闭[^<]*“需要处理”都会保留/);
-  assert.match(html, /id="workers-scope"[^>]*>[^<]*非 Home 工作区[^<]*手动打开的会话[^<]*无法确认归属时照常发送/);
-  assert.match(html, /id="workers-privacy"[\s\S]*?orca worktree ps[\s\S]*?提示词、回复和工具参数[\s\S]*?已关闭回复摘要[\s\S]*?不保存、不外发/);
+test('Orca Bot 页有三项专属静音，不混用全局开关，并可跳到全局的回复与字段', () => {
+  const view = html.slice(html.indexOf('id="view-bot"'), html.indexOf('id="view-commands"'));
+  assert.deepEqual(all(view, /<input id="([^"]+)"/g), ['replies-mute', 'workers-mute', 'attention-mute']);
+  assert.deepEqual(all(view, /\sdata-bot="([^"]+)"/g), ['replies', 'workers', 'attention']);
+  assert.doesNotMatch(view, /\sdata-(?:key|toggle)=/);
+  assert.match(view, /id="bot-content"[^>]*data-go="message" data-view="content" data-focus="content-title"/);
+  assert.match(view, /对所有 Bot 生效/);
+  assert.match(view, /即时保存/);
+  assert.match(view, /<span>静音提问与授权请求<\/span>/);
+  assert.match(view, /全局设置/);
+  assert.doesNotMatch(view, /实际效果|<details/);
+});
+
+const help = (id) => new RegExp(`<div id="${id}" class="help"[^>]*>([\\s\\S]*?)</div>`).exec(html)[1];
+
+test('Bot 开关只朗读效果、风险和结果，不重复朗读帮助', () => {
+  for (const [name, expected] of Object.entries({
+    replies: ['effect-reply', 'replies-result'],
+    workers: ['effect-worker', 'workers-result'],
+    attention: ['effect-attention', 'attention-risk', 'attention-result'],
+  })) {
+    const described = new RegExp(`id="${name}-mute"[^>]*aria-describedby="([^"]+)"`).exec(html)[1];
+    assert.deepEqual(described.split(' '), expected);
+  }
+  // 风险默认不在页面中，开启后才由脚本写入。
+  assert.match(html, /<p id="attention-risk" class="notice" hidden><\/p>/);
+  assert.match(js, /ATTENTION_RISK = "任务可能一直等你处理/);
+});
+
+test('Bot 帮助完整说明静音范围、归属判断和本机读取的内容', () => {
+  const body = help('bot-help');
+  assert.match(body, /默认关闭[^<]*跟随全局[^<]*所有 Orca Bot[^<]*不影响独立 Chat 和终端[^<]*无法确认归属时照常发送/);
+  assert.match(body, /非 Home 工作区[^<]*手动打开的会话/);
+  assert.match(body, /Bot Home[^<]*没有父会话/);
+  assert.match(body, /父会话唯一、在同一主机/);
+  assert.match(body, /orca worktree ps[\s\S]*提示词、回复和工具参数[\s\S]*已关闭回复摘要[\s\S]*不保存、不外发[\s\S]*三项都关闭时不查询/);
+});
+
+test('帮助按钮默认收起，位于所属页头，且不被其他控件引用', () => {
+  const buttons = html.match(/<button[^>]*\sdata-help[^>]*>/g);
+  const targets = buttons.map((tag) => /aria-controls="([^"]+)"/.exec(tag)[1]);
+  assert.deepEqual(targets,
+    ['policy-help', 'bot-help', 'commands-help', 'content-help', 'style-help', 'service-help']);
+  for (const [index, id] of targets.entries()) {
+    assert.match(buttons[index], /type="button"/);
+    assert.match(buttons[index], /aria-expanded="false"/);
+    assert.match(buttons[index], /aria-label="[^"]*帮助"/);
+    assert.match(html, new RegExp(`</button>\\s*</div>\\s*<div id="${id}" class="help" role="group" aria-label="[^"]+" hidden>`));
+    assert.doesNotMatch(html, new RegExp(`aria-describedby="[^"]*\\b${id}\\b`));
+    assert.doesNotMatch(help(id), /<(?:input|button|select|textarea)/);
+  }
+});
+
+test('常驻说明保持简短，详细规则在帮助中，快捷命令教程默认收起', () => {
+  assert.match(html, /id="style-show-title-help"[^>]*>标题可能包含首条消息的片段。</);
+  assert.match(html, /id="style-keyword-help"[^>]*>有关键词校验时请保留。请勿填写密钥。</);
+  assert.match(html, /id="content-privacy"[^>]*>[^<]*发给已配置的服务[^<]*可能遗漏敏感信息。</);
+  assert.match(help('style-help'), /各限 24 字/);
+  assert.match(help('content-help'), /其他窗格的末条消息/);
+  assert.match(help('service-help'), /每次保存都会关闭总开关/);
+  assert.match(html, /模拟 · 已保存/);
+  assert.match(html, /模拟 · 当前草稿/);
+  const [, attributes, body] = /<details id="control-manual"([^>]*)>([\s\S]*?)<\/details>/.exec(html);
+  assert.doesNotMatch(attributes, /\sopen\b/);
+  assert.match(body, /id="control-guide"/);
+  assert.equal(body.match(/\sdata-copy-command/g).length, 8);
 });
 
 test('面板说明使用电脑本地时间，并兼容缺少 control 的快照', () => {

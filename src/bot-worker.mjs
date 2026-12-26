@@ -81,17 +81,21 @@ function project(result) {
 const locate = ({ panes }, paneKey) => panes.get(paneKey) ?? [];
 
 /**
- * 该行与事件是否为同一次结束。时间须完全相同，没有容差，避免窗格被复用时误用别的轮次。
+ * 该行与事件是否为同一次结束或同一次等待。时间须完全相同，没有容差，避免窗格被复用时误用别的轮次。
  * behind 表示列表还停在事件之前，可以重查；conflict 表示已变化或互相矛盾。
  */
 function compareTurn({ state, stateStartedAt, updatedAt, main, restored }, payload) {
   if (restored) return 'conflict';
-  // 事件给出结束时刻时只比较该时刻，更新时间相同也不能抵消冲突；旧事件没有时才比较更新时间。
+  // 事件给出进入状态的时刻时只比较该时刻，更新时间相同也不能抵消冲突；旧事件没有时才比较更新时间。
   const [actual, expected] = payload.mainAgent == null ? [updatedAt, payload.receivedAt]
     : [main ? main.stateStartedAt : stateStartedAt, payload.mainAgent.stateStartedAt];
   if (!isTime(actual) || actual > expected) return 'conflict';
   if (actual < expected) return 'behind';
 
+  // 等待用户处理时，整行和主 Agent 都须仍处于事件所述的同一状态。
+  if (NEEDS_PERSON.has(payload.state)) {
+    return state === payload.state && (!main || main.state === state) ? 'same' : 'conflict';
+  }
   // 主 Agent 已结束时，子任务可能让整行仍为 working；等待用户处理的一律不算结束。
   if (main ? main.state !== 'done' || !['done', 'working'].includes(state) : state !== 'done') return 'conflict';
   const outcome = payload.mainAgent?.outcome;
@@ -111,7 +115,7 @@ function isBrokenChain(list, { paneKey, parentPaneKey }) {
   return false;
 }
 
-/** 返回 worker、other（可确认不是 Bot Worker）、behind 或 unknown。 */
+/** 返回 core（Bot Home 中没有父窗格）、worker、other（可确认与 Bot 无关）、behind 或 unknown。 */
 function classify(list, payload) {
   if (!list) return 'unknown';
   const id = payload.workspaceId ?? payload.workspaceListId;
@@ -130,7 +134,7 @@ function classify(list, payload) {
   if (isBrokenChain(list, agent)) return 'unknown';
   // 与 Orca 一致：Bot 名下的非 Home 工作区都算，包括用户在其中手动打开的会话。
   if (place === 'below') return 'worker';
-  if (parentPaneKey === null) return 'other';
+  if (parentPaneKey === null) return place === 'home' ? 'core' : 'other';
 
   const parents = locate(list, parentPaneKey);
   // Home 中有父窗格即为派发的 Worker，父窗格可能已关闭。
@@ -197,9 +201,17 @@ function createBatcher(read) {
   };
 }
 
+/** 事件是否带有足够的核对字段：已结束，或整体与主 Agent 一致地等待用户处理。 */
+function isCheckable({ workspaceId, workspaceListId, paneKey, receivedAt, state, mainAgent }) {
+  if (!isKey(workspaceId ?? workspaceListId) || !isKey(paneKey) || !isTime(receivedAt)
+    || (mainAgent != null && !isTime(mainAgent.stateStartedAt))) return false;
+  if (NEEDS_PERSON.has(state)) return mainAgent == null || mainAgent.state === state;
+  return (mainAgent?.state ?? state) === 'done';
+}
+
 /**
- * 创建 Bot Worker 查询。返回的 lookup(payload, signal) 从不抛错，结果为
- * worker（可静音）、other（可确认不是）或 unknown（没有可信证据，应照常发送）。
+ * 创建 Bot 归属查询。返回的 lookup(payload, signal) 从不抛错，结果为 core（核心 Bot）、
+ * worker、other（可确认与 Bot 无关）或 unknown（没有可信证据，应照常发送）。
  * payload 为原始 agent.status.changed 事件。options 仅供测试注入。
  */
 export function createBotWorkerLookup(options = {}) {
@@ -209,10 +221,7 @@ export function createBotWorkerLookup(options = {}) {
 
   return async function lookup(payload, signal) {
     try {
-      const { workspaceId, workspaceListId, paneKey, receivedAt, state, mainAgent } = payload;
-      if (!isKey(workspaceId ?? workspaceListId) || !isKey(paneKey) || !isTime(receivedAt)
-        || (mainAgent != null && !isTime(mainAgent.stateStartedAt))
-        || (mainAgent?.state ?? state) !== 'done' || NEEDS_PERSON.has(state)) return 'unknown';
+      if (!isCheckable(payload)) return 'unknown';
       // 列表可能稍晚更新，只重查一次。
       for (let attempt = 0; attempt < 2; attempt += 1) {
         const verdict = classify(await request(signal), payload);
