@@ -84,8 +84,10 @@ async function setup({ config = CONFIG, policy = ALWAYS, control, saved = {}, fe
   };
   const clock = fakeClock();
   const worker = createWorker(orca, {
+    // 与 localBridge 的接口一致，控制工具视为已安装。
     bridge: {
-      available: true, installed: async () => true, start: async (fn) => { command = fn; },
+      available: true, inspect: async () => 'ready', verify: async () => 'ready',
+      start: async (fn) => { command = fn; }, check: async () => {},
       stop() { command = undefined; }, running: () => Boolean(command),
     },
     now: clock.now,

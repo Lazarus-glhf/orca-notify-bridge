@@ -68,7 +68,10 @@ async function openPanel({ policy = ALWAYS, width = 360, clipboard = '', hooks =
     secrets: area(new Map([['target', JSON.stringify(TARGET)]])),
     host: { call: async () => undefined },
   }, {
-    bridge: { available: false, installed: async () => false, running: () => false, stop() {} },
+    bridge: {
+      available: false, inspect: async () => 'unsupported', verify: async () => 'unsupported',
+      start: async () => {}, check: async () => {}, running: () => false, stop() {},
+    },
     startMonitor: (mode, onSample) => { report = onSample; return () => {}; },
     readReply: async () => '机密回复',
     readPrompt: async () => null,
