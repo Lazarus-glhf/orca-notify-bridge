@@ -12,9 +12,10 @@
   const LOCKABLE = [
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
     "preview-kind", "preview",
-    "policy-mode", "policy-orca", "policy-system", "policy-wait", "policy-discard",
+    "policy-mode", "policy-orca", "policy-system", "policy-wait", "policy-discard", "policy-always",
     "content-enabled", "content-summary", "content-mode", "content-max", "content-question", "content-detect",
-    "content-workspace", "content-agent", "content-code", "content-duration", "content-time", "content-discard",
+    "content-workspace", "content-agent", "content-code", "content-duration", "content-time", "content-zone",
+    "content-discard",
     "style-device", "style-position", "style-keyword",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
@@ -50,6 +51,7 @@
     showDuration: "content-duration",
     showTime: "content-time",
   };
+  const TIME_ZONES = ["beijing", "local"];
   const CHARS_MIN = 50;
   const CHARS_MAX = 1000;
   const CHARS_ERROR = `最多字数请填写 ${CHARS_MIN} 到 ${CHARS_MAX} 的整数。`;
@@ -65,8 +67,25 @@
   };
   const STYLE_VARS = [
     "device", "session", "code", "agent", "workspace", "status", "icon",
-    "detail", "duration", "time", "event", "type", "color",
+    "detail", "duration", "time", "localTime", "event", "type", "color",
     "reply", "summary", "question", "conclusion", "topic", "replyStatus",
+  ];
+  // 内置样式的标题和正文各自用到的变量，与 src/style.mjs 一致。没有会话标题时可能以 Agent 或工作区代替。
+  const BUILTIN_VARS = {
+    status: [["status", "session", "topic", "workspace", "agent", "code"], ["reply", "workspace", "agent", "duration", "time"]],
+    session: [["status", "session", "topic", "workspace", "agent", "code"], ["reply", "workspace", "agent", "duration", "time"]],
+    compact: [["status", "session", "topic", "workspace", "agent", "code"], ["reply", "agent", "duration", "time"]],
+    detail: [["status", "workspace", "code"], ["reply", "session", "topic", "agent", "duration", "time"]],
+  };
+  const VAR_FLAGS = {
+    workspace: "showWorkspace", agent: "showAgent", code: "showCode", duration: "showDuration", time: "showTime",
+  };
+  const REPLY_VARS = ["reply", "summary", "question", "conclusion"];
+  // 核对外发内容时，变量对应的说明。
+  const SENT_NAMES = [
+    ["状态", ["status", "icon", "detail", "event", "type", "color", "replyStatus"]],
+    ["工作区", ["workspace"]], ["Agent", ["agent"]], ["会话短码", ["code"]], ["时长", ["duration", "detail"]],
+    ["北京时间", ["time"]], ["电脑本地时间", ["localTime"]], ["本机别名", ["device"]], ["回复中的主题", ["topic"]],
   ];
   const TITLE_MAX = 120;
   const BODY_MAX = 1000;
@@ -84,7 +103,7 @@
     "style-confirm": "style-cancel-copy",
   };
   const CONTENT_FIELD_NAMES = {
-    showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "电脑本地时间",
+    showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "北京时间",
   };
   const CONTENT_MODES = { rules: "本地规则提取", excerpt: "原文摘录" };
   const STYLE_NAMES = {
@@ -103,7 +122,7 @@
       on: "已静音 Bot 的提问与授权请求。", off: "已取消 Bot 提问与授权静音，按全局设置提醒。" },
   };
   const ATTENTION_RISK = "任务可能一直等你处理，建议保持关闭。";
-  const BOT_TIP = "本机查询可能返回其他工作区的正文，详情见右上角“帮助”。";  const REPLY_VAR = /\{\{(?:reply|summary|question|conclusion)\}\}/;
+  const BOT_TIP = "本机查询可能返回其他工作区的正文，详情见右上角“帮助”。";
 
   const $ = (id) => document.getElementById(id);
   const switches = [...document.querySelectorAll("[data-key]")];
@@ -191,6 +210,8 @@
         mode: value.content.mode,
         maxChars: value.content.maxChars,
         ...Object.fromEntries(Object.keys(CONTENT_FLAGS).map((key) => [key, value.content[key]])),
+        // 旧 worker 没有此字段且会拒绝多余项，此时不显示也不提交，消息固定为北京时间。
+        ...(TIME_ZONES.includes(value.content.timeZone) && { timeZone: value.content.timeZone }),
       },
       target: {
         preset: value.target.preset,
@@ -367,11 +388,12 @@
     mode: $("content-mode").value,
     maxChars: readMaxChars(),
     ...Object.fromEntries(Object.entries(CONTENT_FLAGS).map(([key, id]) => [key, $(id).checked])),
+    ...(snapshot?.content.timeZone && { timeZone: $("content-zone").value }),
   });
 
   // 与策略相同，NaN 始终视为未保存。
   const sameContent = (a, b) => (
-    a.mode === b.mode && a.maxChars === b.maxChars
+    a.mode === b.mode && a.maxChars === b.maxChars && a.timeZone === b.timeZone
       && Object.keys(CONTENT_FLAGS).every((key) => a[key] === b[key])
   );
 
@@ -380,10 +402,15 @@
   // 两个开关都开启才会读取回复。
   const readsReply = (content) => content.enabled && content.showSummary;
 
+  // 已选的内置样式字段，时间按实际使用的标准标注。
+  const chosenFields = (content) => Object.keys(CONTENT_FIELD_NAMES).filter((key) => content[key])
+    .map((key) => (key === "showTime" && content.timeZone === "local" ? "电脑本地时间" : CONTENT_FIELD_NAMES[key]));
+
   function resetContent() {
     $("content-mode").value = snapshot.content.mode;
     $("content-max").value = String(snapshot.content.maxChars);
     for (const [key, id] of Object.entries(CONTENT_FLAGS)) $(id).checked = snapshot.content[key];
+    $("content-zone").value = snapshot.content.timeZone ?? "beijing";
     contentStale = false;
     $("content-max").removeAttribute("aria-invalid");
     clearPreview();
@@ -699,6 +726,7 @@
     $("panel").setAttribute("aria-busy", String(busy));
     renderDrafts();
     if (snapshot) renderTest();
+    renderReview();
   }
 
   // 不能发送测试的原因，可以发送时为空。总开关、类型、策略和静音都不影响手动测试。
@@ -768,6 +796,7 @@
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
     $("policy-discard").hidden = !dirty;
     $("policy-stale-note").hidden = busy || !policyStale || !dirty;
+    $("policy-always").hidden = mode === "always";
   }
 
   function contentHint(content) {
@@ -784,10 +813,10 @@
     $("content-extract-fields").hidden = !readsReply(content);
     $("content-hint").textContent = contentHint(content);
     $("content-hint").hidden = !content.enabled;
-    const fields = Object.keys(CONTENT_FIELD_NAMES);
-    const chosen = fields.filter((key) => content[key]).map((key) => CONTENT_FIELD_NAMES[key]);
+    const chosen = chosenFields(content);
     $("content-fields-list").textContent = chosen.join("、") || "未选择字段";
-    $("content-fields-count").textContent = `已选 ${chosen.length} / ${fields.length}`;
+    $("content-fields-count").textContent = `已选 ${chosen.length} / ${Object.keys(CONTENT_FIELD_NAMES).length}`;
+    $("content-zone-field").hidden = !content.showTime || !content.timeZone;
     $("content-state").textContent = dirty ? "未保存" : "已保存";
     $("content-state").dataset.tone = dirty ? "warn" : "ok";
     $("content-discard").hidden = !dirty;
@@ -923,7 +952,7 @@
 
     const reply = readsReply(content)
       ? `${CONTENT_MODES[content.mode]} · 最多 ${content.maxChars} 字` : "不读取回复";
-    const fields = Object.keys(CONTENT_FIELD_NAMES).filter((key) => content[key]).map((key) => CONTENT_FIELD_NAMES[key]);
+    const fields = chosenFields(content);
     $("content-entry").textContent = reply;
     $("bot-content-entry").textContent = `${reply} · ${style.preset === "custom"
       ? "字段由自定义模板决定" : `字段：${fields.join("、") || "无"}`}`;
@@ -931,16 +960,62 @@
       style.device ? `本机别名「${style.device}」` : "未设别名"}`;
   }
 
+  const varsIn = (source) => [...source.matchAll(/\{\{([a-zA-Z]+)\}\}/g)].map((match) => match[1]);
+
+  // 请求体实际用到的变量：自定义样式和自定义 JSON 看模板，内置样式看字段开关。
+  function sentVars({ content, style, target }) {
+    const sendsBuiltin = (name) => (Object.hasOwn(VAR_FLAGS, name) ? content[VAR_FLAGS[name]]
+      : style.showTitle || !["session", "topic"].includes(name));
+    const [title, body] = style.preset === "custom" ? [varsIn(style.title), varsIn(style.body)]
+      : BUILTIN_VARS[style.preset].map((names) => names.filter(sendsBuiltin)
+        .map((name) => (name === "time" && content.timeZone === "local" ? "localTime" : name)));
+    if (style.device && !aliasPlaced(style)) (style.devicePosition === "footer" ? body : title).push("device");
+    if (target.preset !== "custom") return new Set(["type", ...title, ...body]); // 类型或颜色始终附带
+    const names = varsIn(target.template);
+    return new Set([...names, ...(names.includes("title") ? title : []), ...(names.includes("body") ? body : [])]);
+  }
+
   // 已保存的样式和请求体是否会带上回复内容。
-  function carriesReply({ content, style, target }) {
-    if (!readsReply(content)) return false;
-    const custom = style.preset === "custom";
-    const inTitle = custom && REPLY_VAR.test(style.title);
-    const inBody = !custom || REPLY_VAR.test(style.body);
-    if (target.preset !== "custom") return inTitle || inBody;
-    return REPLY_VAR.test(target.template)
-      || (inTitle && target.template.includes("{{title}}"))
-      || (inBody && target.template.includes("{{body}}"));
+  function carriesReply(state) {
+    if (!readsReply(state.content)) return false;
+    const sent = sentVars(state);
+    return REPLY_VARS.some((name) => sent.has(name));
+  }
+
+  // 首次配置或更换地址时，在保存按钮上方列出将外发的内容。没有目标就无法开启，
+  // 因此状态栏和快捷命令也绕不过这一步；已保存目标的用户不受影响。只显示主机名，不显示完整地址。
+  function renderReview() {
+    const raw = $("url").value.trim();
+    const shown = Boolean(snapshot) && raw !== "" && urlError(raw) === "";
+    $("review").hidden = !shown;
+    if (!shown) {
+      $("save").removeAttribute("aria-describedby");
+      return;
+    }
+    const { content, style } = snapshot;
+    const state = { content, style, target: { preset: $("preset").value, template: draftTemplate() } };
+    const sent = sentVars(state);
+    const hasTopic = style.showTitle && readsReply(content);
+    const absent = (name) => (name === "device" && !style.device) || (name === "topic" && !hasTopic);
+    const fields = SENT_NAMES.filter(([, names]) => names.some((name) => sent.has(name) && !absent(name)))
+      .map(([label]) => label);
+    $("review-target").textContent = `开启通知后，以下内容会发送到 ${new URL(raw).host}。`;
+    $("review-fields").textContent = `字段：${fields.join("、") || "仅模板中的固定文字"}。`;
+    $("review-session").textContent = !sent.has("session") ? "会话标题：不发送。"
+      : style.showTitle ? "会话标题：发送，历史标题可能含首条消息的片段。"
+        : "会话标题：不发送，以 Agent 或工作区名代替。";
+    $("review-reply").textContent = !readsReply(content) ? "回复：不读取。"
+      : carriesReply(state)
+        ? `回复：${CONTENT_MODES[content.mode]}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
+        : "回复：会在本机读取，当前模板不发送正文。";
+    $("review-bot").textContent = Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
+      ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。";
+    $("review-draft").hidden = !isContentDirty() && !isStyleDirty();
+    const unsupported = timerUnsupported(snapshot);
+    $("review-platform").hidden = !unsupported;
+    $("review-policy").hidden = !unsupported;
+    $("save").setAttribute("aria-describedby",
+      "review-target review-fields review-session review-reply review-bot");
   }
 
   // Orca Bot 页每项只用一句话说明实际效果，由全部已保存的设置共同决定。
@@ -998,7 +1073,8 @@
     const placed = aliasPlaced(style);
     $("style-hint").textContent = STYLE_HINTS[preset];
     $("style-fields").hidden = !custom;
-    $("content-fields-help").textContent = custom ? "当前为自定义样式，字段由模板决定。" : "";
+    $("content-fields-help").textContent = custom
+      ? "当前为自定义样式，字段由模板决定。{{time}} 始终为北京时间，{{localTime}} 为电脑本地时间。" : "";
     $("content-fields-help").hidden = !custom;
     $("style-position-field").hidden = !style.device || placed;
     $("style-placed-note").hidden = !style.device || !placed;
@@ -1186,7 +1262,10 @@
   for (const button of document.querySelectorAll("[data-go]")) {
     button.addEventListener("click", () => {
       show(button.dataset.go, button.dataset.view ?? "", true);
-      $(button.dataset.focus).focus({ preventScroll: true });
+      const target = $(button.dataset.focus);
+      target.focus({ preventScroll: true });
+      // 标题在页面顶部，直达具体开关时需滚动到可见处。
+      if (target.matches("input")) target.scrollIntoView({ block: "nearest" });
     });
   }
 
@@ -1346,6 +1425,16 @@
     });
   }
 
+  // 只改草稿，由用户点击“保存策略”确认；两种计时策略的分钟数保留。
+  $("policy-always").addEventListener("click", () => {
+    if (busy || !snapshot) return;
+    const option = $("policy-mode").querySelector('input[value="always"]');
+    option.checked = true;
+    option.dispatchEvent(new Event("change", { bubbles: true }));
+    showStatus("policy-result", "已选择“永远发送”，点击“保存策略”后生效。");
+    $("policy-save").focus();
+  });
+
   $("policy-discard").addEventListener("click", () => {
     if (busy || !snapshot) return;
     resetPolicy();
@@ -1415,6 +1504,7 @@
     });
   }
   $("content-mode").addEventListener("change", () => contentChanged(0));
+  $("content-zone").addEventListener("change", () => contentChanged(0));
   $("content-max").addEventListener("input", () => contentChanged());
 
   $("content-discard").addEventListener("click", () => {
@@ -1534,7 +1624,10 @@
     const content = readContent();
     const fields = readsReply(content) ? (content.mode === "excerpt"
       ? ["{{reply}}"] : ["{{question}}", "{{summary}}"]) : [];
-    $("style-body").value = [...fields, source.body].join("\n");
+    // 标注和变量一起替换，之后切换时间标准也不会让模板标注错误。
+    const body = content.timeZone === "local"
+      ? source.body.replace("北京时间 {{time}}", "电脑本地时间 {{localTime}}") : source.body;
+    $("style-body").value = [...fields, body].join("\n");
     $("style-preset").value = "custom";
     styleChanged(0);
     showStatus("style-result", "已复制基础模板，请预览并按需调整字段。保存后生效。");

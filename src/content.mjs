@@ -20,8 +20,13 @@ export const DEFAULT_CONTENT = Object.freeze({
   showCode: true,
   showDuration: false,
   showTime: true,
+  timeZone: 'beijing',
 });
+// 只影响内置样式。模板变量 time 始终为北京时间，localTime 始终为电脑本地时间。
+const TIME_ZONES = ['beijing', 'local'];
 const CONTENT_KEYS = Object.keys(DEFAULT_CONTENT);
+// 旧版设置没有 timeZone，沿用北京时间；其余字段仍须完整。
+const REQUIRED_KEYS = CONTENT_KEYS.filter((key) => key !== 'timeZone');
 const SWITCH_KEYS = CONTENT_KEYS.filter((key) => typeof DEFAULT_CONTENT[key] === 'boolean');
 
 // 错误文案固定，不拼接任何输入，也不附带 cause。
@@ -29,13 +34,14 @@ function fail(message) {
   throw new Error(message);
 }
 
-/** 字段必须完整且没有多余项。 */
+/** 除旧版没有的 timeZone 外，字段必须完整且没有多余项。 */
 export function normalizeContent(input) {
   let copy;
   try {
     const keys = Reflect.ownKeys(input);
-    if (keys.length === CONTENT_KEYS.length && CONTENT_KEYS.every((key) => keys.includes(key))) {
-      copy = Object.fromEntries(CONTENT_KEYS.map((key) => [key, input[key]]));
+    if (REQUIRED_KEYS.every((key) => keys.includes(key)) && keys.every((key) => CONTENT_KEYS.includes(key))) {
+      copy = Object.fromEntries(CONTENT_KEYS.map((key) => (
+        [key, keys.includes(key) ? input[key] : DEFAULT_CONTENT[key]])));
     }
   } catch {
     // 统一在下方报错，不透出原始异常。
@@ -46,6 +52,7 @@ export function normalizeContent(input) {
     fail(`内容长度须为 ${MIN_CHARS} 至 ${MAX_CHARS} 的整数`);
   }
   if (!SWITCH_KEYS.every((key) => typeof copy[key] === 'boolean')) fail('内容开关无效');
+  if (!TIME_ZONES.includes(copy.timeZone)) fail('消息时间设置无效');
   return copy;
 }
 
