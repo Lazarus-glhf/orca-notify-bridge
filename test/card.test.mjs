@@ -38,6 +38,16 @@ test('飞书与 Apprise 共用标记，关闭时间后仍可区分来源，自�
   }
 });
 
+test('模拟标记只加在有内容的文字变量前，默认不加', () => {
+  const input = { workspace: 'demo', kind: 'success', seconds: 1, now: NOW, code: '7A3F' };
+  const target = { preset: 'custom',
+    template: '{"t":"{{title}}","a":"{{agent}}","r":"{{reply}}","e":"{{event}}","i":"{{icon}}","s":{{duration}}}' };
+  const plain = renderCard(input, target);
+  assert.doesNotMatch(JSON.stringify(plain), /模拟/);
+  assert.deepEqual(renderCard(input, target, undefined, undefined, true),
+    { ...plain, t: `【模拟测试】${plain.t}`, a: '【模拟测试】Orca', r: '' });
+});
+
 test('kind 映射状态与类型', () => {
   for (const [kind, icon, status, type] of [
     ['success', 'ℹ️', '本轮已结束', 'info'],

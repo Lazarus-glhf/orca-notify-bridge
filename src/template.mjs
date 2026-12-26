@@ -18,9 +18,23 @@ export const EXAMPLE_TEMPLATE = String.raw`{
   "format": "markdown"
 }`;
 
+/** 旧配置没有保存过路由标签，继续使用原来固定的值。 */
+export const DEFAULT_TAG = 'mobile';
+const MAX_TAG = 100;
+const TAG = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ,._-]+$/u;
+
 // 错误文案固定,不拼接任何输入,也不附带 cause。
 function fail(message) {
   throw new Error(message);
+}
+
+/** 校验 Apprise 路由标签，返回去掉首尾空格的文字；空字符串表示不发送 tag。 */
+export function normalizeTag(value) {
+  const tag = typeof value === 'string' ? value.replace(/^ +| +$/g, '') : null;
+  if (tag === null || [...tag].length > MAX_TAG || (tag && !TAG.test(tag))) {
+    fail(`路由标签限 ${MAX_TAG} 字，仅支持文字、数字、空格、逗号、点、短横线和下划线`);
+  }
+  return tag;
 }
 
 function checkVars(input) {
@@ -154,12 +168,13 @@ function renderCustom(template, vars) {
   return result;
 }
 
-function renderApprise(vars) {
+function renderApprise(vars, input = DEFAULT_TAG) {
+  const tag = normalizeTag(input);
   return {
     title: vars.get('title'),
     body: vars.get('body'),
     type: vars.get('type'),
-    tag: 'mobile',
+    ...(tag && { tag }),
     format: 'markdown',
   };
 }
@@ -179,10 +194,10 @@ function renderFeishu(vars) {
 }
 
 export function renderPayload(options, vars) {
-  const { preset, template } = options ?? {};
+  const { preset, template, tag } = options ?? {};
   const values = checkVars(vars);
   let result;
-  if (preset === 'apprise') result = renderApprise(values);
+  if (preset === 'apprise') result = renderApprise(values, tag);
   else if (preset === 'feishu') result = renderFeishu(values);
   else if (preset === 'custom') result = renderCustom(template, values);
   else fail('未知预设');

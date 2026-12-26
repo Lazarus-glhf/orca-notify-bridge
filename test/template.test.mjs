@@ -34,6 +34,15 @@ test('apprise 预设', () => {
   });
 });
 
+test('apprise 标签可配置，空值不输出 tag 字段，其他格式不受影响', () => {
+  const render = (tag, preset = 'apprise') => renderPayload({ preset, tag }, VARS);
+  assert.equal(render(undefined).tag, 'mobile');
+  assert.equal(render('ops team').tag, 'ops team');
+  assert.deepEqual(Object.keys(render('')), ['title', 'body', 'type', 'format']);
+  assert.throws(() => render('a/b'), /路由标签限/);
+  assert.deepEqual(render('ops', 'feishu'), render(undefined, 'feishu'));
+});
+
 test('feishu 预设支持全部颜色', () => {
   for (const color of ['green', 'red', 'orange', 'blue']) {
     assert.deepEqual(renderPayload({ preset: 'feishu' }, { ...VARS, color }), {

@@ -639,7 +639,7 @@ button.danger { border-color: var(--danger); color: var(--danger); }
 .switch:checked { background: var(--solid); }
 .switch:checked::before { transform: translateX(14px); }
 
-:disabled { cursor: default; opacity: .55; }
+:disabled, [aria-disabled="true"] { cursor: default; opacity: .55; }
 fieldset:disabled { opacity: 1; }
 .row:has(:disabled), .option:has(:disabled) { cursor: default; }
 

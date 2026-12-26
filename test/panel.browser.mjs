@@ -95,6 +95,8 @@ async function openPanel({
   config = CONFIG, policy = POLICY, content, target = TARGET, platform = 'win32',
   control = CONTROL, width = 360, height = 720, colorScheme = 'light', hooks = {},
   omit = [], // 从快照中去掉的字段，模拟旧 worker
+  omitTarget = [], // 同上，去掉 target 中的字段
+  fetch = async () => { throw new Error('测试不应联网'); }, // 只能传入假实现
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -118,7 +120,7 @@ async function openPanel({
     startMonitor: () => () => {},
     readReply: async () => '',
     readBotWorker: async () => 'unknown',
-    fetch: async () => { throw new Error('测试不应联网'); },
+    fetch,
   });
   let worker = create();
   await worker.start();
@@ -149,6 +151,7 @@ async function openPanel({
   const adapt = (value) => {
     const snapshot = ({ control: state, ...next }) => ({
       ...Object.fromEntries(Object.entries(next).filter(([key]) => !omit.includes(key))),
+      target: Object.fromEntries(Object.entries(next.target).filter(([key]) => !omitTarget.includes(key))),
       platform, ...(control && { control: state }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
@@ -969,6 +972,195 @@ panelTest('服务页只在有修改时说明保存会关闭总开关，请求头
   await p.$('#discard').click();
   assert.equal(await note.isVisible(), false);
   assert.deepEqual(p.writes(), []);
+});
+
+// ---- 测试通知与路由标签，全部使用假 fetch ----
+
+/** 记录请求的假服务，respond 可随时替换。 */
+function fakeService(respond = async () => new Response(null, { status: 200 })) {
+  const service = { requests: [], respond };
+  service.fetch = (url, init) => {
+    service.requests.push({ url, init, card: JSON.parse(init.body) });
+    return service.respond(url, init);
+  };
+  return service;
+}
+const hang = (url, { signal }) => new Promise((resolve, reject) => {
+  signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+});
+
+const basic = fakeService();
+panelTest('测试通知说明主机与联网，总开关关闭且静音时也可用键盘发送，不改变设置和草稿', {
+  fetch: basic.fetch, config: { ...CONFIG, enabled: false },
+  control: { ...CONTROL, muteUntil: Date.now() + 3_600_000 },
+}, async (p) => {
+  await p.ready();
+  await p.open('style');
+  await p.$('#style-device').fill('草稿别名');
+  await p.tab('service');
+  const before = await p.snapshot();
+  assert.match(await p.text('#test-hint'), /立即联网，向 notify\.example\.test 发送一条模拟通知.*静音时也会发送/);
+  assert.match(await p.text('#test-note'), /测试仍使用已保存的设置/);
+
+  await p.$('#preview').click();
+  await p.expectText('#preview-result', '预览已生成。');
+  assert.equal(basic.requests.length, 0); // 预览始终离线
+  await eventually(async () => assert.equal(await p.$('#test-send').isEnabled(), true));
+
+  await p.$('#test-send').focus();
+  await p.page.keyboard.press('Enter');
+  await p.expectText('#test-result', /notify\.example\.test 已接收请求，但不代表手机已收到/);
+  assert.equal(await p.focused(), 'test-send');
+  assert.equal(basic.requests.length, 1);
+  assert.match(basic.requests[0].card.title, /^【模拟测试】/);
+  assert.doesNotMatch(JSON.stringify(basic.requests[0].card), /草稿别名/);
+  assert.deepEqual(p.calls.filter(({ method }) => method === 'notify.test').map(({ params }) => params),
+    [{ id: before.target.id }]);
+  assert.deepEqual(await p.snapshot(), before);
+  assert.equal(await p.$('#style-device').inputValue(), '草稿别名');
+  assert.deepEqual(p.writes(), []);
+});
+
+const drafts = fakeService();
+panelTest('服务有未保存的输入时禁止测试，放弃或保存后恢复，只发往已保存的目标', { fetch: drafts.fetch }, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  const send = p.$('#test-send');
+  assert.equal(await send.isEnabled(), true);
+  const edits = [
+    () => p.$('#url').fill('https://new.example.test/inbox'),
+    () => p.$('#headers').fill('{}'),
+    () => p.$('#tag').fill('ops'),
+    () => p.$('#preset').selectOption('feishu'),
+  ];
+  for (const edit of edits) {
+    await edit();
+    assert.equal(await send.isDisabled(), true);
+    assert.match(await p.text('#test-hint'), /未保存的修改/);
+    await p.$('#discard').click();
+    assert.equal(await send.isEnabled(), true);
+  }
+  await p.$('#url').fill('https://new.example.test/inbox');
+  await p.$('#save').click();
+  await p.expectText('#target-result', /目标已保存/);
+  await p.expectText('#test-hint', /向 new\.example\.test 发送/);
+  assert.equal(drafts.requests.length, 0);
+  await send.click();
+  await p.expectText('#test-result', /^new\.example\.test 已接收/);
+  assert.deepEqual(drafts.requests.map(({ url }) => url), ['https://new.example.test/inbox']);
+});
+
+const failing = fakeService();
+panelTest('测试失败分别说明原因，不重试、不泄露底层错误，可再次发送', { fetch: failing.fetch }, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  let sent = 0;
+  for (const [respond, expected] of [
+    [async () => new Response('private-detail', { status: 403 }), /认证失败（HTTP 403）/],
+    [async () => new Response('private-detail', { status: 500 }), /服务返回 HTTP 500/],
+    [async () => { throw new Error('private-detail'); }, /网络请求失败/],
+    [async () => new Response(null, { status: 204 }), /不代表手机已收到/],
+  ]) {
+    failing.respond = respond;
+    await p.$('#test-send').click();
+    await p.expectText('#test-result', expected);
+    sent += 1;
+    assert.equal(failing.requests.length, sent);
+  }
+  p.hooks['notify.test'] = () => { throw new Error('private-detail'); };
+  await p.$('#test-send').click();
+  await p.expectText('#test-result', /未能确认测试结果/);
+  assert.equal(failing.requests.length, sent);
+  assert.equal((await p.page.content()).includes('private-detail'), false);
+});
+
+const slow = fakeService(hang);
+panelTest('测试发送期间不能重复点击，清除目标会取消', { fetch: slow.fetch }, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  await p.$('#test-send').focus();
+  await p.page.keyboard.press('Enter');
+  await p.expectText('#test-result', '正在向 notify.example.test 发送…');
+  assert.equal(await p.$('#test-send').getAttribute('aria-disabled'), 'true');
+  await p.page.keyboard.press('Enter');
+  await eventually(() => assert.equal(slow.requests.length, 1));
+  assert.equal(p.calls.filter(({ method }) => method === 'notify.test').length, 1);
+
+  await p.$('#clear').click();
+  await p.$('#confirm-clear').click();
+  await p.expectText('#target-result', /目标已清除/);
+  await p.expectText('#test-result', /测试已取消/);
+  assert.equal(slow.requests[0].init.signal.aborted, true);
+  assert.equal(slow.requests.length, 1);
+  assert.equal(await p.$('#test-send').isDisabled(), true);
+  assert.match(await p.text('#test-hint'), /请先保存消息服务/);
+});
+
+const bare = fakeService();
+panelTest('自定义模板没有文字变量时，发送前提示可能看不到模拟标记，结构不变', {
+  fetch: bare.fetch,
+  target: normalizeTarget({ preset: 'custom', url: 'https://notify.example.test/x', template: '{"event":"{{event}}","n":[1]}' }),
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  assert.equal(await p.$('#tag-field').isVisible(), false);
+  assert.match(await p.text('#test-note'), /可能看不到“模拟测试”标记/);
+  await p.$('#test-send').click();
+  await p.expectText('#test-result', /已接收请求/);
+  assert.deepEqual(bare.requests.map(({ card }) => card), [{ event: 'completed', n: [1] }]);
+});
+
+const tagged = fakeService();
+panelTest('旧配置显示 mobile 标签，可修改或清空，预览、保存与测试一致', { fetch: tagged.fetch }, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  const tag = p.$('#tag');
+  assert.equal(await tag.inputValue(), 'mobile');
+  assert.equal(await p.$('#dirty-service').isVisible(), false);
+  assert.match(await p.text('#tag-help'), /渠道.*留空时不发送 tag/);
+
+  await tag.fill('a/b');
+  await p.$('#save').click();
+  await p.expectText('#target-result', /路由标签限 100 字/);
+  assert.equal(await p.focused(), 'tag');
+  assert.equal(await tag.getAttribute('aria-invalid'), 'true');
+  assert.deepEqual(p.writes(), []);
+
+  for (const value of ['ops, home', '']) {
+    await tag.fill(value);
+    assert.equal(await p.$('#dirty-service').isVisible(), true);
+    await p.$('#preview').click();
+    await p.expectText('#preview-result', '预览已生成。');
+    assert.equal(JSON.parse(await p.text('#preview-body')).tag, value || undefined);
+    await p.$('#save').click();
+    await p.expectText('#target-result', /目标已保存/);
+    await eventually(async () => assert.equal(await p.$('#test-send').isEnabled(), true));
+    await p.$('#test-send').click();
+    await p.expectText('#test-result', /已接收请求/);
+    assert.equal(tagged.requests.at(-1).card.tag, value || undefined);
+    assert.equal(tagged.requests.at(-1).init.headers.authorization, `Basic ${SAVED_SECRET}`); // 只改标签不丢认证
+  }
+  assert.equal(tagged.requests.length, 2);
+
+  await p.restart();
+  await p.ready();
+  await p.tab('service');
+  assert.equal(await tag.inputValue(), '');
+  assert.equal(await p.$('#dirty-service').isVisible(), false);
+});
+
+panelTest('旧 worker 没有标签和测试接口时隐藏标签并停用测试，其余服务设置可用', {
+  omitTarget: ['tag', 'id'],
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  assert.equal(await p.$('#tag-field').isVisible(), false);
+  assert.equal(await p.$('#test-send').isDisabled(), true);
+  assert.match(await p.text('#test-hint'), /当前插件版本不支持发送测试/);
+  await p.$('#headers').fill('{}');
+  await p.$('#save').click();
+  await p.expectText('#target-result', /目标已保存/);
+  assert.equal(Object.hasOwn(p.writes()[0].params.target, 'tag'), false);
 });
 
 panelTest('未配置时引导到服务，拒绝开启', { target: null, config: { ...CONFIG, enabled: false } }, async (p) => {

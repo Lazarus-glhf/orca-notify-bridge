@@ -1,3 +1,5 @@
+import { normalizeTag } from './template.mjs';
+
 export const TIMEOUT_MS = 35_000;
 
 const PRESETS = ['apprise', 'feishu', 'custom'];
@@ -61,6 +63,7 @@ function parseHeaders(input) {
  * 校验用户输入，返回 {preset, template, url, headers}；错误只含固定文字。
  * url、headers 为 undefined 时视为未提供。显式提供 url 会丢弃旧请求头，
  * 避免把凭据带到新地址。模板的渲染与校验由调用方负责。
+ * 仅 apprise 可带 tag：未提供时沿用旧值，从未设置过则不返回该字段，空字符串表示不发送。
  */
 export function normalizeTarget(input, previous = null) {
   const preset = input?.preset;
@@ -83,7 +86,11 @@ export function normalizeTarget(input, previous = null) {
     headers = parseHeaders(JSON.stringify(previous.headers ?? {}));
   }
 
-  return { preset, template, url, headers };
+  const tag = preset !== 'apprise' ? undefined
+    : input.tag !== undefined ? input.tag
+      : previous?.preset === preset ? previous.tag : undefined;
+
+  return { preset, template, url, headers, ...(tag !== undefined && { tag: normalizeTag(tag) }) };
 }
 
 /**

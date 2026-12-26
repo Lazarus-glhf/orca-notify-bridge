@@ -590,7 +590,9 @@
         <div id="service-help" class="help" role="group" aria-label="消息服务帮助" hidden>
           <p>通知只发送到这里填写的服务。地址和请求头保存后不再显示，只显示主机名。</p>
           <p>更换地址或格式时，已保存的请求头不会沿用，需要认证时请重新填写。每次保存都会关闭总开关，核对后请手动开启。</p>
+          <p>Apprise 路由标签决定服务端把通知转给哪些渠道，需与服务端配置的标签一致。逗号分隔表示匹配任一标签，空格分隔表示同时匹配。</p>
           <p>请求体预览使用当前草稿和“消息”页的模拟条件离线生成，不含地址和请求头，不发送也不保存。</p>
+          <p>测试通知会真正联网，只使用已保存的服务、样式和内容设置。内容均为模拟数据，不读取会话。每次只发送一条，不重试，也不改变任何设置。</p>
         </div>
         <p id="saved-target" class="muted"></p>
 
@@ -600,6 +602,12 @@
           <option value="feishu">飞书卡片</option>
           <option value="custom">自定义 JSON</option>
         </select>
+
+        <div id="tag-field" hidden>
+          <label class="field-label" for="tag">Apprise 路由标签（可选）</label>
+          <input id="tag" type="text" maxlength="100" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="留空不发送标签" aria-describedby="tag-help target-result" disabled>
+          <p id="tag-help" class="muted">只转给服务端带此标签的渠道。留空时不发送 tag，由服务端决定转给谁。</p>
+        </div>
 
         <label class="field-label" for="url">服务 HTTPS 地址</label>
         <input id="url" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="target-result" disabled>
@@ -678,6 +686,17 @@
         </div>
         <p id="preview-result" class="status" role="status"></p>
         <pre id="preview-body" tabindex="0" role="region" aria-label="预览内容" hidden></pre>
+      </section>
+
+      <section class="card" aria-labelledby="test-title">
+        <div class="section-head">
+          <h2 id="test-title">测试通知</h2>
+          <span class="pill">模拟 · 会联网</span>
+        </div>
+        <p id="test-hint" class="muted"></p>
+        <p id="test-note" class="notice" hidden></p>
+        <button id="test-send" class="spaced" type="button" aria-describedby="test-hint test-note" disabled>发送测试通知</button>
+        <p id="test-result" class="status" role="status"></p>
       </section>
     </div>
   </main>

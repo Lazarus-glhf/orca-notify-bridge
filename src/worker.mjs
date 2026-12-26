@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { createBotWorkerLookup } from './bot-worker.mjs';
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
@@ -13,7 +15,7 @@ import { readPrompt as defaultReadPrompt, readReply as defaultReadReply } from '
 import { normalizeTarget, sendCard } from './transport.mjs';
 import { loadSalt, sessionContext } from './session.mjs';
 import { DEFAULT_STYLE, STYLES, normalizeStyle } from './style.mjs';
-import { EXAMPLE_TEMPLATE } from './template.mjs';
+import { DEFAULT_TAG, EXAMPLE_TEMPLATE } from './template.mjs';
 
 const CONFIG_KEY = 'config';
 const TARGET_KEY = 'target';
@@ -61,6 +63,14 @@ const REPLY_EXAMPLES = Object.freeze({
   sensitive: '配置已更新：api_key=EXAMPLE_ONLY_NOT_A_REAL_KEY_000000',
 });
 
+/** 测试失败时的处理建议，按 sendCard 返回的固定文字开头匹配。 */
+const TEST_ADVICE = [
+  ['认证失败', '请检查请求头'],
+  ['请求超时', '服务可能已收到，请先查看手机，再决定是否重试'],
+  ['网络请求失败', '请检查地址、网络和证书，服务重定向也会被拒绝'],
+  ['服务返回', '请检查服务地址、请求体格式和服务状态'],
+];
+
 /** 只有正常结束且开启了摘要的通知才需要回复。 */
 const wantsReply = (kind, content) => kind === 'success' && content.enabled && content.showSummary;
 /** 「需要处理」沿用同样的开关，读取待回答的问题或授权标题。 */
@@ -93,6 +103,8 @@ export function createWorker(orca, {
 } = {}) {
   let config = { ...DEFAULT_CONFIG };
   let target = null;
+  let targetId = ''; // 每次载入或更换目标时随机生成，用于拒绝针对旧目标的测试
+  let testing = null; // 进行中的测试通知，同时最多一个
   let style = DEFAULT_STYLE;
   let policy = { ...DEFAULT_POLICY };
   let content = { ...DEFAULT_CONTENT, enabled: false };
@@ -134,7 +146,7 @@ export function createWorker(orca, {
     return {
       config: { ...config }, configured: Boolean(target), last, platform: process.platform,
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
-        host: target ? new URL(target.url).host : '' },
+        host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
       policy: { ...policy }, content: { ...content }, ...bot, control: control.snapshot(),
     };
@@ -437,6 +449,7 @@ export function createWorker(orca, {
         if (replacement === null) await orca.secrets.delete(TARGET_KEY);
         else await orca.secrets.set(TARGET_KEY, JSON.stringify(replacement));
         target = replacement;
+        targetId = target ? randomUUID() : '';
         last = target ? '目标已保存，通知已关闭' : '已清除目标';
       }
     } catch {
@@ -455,6 +468,7 @@ export function createWorker(orca, {
   function change(next, replacement) {
     editing++;
     cancelJobs();
+    if (replacement !== undefined) testing?.abort();
     if (!next.enabled || replacement !== undefined) {
       config = { ...config, enabled: false };
       tracker = null;
@@ -529,15 +543,51 @@ export function createWorker(orca, {
   }
 
   async function preview({
-    kind, preset, template, missing, style: draft = style, content: draftContent = content, replyExample,
+    kind, preset, template, tag = target?.tag, missing,
+    style: draft = style, content: draftContent = content, replyExample,
   } = {}) {
     try {
       const nextContent = normalizeContent(draftContent);
       const body = defaultRenderCard(example(kind, missing, nextContent, replyExample),
-        { preset, template }, normalizeStyle(draft), nextContent);
+        { preset, template, tag }, normalizeStyle(draft), nextContent);
       return { ok: true, body: JSON.stringify(body, null, 2) };
     } catch (error) {
       return { ok: false, error: error.message };
+    }
+  }
+
+  /**
+   * 手动发送一条模拟通知。只用已保存的目标、样式和内容设置，不受总开关、类型、策略和静音限制，
+   * 不读取会话，也不改动任何设置和“最近”记录。id 须与当前目标一致，避免发到用户没有看到的地址。
+   */
+  async function sendTest(params) {
+    const refuse = (error) => ({ ok: false, error });
+    if (stopped()) return refuse('插件已停止');
+    if (editing) return refuse('设置正在更新，请稍后重试');
+    if (testing) return refuse('上一条测试仍在发送，请稍候');
+    if (!target) return refuse('请先保存消息服务');
+    if (params?.id !== targetId) return refuse('消息服务已更改，请核对主机后重试');
+
+    const destination = target;
+    let card;
+    try {
+      const input = { ...example('success', false, content, 'completed'), now: now() };
+      card = defaultRenderCard(input, destination, style, content, true);
+    } catch {
+      return refuse('生成测试内容失败，请检查消息样式和模板');
+    }
+
+    // 从检查目标到发出请求没有 await，不会发到刚被更换的目标。
+    const controller = new AbortController();
+    testing = controller;
+    try {
+      const { ok, message } = await sendCard(card, destination, { fetch, signal: controller.signal });
+      if (controller.signal.aborted) return refuse('测试已取消，服务可能已收到请求');
+      if (ok) return { ok: true };
+      const advice = TEST_ADVICE.find(([prefix]) => message.startsWith(prefix))?.[1];
+      return refuse([message, advice].filter(Boolean).join('，'));
+    } finally {
+      testing = null;
     }
   }
 
@@ -698,6 +748,7 @@ export function createWorker(orca, {
       if (raw) {
         const saved = JSON.parse(raw);
         target = validateTarget({ ...saved, headers: JSON.stringify(saved.headers) });
+        targetId = randomUUID();
       }
     } catch {
       last = '读取目标失败，请重新配置';
@@ -710,6 +761,7 @@ export function createWorker(orca, {
     lifetime.abort();
     control.stop();
     cancelJobs();
+    testing?.abort();
     stopMonitor();
     tracker = null;
     for (const item of disposables.splice(0)) {
@@ -737,6 +789,7 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
       disposables.push(orca.panels.handle('notify.bot', saveBot));
       disposables.push(orca.panels.handle('notify.preview', preview));
+      disposables.push(orca.panels.handle('notify.test', sendTest));
       disposables.push(orca.panels.handle('notify.sample', sample));
       disposables.push(orca.panels.handle('notify.style', saveStyle));
       disposables.push(orca.commands.register('toggle', toggle));

@@ -3,7 +3,12 @@
 
   const KEYS = ["enabled", "attention", "success", "failure", "cancelled", "neutral"];
   const PRESETS = { apprise: "Apprise", feishu: "飞书卡片", custom: "自定义 JSON" };
-  const FIELDS = ["preset", "url", "headers", "template"];
+  const FIELDS = ["preset", "tag", "url", "headers", "template"];
+  // 与 worker 的校验一致，按码点计数。
+  const TAG_MAX = 100;
+  const TAG = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ,._-]+$/u;
+  // 测试通知会在这些变量前加上模拟标记，均不会为空。
+  const MARKED_VAR = /\{\{(?:title|body|workspace|session|agent|status|detail)\}\}/;
   const LOCKABLE = [
     ...FIELDS, "use-example", "discard", "clear", "confirm-clear", "cancel-clear",
     "preview-kind", "preview",
@@ -114,6 +119,7 @@
   const scrolls = new Map(); // 各页面离开时的滚动位置
   let snapshot = null;
   let busy = false;
+  let testing = false; // 测试通知发送中。不占用 busy，期间仍可更换或清除目标来取消
   let subscribed = false;
   let stale = false; // 编辑草稿期间，已保存的目标被别处更改
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
@@ -192,6 +198,9 @@
         preset: value.target.preset,
         host: text(value.target.host),
         template: text(value.target.template),
+        // 旧 worker 没有这两个字段，此时不显示标签，也不能发送测试。
+        tag: typeof value.target.tag === "string" ? value.target.tag : null,
+        id: text(value.target.id),
       },
       example: text(value.example),
       style: {
@@ -383,10 +392,14 @@
 
   // ---- 目标草稿 ----
 
+  const draftTag = () => $("tag").value.trim();
+  const usesTag = () => $("preset").value === "apprise" && snapshot.target.tag !== null;
+
   function isDirty() {
     if (!snapshot) return false;
-    const { preset, template } = snapshot.target;
+    const { preset, template, tag } = snapshot.target;
     return $("preset").value !== preset
+      || (usesTag() && draftTag() !== tag)
       || $("url").value.trim() !== ""
       || $("headers").value.trim() !== ""
       || ($("preset").value === "custom" && $("template").value !== template);
@@ -412,6 +425,7 @@
   function resetForm() {
     $("preset").value = snapshot.target.preset;
     $("template").value = snapshot.target.template;
+    $("tag").value = snapshot.target.tag ?? "";
     $("url").value = "";
     $("headers").value = "";
     stale = false;
@@ -459,6 +473,14 @@
     const url = $("url").value.trim();
     const headers = $("headers").value.trim();
     const target = { preset, template: draftTemplate() };
+
+    if (usesTag()) {
+      const tag = draftTag();
+      if ([...tag].length > TAG_MAX || (tag && !TAG.test(tag))) {
+        return invalid("tag", `路由标签限 ${TAG_MAX} 字，仅支持文字、数字、空格、逗号、点、短横线和下划线。`);
+      }
+      target.tag = tag;
+    }
 
     if (url) {
       const error = urlError(url);
@@ -679,6 +701,33 @@
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
     renderDrafts();
+    if (snapshot) renderTest();
+  }
+
+  // 不能发送测试的原因，可以发送时为空。总开关、类型、策略和静音都不影响手动测试。
+  function testProblem() {
+    if (!snapshot.configured) return "请先保存消息服务，再发送测试。";
+    if (!snapshot.target.id) return "当前插件版本不支持发送测试，请更新 Notify Bridge。";
+    if (isDirty()) return "服务有未保存的修改，请先保存或放弃，再发送测试。";
+    return "";
+  }
+
+  function renderTest() {
+    const { host, preset, template } = snapshot.target;
+    const problem = testProblem();
+    $("test-hint").textContent = problem
+      || `点击后立即联网，向 ${host} 发送一条模拟通知。总开关关闭或静音时也会发送。`;
+    $("test-hint").dataset.tone = problem && snapshot.configured ? "warn" : "";
+    const notes = problem ? [] : [
+      (isStyleDirty() || isContentDirty()) && "“消息”页有未保存的修改，测试仍使用已保存的设置。",
+      preset === "custom" && !MARKED_VAR.test(template)
+        && "模板没有使用标题、正文等文字变量，消息中可能看不到“模拟测试”标记。",
+    ].filter(Boolean);
+    $("test-note").textContent = notes.join("");
+    $("test-note").hidden = !notes.length;
+    $("test-send").disabled = busy || Boolean(problem);
+    // 发送期间保留按钮焦点，只标记为不可用，重复点击由 sendTest 忽略。
+    $("test-send").setAttribute("aria-disabled", String(testing));
   }
 
   // 收起模拟条件时，仍能看到当前选择。
@@ -973,6 +1022,7 @@
     const dirty = isDirty();
     const newUrl = needsUrl() || $("url").value.trim() !== "";
 
+    $("tag-field").hidden = !usesTag();
     $("template-field").hidden = preset !== "custom";
     $("use-example").hidden = $("template").value.trim() !== "" || !snapshot.example;
 
@@ -1013,7 +1063,8 @@
     const next = parseSnapshot(value);
     const keepDraft = isDirty();
     if (keepDraft && (next.target.preset !== snapshot.target.preset
-      || next.target.host !== snapshot.target.host)) stale = true;
+      || next.target.host !== snapshot.target.host
+      || next.target.tag !== snapshot.target.tag)) stale = true;
     const keepStyle = isStyleDirty();
     if (keepStyle && !sameStyle(next.style, snapshot.style)) styleStale = true;
     const keepPolicy = isPolicyDirty();
@@ -1031,8 +1082,9 @@
     if (!keepStyle && isStyleDirty()) resetStyle();
     if (!isStyleDirty()) styleStale = false;
     if (!keepDraft) {
-      const { preset, template } = next.target;
-      if ($("preset").value !== preset || $("template").value !== template || stale) resetForm();
+      const { preset, template, tag } = next.target;
+      if ($("preset").value !== preset || $("template").value !== template
+        || draftTag() !== (tag ?? "") || stale) resetForm();
     }
     render();
     queueSample(0);
@@ -1422,6 +1474,7 @@
     if (!snapshot) return;
     clearInvalid();
     showStatus("target-result");
+    if (!testing) showStatus("test-result");
     renderForm();
     updateControls();
   }
@@ -1435,10 +1488,12 @@
   });
   $("url").addEventListener("input", draftChanged);
   $("headers").addEventListener("input", draftChanged);
-  $("template").addEventListener("input", () => {
-    clearPreview();
-    draftChanged();
-  });
+  for (const id of ["tag", "template"]) {
+    $(id).addEventListener("input", () => {
+      clearPreview();
+      draftChanged();
+    });
+  }
 
   // 两处事件选择保持一致，示例和完整 JSON 始终对应同一事件。
   function kindChanged(event) {
@@ -1654,6 +1709,7 @@
     const params = {
       preset: $("preset").value,
       template: draftTemplate(),
+      ...(usesTag() && { tag: draftTag() }),
       kind: $("preview-kind").value,
       style: previewStyle(),
       missing: $("style-missing").checked,
@@ -1675,6 +1731,29 @@
         showStatus("preview-result", "预览失败，请重试。", "error");
       }
     });
+  });
+
+  // 只提交目标标识，地址、样式和内容都由 worker 取已保存的值。失败后不自动重试。
+  $("test-send").addEventListener("click", async () => {
+    if (busy || testing || !snapshot || testProblem()) return;
+    const { host, id } = snapshot.target;
+    testing = true;
+    updateControls();
+    showStatus("test-result", `正在向 ${host} 发送…`);
+    try {
+      const result = await request("notify.test", { id });
+      if (result?.ok === true) {
+        showStatus("test-result", `${host} 已接收请求，但不代表手机已收到，请在手机上确认。`, "ok");
+      } else {
+        showStatus("test-result", `${text(result?.error) || "测试未能完成，请稍后重试"}。`, "error");
+      }
+    } catch {
+      showStatus("test-result", "未能确认测试结果，请先查看手机，再决定是否重试。", "error");
+    } finally {
+      testing = false;
+      updateControls();
+    }
+    relay("test-result");
   });
 
   // ---- Windows 本机快捷命令 ----

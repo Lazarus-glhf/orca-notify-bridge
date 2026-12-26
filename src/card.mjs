@@ -1,4 +1,5 @@
 import { DEFAULT_CONTENT, analyzePrompt, analyzeReply, isSafe } from './content.mjs';
+import { REPLY_FIELDS } from './reply-fields.mjs';
 import { DEFAULT_STYLE, renderMessage } from './style.mjs';
 import { renderPayload } from './template.mjs';
 
@@ -106,12 +107,28 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
   return { ...vars, ...renderMessage(style, vars, content) };
 }
 
-export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE, content = DEFAULT_CONTENT) {
+export const SIMULATED_MARK = '【模拟测试】';
+// 供人阅读的变量。event、type、color 等可能被服务用来判断，device 是真实设置，均保持原样。
+const READABLE = ['title', 'body', 'workspace', 'session', 'agent', 'status', 'detail', ...REPLY_FIELDS];
+
+/** 只改变量的值，不改请求体结构，自定义模板用到任一文字变量即可看出是模拟数据。 */
+function markSimulated(vars) {
+  return { ...vars, ...Object.fromEntries(READABLE.filter((name) => vars[name])
+    .map((name) => [name, SIMULATED_MARK + vars[name]])) };
+}
+
+/** simulated 为 true 时，在文字变量前加上模拟标记，仅用于手动发送的测试通知。 */
+export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE,
+  content = DEFAULT_CONTENT, simulated = false) {
+  const render = (value) => {
+    const vars = variables(value, style, content);
+    return renderPayload(options, simulated ? markSimulated(vars) : vars);
+  };
   try {
-    return renderPayload(options, variables(input, style, content));
+    return render(input);
   } catch (error) {
     // 超长输出等渲染失败时只尝试无正文模板，尚未发出网络请求。
     if (!input?.replyText && !input?.prompt) throw error;
-    return renderPayload(options, variables({ ...input, replyText: '', prompt: null }, style, content));
+    return render({ ...input, replyText: '', prompt: null });
   }
 }
