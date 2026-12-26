@@ -114,6 +114,25 @@
           <p id="last" class="last">—</p>
         </div>
       </div>
+
+      <details id="diag" class="card rows disclosure">
+        <summary><span>最近记录与诊断</span><span class="muted">最多 20 条</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
+        <div class="disclosure-body">
+          <dl class="diag-facts">
+            <div><dt>待发通知</dt><dd id="diag-pending" class="num">—</dd></div>
+            <div><dt>活动监测</dt><dd id="diag-monitor">—</dd></div>
+          </dl>
+          <p id="diag-status" class="status" role="status"></p>
+          <div class="actions">
+            <button id="diag-copy" type="button" aria-describedby="diag-privacy" disabled>复制诊断信息</button>
+          </div>
+          <p id="diag-copy-result" class="status" role="status"></p>
+          <pre id="diag-text" tabindex="0" role="region" aria-label="诊断信息文本" hidden></pre>
+          <p id="diag-empty" class="muted spaced" hidden>暂无记录。</p>
+          <ul id="diag-list" class="diag-list" aria-label="最近通知记录，新的在前" hidden></ul>
+          <p id="diag-privacy" class="muted spaced">仅保存在内存，插件重启后清空。不含通知内容、标题、路径、会话 ID 和服务信息。</p>
+        </div>
+      </details>
     </div>
 
     <div id="page-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>

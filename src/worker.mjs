@@ -4,6 +4,7 @@ import { createBotWorkerLookup } from './bot-worker.mjs';
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
 import { createControl, localTime } from './control.mjs';
+import { VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
 import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
@@ -112,6 +113,8 @@ export function createWorker(orca, {
   let botConfigured = false; // 任一项静音曾保存过 true 或 false，只用于首次提示
   let monitor = null; // 仅启用、有目标且策略需要检测时存在
   let latest = null; // 当前监视器最近一次有效采样
+  let monitorFailed = false; // 监视器启动时抛错，仅供诊断
+  const records = createRecords(); // 脱敏的最近记录，仅在内存
   let salt;
   let editing = 0;
   let last = '暂无记录';
@@ -135,7 +138,7 @@ export function createWorker(orca, {
     setEnabled: (enabled) => change({ ...config, enabled }),
     setPolicy: (next) => savePolicy({ policy: next }),
     onMute(muted) {
-      if (muted) cancelJobs();
+      if (muted) cancelJobs('muted');
       syncMonitor();
       publish();
     },
@@ -194,30 +197,56 @@ export function createWorker(orca, {
     jobs.delete(job);
   }
 
-  function discard(job) {
+  /** 每条通知只记一次诊断结果，code 见 diagnostics.mjs 的 REASONS。 */
+  function record(job, code) {
+    if (job.recorded) return;
+    job.recorded = true;
+    records.add(now(), job.kind, code);
+  }
+
+  function discard(job, code) {
+    // 请求已发出时，中止后无法得知服务是否收到。
+    record(job, job.sending ? 'interrupted' : code);
     job.controller.abort();
     release(job);
     job.wake?.(); // 让等待采样的 deliver 退出
   }
 
-  function drop(job, reason) {
-    discard(job);
+  function drop(job, reason, code) {
+    discard(job, code);
     setLast(`未发送（${LABELS[job.kind]}）：${reason}`);
   }
 
-  function cancelJobs() {
-    for (const job of jobs) discard(job);
+  function cancelJobs(code = 'settings') {
+    for (const job of jobs) discard(job, code);
+  }
+
+  /** 诊断信息：只有固定代码、数字和开关，不含 last、目标、样式或内容设置。 */
+  function diagnostics() {
+    const sending = [...jobs].filter((job) => job.sending).length;
+    return {
+      version: VERSION,
+      platform: process.platform,
+      enabled: config.enabled,
+      muted: Boolean(control.activeUntil()),
+      policy: { ...policy },
+      monitor: monitorState({ needed: needsMonitor(), failed: monitorFailed, monitor, latest, now: now() }),
+      pending: jobs.size - sending,
+      sending,
+      records: records.list(),
+    };
   }
 
   // ---- 操作监视 ----
 
   function onSample(input) {
     latest = parseSample(input, now());
+    monitor.reported = sampleState(input, latest);
     for (const job of jobs) {
       if (job.sending || job.limit === null) continue;
       // 系统休眠时定时器可能不走，这里按时钟再判断一次。
-      if (now() > job.deadline) drop(job, '等待超时，提醒已过时');
-      else if (latest && activeSince(latest, job.at)) drop(job, '期间有新操作');
+      if (now() > job.deadline) drop(job, '等待超时，提醒已过时', 'expired');
+      else if (latest && activeSince(latest, job.at)) drop(job, '期间有新操作', 'activity');
       else job.wake?.();
     }
   }
@@ -233,14 +262,19 @@ export function createWorker(orca, {
     }
   }
 
+  const needsMonitor = () => Boolean(!stopped() && config.enabled && target
+    && !control.activeUntil() && idleLimit(policy) !== null);
+
   /** 让监视器与当前开关、目标和策略一致，可重复调用。 */
   function syncMonitor() {
-    const needed = !stopped() && config.enabled && target && !control.activeUntil() && idleLimit(policy) !== null;
+    const needed = needsMonitor();
     if (needed && monitor?.mode === policy.mode) return;
     stopMonitor();
+    monitorFailed = false;
     if (!needed) return;
 
-    const current = { mode: policy.mode, stop: null };
+    // since 和 reported（最近一次回报的状态）只供诊断使用。
+    const current = { mode: policy.mode, stop: null, since: now(), reported: '' };
     monitor = current;
     try {
       current.stop = startMonitor(current.mode, (sample) => {
@@ -249,6 +283,7 @@ export function createWorker(orca, {
     } catch {
       monitor = null; // 没有采样就不会发送；下次配置变更时再启动
       latest = null;
+      monitorFailed = true;
     }
   }
 
@@ -321,7 +356,7 @@ export function createWorker(orca, {
       if (signal.aborted) return;
       const reason = botMuteReason(kind, verdict);
       if (reason) {
-        drop(job, reason);
+        drop(job, reason, 'bot-muted');
         return;
       }
       if (!['core', 'worker', 'other'].includes(verdict)) {
@@ -337,7 +372,7 @@ export function createWorker(orca, {
       // 采样可能恰好跨过阈值。关闭补发时，扣除事件到采样之间的时间。
       if (job.limit !== null && !policy.waitForIdle && latest && latest.at > job.at
         && latest.idleMs - (latest.at - job.at) < job.limit) {
-        drop(job, '事件发生时不活跃时长未满，不补发');
+        drop(job, '事件发生时不活跃时长未满，不补发', 'not-idle');
         return;
       }
       if (job.limit !== null && !isIdle(latest, job.at, job.limit, now())) {
@@ -352,7 +387,10 @@ export function createWorker(orca, {
       }
       if (signal.aborted) return;
     }
-    if (!allowed(kind)) return;
+    if (!allowed(kind)) {
+      record(job, blockReason(kind));
+      return;
+    }
 
     let card;
     try {
@@ -360,6 +398,7 @@ export function createWorker(orca, {
       const input = { ...context, kind, seconds, now: job.at, ...extra };
       card = renderCard(input, destination, style, content);
     } catch {
+      record(job, 'render');
       setLast(`未发送（${label}）：生成卡片失败`);
       return;
     }
@@ -370,13 +409,14 @@ export function createWorker(orca, {
     if (kind !== 'attention') claimRound(job.round);
     const result = await sendCard(card, destination, { fetch, signal });
     if (signal.aborted) return;
+    record(job, sendReason(result, Boolean(note)));
     setLast(result.ok ? `已发送（${label}）${note}` : `发送失败（${label}）：${result.message}`);
   }
 
   /** 该轮有了新状态，尚未发出的通知作废。 */
   function cancelRound(id) {
     for (const job of jobs) {
-      if (job.round === id && !job.sending) discard(job);
+      if (job.round === id && !job.sending) discard(job, 'superseded');
     }
   }
 
@@ -386,15 +426,22 @@ export function createWorker(orca, {
    */
   function expireRound(id) {
     for (const job of jobs) {
-      if (job.round === id && !job.sending && !(starting && job.keep)) discard(job);
+      if (job.round === id && !job.sending && !(starting && job.keep)) discard(job, 'superseded');
     }
   }
 
   /** 同一会话只保留最新一条待发通知。 */
   function cancelSession(session) {
     for (const job of jobs) {
-      if (job.session === session && !job.sending && !job.keep) discard(job);
+      if (job.session === session && !job.sending && !job.keep) discard(job, 'superseded');
     }
+  }
+
+  /** allowed 为 false 时的诊断原因，长期设置优先于临时静音。 */
+  function blockReason(kind) {
+    if (!config.enabled) return 'settings';
+    if (policy.mode === 'never') return 'policy-never';
+    return config[kind] ? 'muted' : 'type-off';
   }
 
   /** 同步返回，不等待发送，因此不会阻塞后续事件。 */
@@ -407,8 +454,14 @@ export function createWorker(orca, {
 
     cancelRound(output.id);
     // never 仍跟踪轮次，切换到其他策略后进行中的任务可正常提醒。
-    if (!allowed(output.kind)) return;
-    if (output.kind !== 'attention' && claimedRounds.has(output.id)) return;
+    if (!allowed(output.kind)) {
+      records.add(now(), output.kind, blockReason(output.kind));
+      return;
+    }
+    if (output.kind !== 'attention' && claimedRounds.has(output.id)) {
+      records.add(now(), output.kind, 'duplicate');
+      return;
+    }
 
     const session = JSON.stringify([
       payload.workspaceId ?? payload.workspaceListId ?? null, payload.paneKey, output.sessionId,
@@ -424,15 +477,15 @@ export function createWorker(orca, {
       // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
       keep: screened && limit === null && output.kind !== 'attention',
       deadline: at + timeout,
-      sending: false, controller: new AbortController(), timer: undefined, wake: null,
+      sending: false, recorded: false, controller: new AbortController(), timer: undefined, wake: null,
     };
     jobs.add(job);
     if (limit !== null) {
-      job.timer = timers.setTimeout(() => drop(job, '无法确认是否无人操作'), timeout);
+      job.timer = timers.setTimeout(() => drop(job, '无法确认是否无人操作', 'unconfirmed'), timeout);
       job.timer?.unref?.();
     }
     deliver(job, output, payload)
-      .catch(() => {})
+      .catch(() => record(job, job.sending ? 'interrupted' : 'internal'))
       .finally(() => release(job));
   }
 
@@ -779,6 +832,7 @@ export function createWorker(orca, {
     if (config.enabled) tracker = createTracker({ onExpire: expireRound });
     try {
       disposables.push(orca.panels.handle('notify.snapshot', async () => snapshot()));
+      disposables.push(orca.panels.handle('notify.diagnostics', async () => diagnostics()));
       disposables.push(orca.panels.handle('notify.control', async (params) => {
         const error = await control.manage(params?.action);
         return { ok: !error, error, snapshot: snapshot() };
