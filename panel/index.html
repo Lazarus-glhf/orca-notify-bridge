@@ -630,11 +630,15 @@
         <p id="saved-target" class="muted"></p>
 
         <label class="field-label" for="preset">请求体格式</label>
-        <select id="preset" disabled>
+        <select id="preset" aria-describedby="preset-help" disabled>
           <option value="apprise">Apprise</option>
           <option value="feishu">飞书卡片</option>
+          <option value="discord">Discord Webhook</option>
+          <option value="slack">Slack Incoming Webhook</option>
+          <option value="wecom">企业微信群机器人</option>
           <option value="custom">自定义 JSON</option>
         </select>
+        <p id="preset-help" class="muted" hidden></p>
 
         <div id="tag-field" hidden>
           <label class="field-label" for="tag">Apprise 路由标签（可选）</label>

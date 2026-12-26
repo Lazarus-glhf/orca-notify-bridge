@@ -1,8 +1,9 @@
+import { SERVICE_PRESETS, checkServiceUrl } from './services.mjs';
 import { normalizeTag } from './template.mjs';
 
 export const TIMEOUT_MS = 35_000;
 
-const PRESETS = ['apprise', 'feishu', 'custom'];
+const PRESETS = ['apprise', 'feishu', 'custom', ...SERVICE_PRESETS];
 const MAX_URL_BYTES = 4096;
 const MAX_HEADERS_BYTES = 8192;
 
@@ -76,7 +77,7 @@ export function normalizeTarget(input, previous = null) {
   if (inherit && (previous?.preset !== preset || previous.url === undefined)) {
     throw new Error('请填写服务地址');
   }
-  const url = parseUrl(inherit ? previous.url : input.url);
+  const url = checkServiceUrl(preset, parseUrl(inherit ? previous.url : input.url));
 
   let headers = {};
   if (input.headers !== undefined) {
