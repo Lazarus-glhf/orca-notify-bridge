@@ -43,7 +43,8 @@ function fakeClock() {
     },
     clearTimeout: (id) => { timers.delete(id); },
     jump(ms) { time += ms; },
-    advance(ms) {
+    // 每次触发后先等异步操作完成，再推进剩余时间，否则剩余时间会被误算成工具耗时。
+    async advance(ms) {
       const end = time + ms;
       for (;;) {
         const due = [...timers].filter(([, item]) => item.at <= end).sort((a, b) => a[1].at - b[1].at)[0];
@@ -51,6 +52,7 @@ function fakeClock() {
         timers.delete(due[0]);
         time = Math.max(time, due[1].at);
         due[1].callback();
+        await flush();
       }
       time = Math.max(time, end);
     },
@@ -132,7 +134,7 @@ function setup(t, mode, options, { respond, links = {}, realpath = async (file) 
   return {
     clock, samples, children, state, stop,
     step: async (ms = 1000) => {
-      clock.advance(ms);
+      await clock.advance(ms);
       await flush();
       return samples.at(-1);
     },
@@ -371,6 +373,23 @@ test('进程耗时抖动不会被当成新操作，空闲时长不会多算，�
   }
   state.inputAt = clock.mono() + 10;
   assert.equal(activeSince(await step(), event), true);
+});
+
+test('上次读取后紧接着又有输入，即使被进程耗时掩盖也不会多算空闲时长', async (t) => {
+  const { state, clock, step } = setup(t, 'system', LINUX);
+  state.inputAt = MONO - 10;
+  state.latency = 4;
+  const before = await step(0);
+  assert.ok(before.at - before.idleMs >= WALL - 10);
+
+  state.inputAt = clock.mono() + 1; // 与上次输入只差十几毫秒，小于下次采样的耗时
+  const inputAt = state.inputAt - MONO + WALL;
+  for (const latency of [80, 80, 4, 90]) {
+    state.latency = latency;
+    const sample = await step();
+    assert.ok(sample.at - sample.idleMs >= inputAt, `${latency}ms`);
+    assert.equal(activeSince(sample, inputAt), false, `${latency}ms`);
+  }
 });
 
 test('调整系统时间不会拉长空闲时长', async (t) => {
