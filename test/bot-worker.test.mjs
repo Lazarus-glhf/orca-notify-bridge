@@ -395,7 +395,10 @@ test('三个或五个 Worker 结束加核心 Bot 汇总，只读取并推送汇�
         rendered.push(input);
         return renderCard(input, ...rest);
       },
-      bridge: { available: false, installed: async () => false, running: () => false, stop() {} },
+      bridge: {
+        available: false, inspect: async () => 'unsupported', verify: async () => 'unsupported',
+        start: async () => {}, check: async () => {}, running: () => false, stop() {},
+      },
       fetch: async (url, init) => {
         requests.push(JSON.parse(init.body));
         return new Response('{}');
