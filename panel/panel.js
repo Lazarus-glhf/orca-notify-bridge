@@ -72,6 +72,26 @@
     "prefs-export", "prefs-text", "prefs-check", "prefs-apply", "prefs-cancel",
   ];
 
+  // 免打扰与过滤。类型范围和校验与 src/rules.mjs 一致。
+  const RULE_PRESETS = {
+    all: { types: null, name: "" },
+    attention: { types: ["attention"], name: "仅需要处理" },
+    problems: { types: ["attention", "failure"], name: "仅失败和需要处理" },
+  };
+  const RULE_FILTERS = { workspaces: "工作区", agents: "Agent" };
+  const FILTER_MODES = ["off", "include", "exclude"];
+  const RULE_ITEMS_MAX = 50;
+  const RULE_ITEM_LENGTH = 512;
+  const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  const DAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+  const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  const RULE_CONTROLS = [
+    "filters-preset", "filters-discard", "quiet-enabled", "quiet-start", "quiet-end",
+    ...DAY_ORDER.map((day) => `quiet-day-${day}`),
+    ...Object.keys(RULE_FILTERS).flatMap((name) => ["mode", "items", "options", "add"].map((part) => `${name}-${part}`)),
+    "workspaces-load",
+  ];
+
   const POLICY_HINTS = {
     orca: "无人操作 Orca 或切到其他软件时计时，切回后重新计时。",
     system: "整机没有键鼠输入时计时，在任何应用中操作都会重新计时。",
@@ -155,7 +175,7 @@
   const MESSAGE_TIME = 3000;
   const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
   // 二级页面与所属标签。一级页面为 home-<标签>，入口为 open-<页面>。
-  const VIEWS = { policy: "rules", bot: "rules", commands: "rules", content: "message", style: "message" };
+  const VIEWS = { policy: "rules", filters: "rules", bot: "rules", commands: "rules", content: "message", style: "message" };
   // 需要二次确认的操作与对应的取消按钮。
   const CONFIRMS = {
     confirm: "cancel-clear",
@@ -203,6 +223,9 @@
   let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
   let contentStale = false; // 编辑草稿期间，已保存的消息内容设置被别处更改
   let policyBase = null; // 策略开始编辑时的原值，用于阻止旧草稿覆盖新值
+  let filtersStale = false; // 编辑草稿期间，已保存的规则被别处更改
+  let filtersBase = null; // 规则开始编辑时的原值，用途同 policyBase
+  let quietTimer = 0;
   let messageTimer = 0;
   let muteTimer = 0;
   let botTipPending = false; // worker 已确认首次开启，提示尚未显示
@@ -241,6 +264,27 @@
   const validMinutes = (value) => Number.isInteger(value) && value >= 1 && value <= MINUTES_MAX;
   const validChars = (value) => Number.isInteger(value) && value >= CHARS_MIN && value <= CHARS_MAX;
 
+  // 旧 worker 没有此字段时为 null，规则页不可用，其他设置照常。
+  function parseRules(value) {
+    if (value === undefined) return null;
+    const { preset, quiet } = value ?? {};
+    const isFilter = (filter) => FILTER_MODES.includes(filter?.mode) && Array.isArray(filter.items)
+      && filter.items.every((item) => typeof item === "string");
+    if (!Object.hasOwn(RULE_PRESETS, preset) || typeof quiet?.enabled !== "boolean"
+      || !CLOCK.test(quiet.start) || !CLOCK.test(quiet.end) || !Array.isArray(quiet.days)
+      || !quiet.days.every((day) => DAY_ORDER.includes(day))
+      || !Object.keys(RULE_FILTERS).every((name) => isFilter(value[name]))) {
+      throw new Error("invalid rules snapshot");
+    }
+    return {
+      preset,
+      quiet: { enabled: quiet.enabled, start: quiet.start, end: quiet.end, days: [...quiet.days].sort() },
+      ...Object.fromEntries(Object.keys(RULE_FILTERS).map((name) => (
+        [name, { mode: value[name].mode, items: [...value[name].items] }]))),
+      damaged: value.damaged === true,
+    };
+  }
+
   function parseSnapshot(value) {
     const missingControl = value?.control === undefined;
     if (!missingControl && (typeof value.control?.enabled !== "boolean"
@@ -277,6 +321,7 @@
         systemMinutes: value.policy.systemMinutes,
         waitForIdle: value.policy.waitForIdle,
       },
+      rules: parseRules(value.rules),
       content: {
         mode: value.content.mode,
         maxChars: value.content.maxChars,
@@ -444,6 +489,150 @@
       policyBase = null;
       policyStale = false;
     }
+  }
+
+  // ---- 免打扰与过滤草稿，与其他草稿互不影响 ----
+
+  // 每行一项，去掉首尾空白、空行和重复项。
+  const readItems = (name) => [...new Set($(`${name}-items`).value.split("\n")
+    .map((line) => line.trim()).filter(Boolean))];
+
+  const readFilters = () => ({
+    preset: $("filters-preset").value,
+    quiet: {
+      enabled: $("quiet-enabled").checked,
+      start: $("quiet-start").value,
+      end: $("quiet-end").value,
+      days: DAY_ORDER.filter((day) => $(`quiet-day-${day}`).checked).sort(),
+    },
+    ...Object.fromEntries(Object.keys(RULE_FILTERS).map((name) => (
+      [name, { mode: $(`${name}-mode`).value, items: readItems(name) }]))),
+  });
+
+  // 去掉只读的 damaged，字段顺序固定，可直接比较。
+  const plainRules = ({ preset, quiet, workspaces, agents }) => ({ preset, quiet, workspaces, agents });
+  const sameFilters = (a, b) => JSON.stringify(plainRules(a)) === JSON.stringify(plainRules(b));
+  const isFiltersDirty = () => Boolean(snapshot?.rules) && !sameFilters(readFilters(), snapshot.rules);
+
+  function clearFiltersInvalid() {
+    for (const node of document.querySelectorAll("#view-filters [aria-invalid]")) node.removeAttribute("aria-invalid");
+  }
+
+  function resetQuietFields() {
+    const { start, end, days } = snapshot.rules.quiet;
+    $("quiet-start").value = start;
+    $("quiet-end").value = end;
+    for (const day of DAY_ORDER) $(`quiet-day-${day}`).checked = days.includes(day);
+  }
+
+  const resetItems = (name) => { $(`${name}-items`).value = snapshot.rules[name].items.join("\n"); };
+
+  function resetFilters() {
+    $("filters-preset").value = snapshot.rules.preset;
+    $("quiet-enabled").checked = snapshot.rules.quiet.enabled;
+    resetQuietFields();
+    for (const name of Object.keys(RULE_FILTERS)) {
+      $(`${name}-mode`).value = snapshot.rules[name].mode;
+      resetItems(name);
+    }
+    filtersBase = null;
+    filtersStale = false;
+    clearFiltersInvalid();
+  }
+
+  function quietProblem({ start, end, days }) {
+    if (!CLOCK.test(start)) return { field: "quiet-start", message: "请填写开始时间。" };
+    if (!CLOCK.test(end)) return { field: "quiet-end", message: "请填写结束时间。" };
+    if (start === end) return { field: "quiet-end", message: "开始和结束时间不能相同。" };
+    return days.length ? null : { field: "quiet-day-1", message: "请至少选择一天。" };
+  }
+
+  function itemsProblem(name, items) {
+    const field = `${name}-items`;
+    if (items.length > RULE_ITEMS_MAX) {
+      return { field, message: `${RULE_FILTERS[name]}最多填写 ${RULE_ITEMS_MAX} 项。` };
+    }
+    return items.some((item) => item.length > RULE_ITEM_LENGTH || /[\u0000-\u001f\u007f]/.test(item))
+      ? { field, message: `${RULE_FILTERS[name]}列表中有过长或无效的内容。` } : null;
+  }
+
+  // 返回首个有误的可见字段，无误时返回 null。关闭的项目在关闭时已恢复有效值。
+  function filtersProblem(rules) {
+    const quiet = rules.quiet.enabled ? quietProblem(rules.quiet) : null;
+    if (quiet) return quiet;
+    for (const [name, label] of Object.entries(RULE_FILTERS)) {
+      const { mode, items } = rules[name];
+      if (mode === "off") continue;
+      if (!items.length) return { field: `${name}-items`, message: `请至少填写一个${label}。` };
+      const problem = itemsProblem(name, items);
+      if (problem) return problem;
+    }
+    return null;
+  }
+
+  // 预设是否允许该类型。旧 worker 没有规则，一律允许。
+  const presetAllows = (rules, kind) => RULE_PRESETS[rules?.preset ?? "all"].types?.includes(kind) ?? true;
+
+  // 与 worker 的判断一致：含开始、不含结束，午夜之后仍属于开始那天。
+  function inQuiet({ enabled, start, end, days }, date = new Date()) {
+    if (!enabled) return false;
+    const clock = [date.getHours(), date.getMinutes()].map((value) => String(value).padStart(2, "0")).join(":");
+    const today = date.getDay();
+    if (start < end) return days.includes(today) && clock >= start && clock < end;
+    return (days.includes(today) && clock >= start) || (days.includes((today + 6) % 7) && clock < end);
+  }
+
+  const quietRange = ({ start, end }) => `${start} 至${end < start ? "次日 " : " "}${end}`;
+
+  function quietHint(quiet) {
+    if (!quiet.enabled) return "在固定时段内不发送通知，适合夜间休息。";
+    if (quietProblem(quiet)) return "按电脑本地时间计算。";
+    const days = quiet.days.length === 7 ? "每天"
+      : DAY_ORDER.filter((day) => quiet.days.includes(day)).map((day) => DAY_NAMES[day]).join("、");
+    return `${days} ${quietRange(quiet)} 不发送，按电脑本地时间，到结束时刻恢复，不补发。${
+      quiet.end < quiet.start ? "星期按开始那天计算。" : ""}`;
+  }
+
+  const FILTER_HINTS = {
+    off: () => "不按此项过滤。",
+    include: (label) => `只有列出的${label}会通知，查不到名称时不发送。`,
+    exclude: (label) => `列出的${label}不通知，查不到名称时照常发送。`,
+  };
+
+  function renderFilters() {
+    const { rules } = snapshot;
+    $("filters-unsupported").hidden = rules !== null;
+    $("filters-damaged").hidden = !rules?.damaged;
+    const draft = readFilters();
+    const dirty = isFiltersDirty();
+    $("quiet-fields").hidden = !draft.quiet.enabled;
+    $("quiet-hint").textContent = quietHint(draft.quiet);
+    for (const [name, label] of Object.entries(RULE_FILTERS)) {
+      $(`${name}-fields`).hidden = draft[name].mode === "off";
+      $(`${name}-hint`).textContent = FILTER_HINTS[draft[name].mode](label === "Agent" ? " Agent " : label);
+    }
+    $("filters-state").textContent = !rules ? "版本不支持" : dirty ? "未保存" : rules.damaged ? "需要重新保存" : "已保存";
+    $("filters-state").dataset.tone = !rules || dirty || rules.damaged ? "warn" : "ok";
+    $("filters-discard").hidden = !dirty;
+    $("filters-stale-note").hidden = busy || !filtersStale || !dirty;
+
+    const parts = rules ? [
+      RULE_PRESETS[rules.preset].name,
+      rules.quiet.enabled && `免打扰 ${quietRange(rules.quiet)}`,
+      ...Object.entries(RULE_FILTERS).map(([name, label]) => rules[name].mode !== "off"
+        && `${rules[name].mode === "include" ? "只通知" : "不通知"} ${rules[name].items.length} 个${label === "Agent" ? " Agent" : label}`),
+    ].filter(Boolean) : [];
+    $("filters-entry").textContent = !rules ? "当前版本不支持"
+      : rules.damaged ? "读取失败，已暂停发送" : parts.join(" · ") || "未开启";
+    $("filters-entry").dataset.tone = rules?.damaged ? "warn" : "";
+    scheduleQuiet();
+  }
+
+  // 免打扰开启时每分钟更新一次“当前不会发送”的说明，不发出请求。
+  function scheduleQuiet() {
+    clearTimeout(quietTimer);
+    if (!snapshot.rules?.quiet.enabled) return;
+    quietTimer = setTimeout(render, 60_000 - (Date.now() % 60_000) + 50);
   }
 
   // ---- 消息内容草稿，与其他草稿互不影响 ----
@@ -777,6 +966,10 @@
     $("style-save").disabled = locked || !isStyleDirty();
     $("policy-save").disabled = locked || !isPolicyDirty();
     $("content-save").disabled = locked || !isContentDirty();
+    const rulesLocked = locked || !snapshot.rules;
+    for (const id of RULE_CONTROLS) $(id).disabled = rulesLocked;
+    // 已损坏的规则无需修改也能重新保存。
+    $("filters-save").disabled = rulesLocked || !(isFiltersDirty() || snapshot.rules.damaged);
     // 只有会读取回复的正常结束事件才有回复可模拟。
     const canSimulate = readsReply(readContent()) && $("style-kind").value === "success";
     $("style-reply").disabled = locked || !canSimulate;
@@ -840,11 +1033,13 @@
 
   // 在标签和入口上标出未保存的页面，切页后仍能看到。
   function renderDrafts() {
-    const views = { policy: isPolicyDirty(), content: isContentDirty(), style: isStyleDirty() };
+    const views = {
+      policy: isPolicyDirty(), filters: isFiltersDirty(), content: isContentDirty(), style: isStyleDirty(),
+    };
     for (const [name, value] of Object.entries(views)) $(`draft-${name}`).hidden = !value;
     $("bot-content-draft").hidden = !views.content;
     const dirty = {
-      rules: views.policy,
+      rules: views.policy || views.filters,
       message: views.content || views.style,
       service: isDirty(),
     };
@@ -973,14 +1168,26 @@
   }
 
   // 当前设置下不会发送的首要原因，会发送时为空。
-  function silence({ config, configured, policy, idle, control }) {
+  function silence({ config, configured, policy, idle, control, rules }) {
     if (!configured) return "尚未配置消息服务，不会发送";
     if (!config.enabled) return "总开关已关闭，不会发送";
     if (policy.mode === "never") return "策略为永远不发送";
     if (!KEYS.slice(1).some((key) => config[key])) return "未开启任何通知类型，不会发送";
     if (timerUnsupported({ idle, policy })) return `${IDLE_PROBLEMS[idle[policy.mode]]}，此策略不会发送`;
     if (isMuted(control)) return `${muteText(control)}，暂不发送`;
+    if (rules?.damaged) return "免打扰与过滤规则读取失败，已暂停发送";
+    if (!KEYS.slice(1).some((key) => config[key] && presetAllows(rules, key))) {
+      return `规则预设为“${RULE_PRESETS[rules.preset].name}”，对应的通知类型未开启，不会发送`;
+    }
+    if (rules && inQuiet(rules.quiet)) return `免打扰时段（${quietRange(rules.quiet)}），暂不发送`;
     return "";
+  }
+
+  // 会发送时，提醒还有规则在起作用。
+  function rulesNote({ rules }) {
+    const active = rules && (rules.preset !== "all" || rules.quiet.enabled
+      || Object.keys(RULE_FILTERS).some((name) => rules[name].mode !== "off"));
+    return active ? "已启用免打扰与过滤规则" : "";
   }
 
   function conditionText({ mode, orcaMinutes, systemMinutes }) {
@@ -1001,8 +1208,8 @@
 
     $("setup").hidden = configured;
     $("overview-condition").textContent = conditionText(policy);
-    $("overview-reason").textContent = reason || (policy.mode === "always" ? ""
-      : policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发");
+    $("overview-reason").textContent = reason || [policy.mode === "always" ? ""
+      : policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发", rulesNote(snapshot)].filter(Boolean).join(" · ");
     $("overview-reason").dataset.tone = reason ? "warn" : "";
     for (const chip of chips) chip.setAttribute("aria-pressed", String(config[chip.dataset.toggle]));
     $("types-count").textContent = `已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
@@ -1131,7 +1338,7 @@
   // Orca Bot 页每项只用一句话说明实际效果，由全部已保存的设置共同决定。
   // 依次为全局拦截、对应类型已关闭、Bot 专属静音和正常通知。全局拦截的原因只在页首说明一次。
   function renderBot() {
-    const { config } = snapshot;
+    const { config, rules } = snapshot;
     const reason = silence(snapshot);
     const effect = (id, name, { blocked, closed, muted, normal }) => {
       const saved = snapshot[BOT_MUTES[name].key];
@@ -1142,14 +1349,17 @@
     };
     effect("effect-reply", "replies", {
       blocked: "受全局限制，当前不通知。",
-      closed: !config.success && "全局“正常结束”已关闭，不通知。",
+      closed: !config.success ? "全局“正常结束”已关闭，不通知。"
+        : !presetAllows(rules, "success") && "规则预设不含“正常结束”，不通知。",
       muted: "核心 Bot 正常结束时不通知，其他结果仍按全局设置。",
       normal: `核心 Bot 正常结束时通知，${carriesReply(snapshot) ? "可附回复摘要" : "仅提醒状态"}。`,
     });
-    const ended = ["success", "failure", "cancelled", "neutral"].filter((key) => config[key]);
+    const turnedOn = ["success", "failure", "cancelled", "neutral"].filter((key) => config[key]);
+    const ended = turnedOn.filter((key) => presetAllows(rules, key));
     effect("effect-worker", "workers", {
       blocked: "受全局限制，当前不通知。",
-      closed: !ended.length && "全局的结束类通知均已关闭，不通知。",
+      closed: !turnedOn.length ? "全局的结束类通知均已关闭，不通知。"
+        : !ended.length && "规则预设不含已开启的结束类通知，不通知。",
       muted: "Worker 结束时不再单独通知，“需要处理”不受影响。",
       normal: `Worker ${ended.map((key) => TYPE_NAMES[key]).join("、")}时通知。`,
     });
@@ -1237,6 +1447,7 @@
       renderEntries();
       renderBot();
       renderPolicy();
+      renderFilters();
       renderContent();
       renderStyle();
       renderForm();
@@ -1256,9 +1467,16 @@
     if (keepStyle && !sameStyle(next.style, snapshot.style)) styleStale = true;
     const keepPolicy = isPolicyDirty();
     if (keepPolicy && !samePolicy(next.policy, snapshot.policy)) policyStale = true;
+    const keepFilters = isFiltersDirty();
+    if (keepFilters && next.rules && !sameFilters(next.rules, snapshot.rules)) filtersStale = true;
     const keepContent = isContentDirty();
     if (keepContent && !sameContent(next.content, snapshot.content)) contentStale = true;
     snapshot = next;
+    if (!keepFilters && isFiltersDirty()) resetFilters();
+    if (!isFiltersDirty()) {
+      filtersStale = false;
+      filtersBase = null;
+    }
     if (!keepPolicy && isPolicyDirty()) resetPolicy();
     if (!isPolicyDirty()) {
       policyStale = false;
@@ -1602,6 +1820,132 @@
       }
     });
     settle("policy-result", "policy-save");
+  });
+
+  // ---- 免打扰与过滤 ----
+
+  function filtersChanged() {
+    if (!snapshot?.rules) return;
+    if (isFiltersDirty()) filtersBase ??= plainRules(snapshot.rules);
+    else {
+      filtersBase = null;
+      filtersStale = false;
+    }
+    clearFiltersInvalid();
+    showStatus("filters-result");
+    renderFilters();
+    updateControls();
+  }
+
+  for (const id of ["filters-preset", "quiet-start", "quiet-end", ...DAY_ORDER.map((day) => `quiet-day-${day}`)]) {
+    $(id).addEventListener("change", filtersChanged);
+  }
+  // 关闭后字段会隐藏，无效时恢复已保存的值，避免看不见的错误阻止保存。
+  $("quiet-enabled").addEventListener("change", () => {
+    if (snapshot?.rules && !$("quiet-enabled").checked && quietProblem(readFilters().quiet)) resetQuietFields();
+    filtersChanged();
+  });
+
+  for (const [name, label] of Object.entries(RULE_FILTERS)) {
+    $(`${name}-mode`).addEventListener("change", () => {
+      if (snapshot?.rules && $(`${name}-mode`).value === "off" && itemsProblem(name, readItems(name))) resetItems(name);
+      showStatus(`${name}-result`);
+      filtersChanged();
+    });
+    $(`${name}-items`).addEventListener("input", () => {
+      showStatus(`${name}-result`);
+      filtersChanged();
+    });
+    $(`${name}-add`).addEventListener("click", () => {
+      const { value } = $(`${name}-options`);
+      if (busy || !snapshot?.rules || !value) return;
+      const items = readItems(name);
+      const exists = items.includes(value);
+      if (!exists) {
+        $(`${name}-items`).value = [...items, value].join("\n");
+        filtersChanged();
+      }
+      showStatus(`${name}-result`, exists ? `该${label === "Agent" ? " Agent " : label}已在列表中。` : "已添加，保存后生效。");
+    });
+  }
+
+  // 只在点击时读取，不占用保存锁。同名工作区改用 ID，避免选中一个却匹配多个。
+  let loadingWorkspaces = false;
+  $("workspaces-load").addEventListener("click", async () => {
+    if (busy || loadingWorkspaces || !snapshot?.rules) return;
+    loadingWorkspaces = true;
+    showStatus("workspaces-result", "正在读取工作区…");
+    const failed = "暂时无法读取工作区，可手动填写名称或 ID";
+    try {
+      const result = await request("notify.rules", { action: "options" });
+      const rows = result?.ok === true && Array.isArray(result.workspaces) ? result.workspaces
+        .filter((row) => typeof row?.id === "string" && typeof row.name === "string") : null;
+      if (!rows) {
+        showStatus("workspaces-result", `${text(result?.error) || failed}。`, "error");
+        return;
+      }
+      const names = rows.map(({ name }) => name);
+      $("workspaces-options").replaceChildren(...rows.map(({ id, name }) => {
+        const unique = names.indexOf(name) === names.lastIndexOf(name);
+        return new Option(unique ? name : `${name}（${id}）`, unique ? name : id);
+      }));
+      $("workspaces-picker").hidden = !rows.length;
+      showStatus("workspaces-result", rows.length ? "选择工作区后点击“添加”。" : "Orca 中没有可选的工作区。");
+    } catch {
+      showStatus("workspaces-result", `${failed}。`, "error");
+    } finally {
+      loadingWorkspaces = false;
+    }
+  });
+
+  $("filters-discard").addEventListener("click", () => {
+    if (busy || !snapshot?.rules) return;
+    resetFilters();
+    filtersChanged();
+    showStatus("filters-result", "已放弃未保存的规则修改。");
+    $("filters-preset").focus();
+  });
+
+  $("filters-save").addEventListener("click", async () => {
+    if (busy || !snapshot?.rules || !(isFiltersDirty() || snapshot.rules.damaged)) return;
+    const rules = readFilters();
+    const baseRules = filtersBase ?? plainRules(snapshot.rules);
+    clearFiltersInvalid();
+    const problem = filtersProblem(rules);
+    if (problem) {
+      $(problem.field).setAttribute("aria-invalid", "true");
+      showStatus("filters-result", problem.message, "error");
+      $(problem.field).focus();
+      return;
+    }
+    const isSaved = () => sameFilters(snapshot.rules, rules) && !snapshot.rules.damaged;
+    await exclusive(async () => {
+      showStatus("filters-result", "正在保存…");
+      try {
+        const result = await request("notify.rules", { rules, baseRules });
+        if (result?.ok !== true) {
+          if (result?.snapshot) applySnapshot(result.snapshot);
+          showStatus("filters-result", text(result?.error) || "规则未保存，请检查后重试。", "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (!isSaved()) {
+          showStatus("filters-result", "规则未能确认生效，请检查后重试。", "error");
+          return;
+        }
+        resetFilters();
+        showStatus("filters-result", "规则已保存。", "ok");
+      } catch {
+        showStatus("filters-result", "规则未能确认保存，请检查后重试。", "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+          if (isSaved()) showStatus("filters-result", "规则已保存。", "ok");
+        } catch {
+          // 无法重新读取时，保留草稿和最后一次已知状态。
+        }
+      }
+    });
+    settle("filters-result", "filters-save");
   });
 
   function contentChanged(delay) {
@@ -2087,6 +2431,12 @@
     "bot-muted": "Orca Bot 专属静音",
     "type-off": "通知类型已关闭",
     "policy-never": "策略为永远不发送",
+    "rules-unreadable": "通知规则读取失败，已暂停发送",
+    "rule-type": "规则预设不含此类型",
+    "quiet-hours": "免打扰时段",
+    "rule-workspace": "工作区过滤",
+    "rule-agent": "Agent 过滤",
+    "rule-unconfirmed": "查不到名称，无法确认是否在允许的范围内",
     settings: "设置已更改，待发通知已清空",
     render: "生成卡片失败",
     internal: "内部错误",

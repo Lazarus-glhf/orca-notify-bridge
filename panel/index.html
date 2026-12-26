@@ -22,6 +22,7 @@
     <symbol id="i-cancelled" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M5.3 8h5.4"/></symbol>
     <symbol id="i-neutral" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M6.4 6.4a1.7 1.7 0 1 1 2.3 1.6c-.5.2-.7.5-.7 1M8 11.2h.1"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
     <symbol id="i-bot" viewBox="0 0 24 24"><path d="M12 7V3h-2M7 7h10q3 0 3 3v7q0 3-3 3H7q-3 0-3-3v-7q0-3 3-3M9 12v3m6-3v3M2 12v3m20-3v3"/></symbol>
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M7 9l3 3-3 3m6 0h4"/></symbol>
     <symbol id="i-reply" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3V6q0-2 1-2M8 9h9m-9 4h6"/></symbol>
@@ -186,6 +187,14 @@
             </span>
             <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
           </button>
+          <button id="open-filters" class="entry" type="button" data-open="filters">
+            <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-filter"/></svg></span>
+            <span class="entry-text">
+              <span class="entry-title">免打扰与过滤<span id="draft-filters" class="tag" hidden>未保存</span></span>
+              <span id="filters-entry" class="muted num">—</span>
+            </span>
+            <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+          </button>
           <button id="open-bot" class="entry" type="button" data-open="bot">
             <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
             <span class="entry-text">
@@ -276,6 +285,121 @@
             <span id="policy-state" class="badge">—</span>
             <button id="policy-discard" class="quiet" type="button" hidden>放弃修改</button>
             <button id="policy-save" class="primary" type="button" disabled>保存策略</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-filters" class="view" aria-labelledby="filters-title" hidden>
+        <div class="view-head">
+          <button class="back" type="button" data-back aria-label="返回规则"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>规则</button>
+          <h2 id="filters-title" tabindex="-1">免打扰与过滤</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="filters-help" aria-label="免打扰与过滤帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="filters-help" class="help" role="group" aria-label="免打扰与过滤帮助" hidden>
+          <p>这些规则默认全部关闭，只会减少通知，不改动通知类型、发送策略和 Orca Bot 设置。测试通知不受影响。</p>
+          <h3>免打扰</h3>
+          <p>期间产生或等到期间才满足条件的通知会跳过，结束后不补发。需要处理的提醒也会跳过，任务可能一直等你。</p>
+          <h3>名称与 ID</h3>
+          <p>工作区按 Orca 中的完整名称或 ID 匹配，区分大小写。改名后需更新规则，同名工作区会一起匹配，需要区分时请用 ID。</p>
+          <p>Agent 按 Orca 给出的名称匹配，例如 claude、codex，不分大小写。</p>
+          <h3>查不到名称时</h3>
+          <p>任务事件自带工作区 ID，名称和 Agent 需向 Orca 查询，会话已关闭时可能查不到。此时“只通知”不发送，“不通知”照常发送。用 ID 填写工作区可避免查不到名称。</p>
+          <p>名称和 ID 保存在本机的插件设置中，诊断信息只记录原因，不含名称。</p>
+        </div>
+        <p id="filters-damaged" class="notice" hidden>已保存的规则无法读取，为避免误发，通知已暂停。请核对下方设置并保存，保存后恢复。</p>
+        <p id="filters-unsupported" class="notice" hidden>当前插件版本不支持这些规则，请更新 Notify Bridge。</p>
+
+        <div class="card">
+          <label class="field-label first" for="filters-preset">规则预设</label>
+          <select id="filters-preset" aria-describedby="filters-preset-hint" disabled>
+            <option value="all">不额外限制（默认）</option>
+            <option value="attention">仅需要处理</option>
+            <option value="problems">仅执行失败和需要处理</option>
+          </select>
+          <p id="filters-preset-hint" class="muted">在已开启的通知类型中再收窄，不会改动那些开关。</p>
+        </div>
+
+        <div class="card">
+          <label class="row lead"><span>定时免打扰</span><input id="quiet-enabled" class="switch" type="checkbox" role="switch" aria-describedby="quiet-hint" disabled></label>
+          <div id="quiet-fields" hidden>
+            <div class="pair">
+              <div>
+                <label class="field-label" for="quiet-start">开始</label>
+                <input id="quiet-start" type="time" aria-describedby="quiet-hint filters-result" disabled>
+              </div>
+              <div>
+                <label class="field-label" for="quiet-end">结束</label>
+                <input id="quiet-end" type="time" aria-describedby="quiet-hint filters-result" disabled>
+              </div>
+            </div>
+            <div class="days" role="group" aria-label="免打扰日">
+              <label class="check"><input id="quiet-day-1" type="checkbox" disabled><span>周一</span></label>
+              <label class="check"><input id="quiet-day-2" type="checkbox" disabled><span>周二</span></label>
+              <label class="check"><input id="quiet-day-3" type="checkbox" disabled><span>周三</span></label>
+              <label class="check"><input id="quiet-day-4" type="checkbox" disabled><span>周四</span></label>
+              <label class="check"><input id="quiet-day-5" type="checkbox" disabled><span>周五</span></label>
+              <label class="check"><input id="quiet-day-6" type="checkbox" disabled><span>周六</span></label>
+              <label class="check"><input id="quiet-day-0" type="checkbox" disabled><span>周日</span></label>
+            </div>
+          </div>
+          <p id="quiet-hint" class="muted spaced"></p>
+        </div>
+
+        <div class="card">
+          <label class="field-label first" for="workspaces-mode">工作区</label>
+          <select id="workspaces-mode" aria-describedby="workspaces-hint" disabled>
+            <option value="off">全部工作区（默认）</option>
+            <option value="include">只通知以下工作区</option>
+            <option value="exclude">不通知以下工作区</option>
+          </select>
+          <div id="workspaces-fields" hidden>
+            <label class="field-label" for="workspaces-items">工作区名称或 ID，每行一个</label>
+            <textarea id="workspaces-items" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="workspaces-hint filters-result" disabled></textarea>
+            <button id="workspaces-load" class="spaced" type="button" disabled>从 Orca 选择</button>
+            <div id="workspaces-picker" class="preview-bar" hidden>
+              <select id="workspaces-options" aria-label="Orca 中的工作区" disabled></select>
+              <button id="workspaces-add" type="button" disabled>添加</button>
+            </div>
+            <p id="workspaces-result" class="status" role="status"></p>
+          </div>
+          <p id="workspaces-hint" class="muted spaced"></p>
+        </div>
+
+        <div class="card">
+          <label class="field-label first" for="agents-mode">Agent</label>
+          <select id="agents-mode" aria-describedby="agents-hint" disabled>
+            <option value="off">全部 Agent（默认）</option>
+            <option value="include">只通知以下 Agent</option>
+            <option value="exclude">不通知以下 Agent</option>
+          </select>
+          <div id="agents-fields" hidden>
+            <label class="field-label" for="agents-items">Agent 名称，每行一个</label>
+            <textarea id="agents-items" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="agents-hint filters-result" disabled></textarea>
+            <div class="preview-bar">
+              <select id="agents-options" aria-label="常用 Agent" disabled>
+                <option value="claude">Claude</option>
+                <option value="codex">Codex</option>
+                <option value="gemini">Gemini</option>
+                <option value="opencode">OpenCode</option>
+                <option value="hermes">Hermes</option>
+                <option value="cursor">Cursor</option>
+                <option value="copilot">Copilot</option>
+                <option value="kimi">Kimi</option>
+              </select>
+              <button id="agents-add" type="button" disabled>添加</button>
+            </div>
+            <p id="agents-result" class="status" role="status"></p>
+          </div>
+          <p id="agents-hint" class="muted spaced"></p>
+        </div>
+
+        <div class="savebar" role="group" aria-label="保存免打扰与过滤">
+          <p id="filters-stale-note" class="notice" hidden>已保存的规则已在别处更改。草稿仍保留；为避免覆盖，该草稿不能直接保存，请放弃后重新编辑。</p>
+          <p id="filters-result" class="status" role="status" tabindex="-1"></p>
+          <div class="savebar-row">
+            <span id="filters-state" class="badge">—</span>
+            <button id="filters-discard" class="quiet" type="button" hidden>放弃修改</button>
+            <button id="filters-save" class="primary" type="button" disabled>保存规则</button>
           </div>
         </div>
       </section>

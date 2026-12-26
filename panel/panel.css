@@ -463,7 +463,9 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 
 .field-head .muted { font-variant-numeric: tabular-nums; }
 
-input[type="password"], input[type="text"], input[type="number"], select, textarea {
+.days { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
+
+input[type="password"], input[type="text"], input[type="number"], input[type="time"], select, textarea {
   display: block;
   width: 100%;
   min-width: 0;

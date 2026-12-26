@@ -16,6 +16,10 @@ import {
 } from './policy.mjs';
 import { createJournal, createPreferences } from './preferences.mjs';
 import { readPrompt as defaultReadPrompt, readReply as defaultReadReply } from './reply-source.mjs';
+import {
+  DEFAULT_RULES, RULE_REASONS, factsBlock, isRuleItem, needsFacts, requireRules, restoreRules, ruleBlock,
+  ruleFacts, sameRules,
+} from './rules.mjs';
 import { normalizeTarget, sendCard } from './transport.mjs';
 import { loadSalt, sessionContext } from './session.mjs';
 import { DEFAULT_STYLE, STYLES, normalizeStyle } from './style.mjs';
@@ -26,6 +30,7 @@ const TARGET_KEY = 'target';
 const STYLE_KEY = 'style';
 const POLICY_KEY = 'policy';
 const CONTENT_KEY = 'content';
+const RULES_KEY = 'rules';
 const BOT_WORKERS_KEY = 'muteBotWorkers';
 const BOT_REPLIES_KEY = 'muteBotReplies';
 const BOT_ATTENTION_KEY = 'muteBotAttention';
@@ -36,6 +41,9 @@ const DEFAULT_BOT = Object.freeze({
 const MAX_CLAIMED_ROUNDS = 5000;
 /** 读取回复的兜底时限，超时按无回复发送，不让通知一直卡住。 */
 const REPLY_TIMEOUT_MS = 10_000;
+/** 面板读取可选工作区的时限和数量上限。 */
+const OPTIONS_TIMEOUT_MS = 5000;
+const MAX_OPTIONS = 200;
 
 const DEFAULT_CONFIG = Object.freeze({
   enabled: false,
@@ -113,6 +121,8 @@ export function createWorker(orca, {
   let style = DEFAULT_STYLE;
   let policy = { ...DEFAULT_POLICY };
   let content = { ...DEFAULT_CONTENT, enabled: false };
+  let rules = DEFAULT_RULES;
+  let rulesDamaged = false; // 已保存的规则读不出来，重新保存前不发送
   let bot = { ...DEFAULT_BOT };
   let botConfigured = false; // 任一项静音曾保存过 true 或 false，只用于首次提示
   let monitor = null; // 仅启用、有目标且策略需要检测时存在
@@ -171,6 +181,7 @@ export function createWorker(orca, {
         host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
       policy: { ...policy }, content: { ...content }, ...bot, control: control.snapshot(),
+      rules: { ...structuredClone(rules), ...(rulesDamaged && { damaged: true }) },
     };
   }
 
@@ -361,12 +372,32 @@ export function createWorker(orca, {
     return kind === 'success' && bot.muteBotReplies ? '已静音核心 Bot 回复' : '';
   }
 
+  /** 当前规则不允许此类型或此刻发送的原因，允许时为空。 */
+  const ruleReason = (kind) => (rulesDamaged ? 'rules-unreadable' : ruleBlock(rules, kind, now()));
+
   async function deliver(job, { kind, seconds, sessionId }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
 
     const destination = target;
     if (!destination) return;
+
+    // 每次异步等待之后都重新判断规则。规则被修改时任务已取消，不会混用新旧规则。
+    let facts = ruleFacts(payload);
+    const blocked = () => {
+      const code = ruleReason(kind) || factsBlock(rules, facts);
+      if (code) drop(job, RULE_REASONS[code], code);
+      return Boolean(code);
+    };
+    // 只查名称和 Agent，不查标题。会话可能很快关闭，因此收到事件就查一次。
+    const refreshFacts = async () => {
+      facts = ruleFacts(payload,
+        await sessionContext(orca.host, { ...payload, sessionId }, false, salt, signal), facts);
+    };
+    if (job.filtered) {
+      await refreshFacts();
+      if (signal.aborted || blocked()) return;
+    }
 
     // 收到事件就查归属，不等不活跃时长：Worker 的窗格可能很快关闭。确认后不再读标题或回复。
     let note = '';
@@ -387,7 +418,10 @@ export function createWorker(orca, {
     // 标题可沿用本轮已知的会话 ID；读取内容只认事件自带的 ID，不用旧值补证。
     let context = null;
     let extra = {};
+    // 等待过不活跃时长或归属查询后，名称可能已变，读取内容前再查一次。
+    let stale = job.filtered && (job.limit !== null || job.screened);
     for (;;) {
+      if (blocked()) return;
       // 采样可能恰好跨过阈值。关闭补发时，扣除事件到采样之间的时间。
       if (job.limit !== null && !policy.waitForIdle && latest && latest.at > job.at
         && latest.idleMs - (latest.at - job.at) < job.limit) {
@@ -398,11 +432,15 @@ export function createWorker(orca, {
         await new Promise((resolve) => { job.wake = resolve; });
       } else if (context) {
         break;
+      } else if (stale) {
+        await refreshFacts();
+        stale = false;
       } else {
         [context, extra] = await Promise.all([
           sessionContext(orca.host, { ...payload, sessionId }, style.showTitle, salt, signal),
           fetchContent(kind, payload, signal),
         ]);
+        facts = ruleFacts(payload, context, facts);
       }
       if (signal.aborted) return;
     }
@@ -481,6 +519,11 @@ export function createWorker(orca, {
       records.add(now(), output.kind, 'duplicate');
       return;
     }
+    const ruled = ruleReason(output.kind);
+    if (ruled) {
+      records.add(now(), output.kind, ruled); // 与静音相同，结束后不补发
+      return;
+    }
 
     const session = JSON.stringify([
       payload.workspaceId ?? payload.workspaceListId ?? null, payload.paneKey, output.sessionId,
@@ -491,10 +534,11 @@ export function createWorker(orca, {
     const limit = idleLimit(policy);
     const timeout = limit === null ? Infinity : (policy.waitForIdle ? limit : 0) + GRACE_MS;
     const screened = needsBotCheck(output.kind);
+    const filtered = needsFacts(rules);
     const job = {
-      round: output.id, session, kind: output.kind, at, limit, screened,
+      round: output.id, session, kind: output.kind, at, limit, screened, filtered,
       // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
-      keep: screened && limit === null && output.kind !== 'attention',
+      keep: (screened || filtered) && limit === null && output.kind !== 'attention',
       deadline: at + timeout,
       sending: false, recorded: false, controller: new AbortController(), timer: undefined, wake: null,
     };
@@ -749,6 +793,57 @@ export function createWorker(orca, {
     return { ok: true, snapshot: snapshot() };
   }
 
+  /** 供面板选择的工作区，只在用户点击时读取，不保存。 */
+  async function ruleOptions() {
+    let timer;
+    try {
+      const timeout = new Promise((resolve, reject) => {
+        timer = timers.setTimeout(() => reject(new Error('timeout')), OPTIONS_TIMEOUT_MS);
+        timer?.unref?.();
+      });
+      const { workspaces } = await Promise.race([orca.host.call('workspace.list', {}), timeout]);
+      return {
+        ok: true,
+        workspaces: workspaces.filter((row) => isRuleItem(row?.id) && isRuleItem(row.name))
+          .slice(0, MAX_OPTIONS).map(({ id, name }) => ({ id, name: name.trim() })),
+      };
+    } catch {
+      return { ok: false, error: '暂时无法读取工作区，可手动填写名称或 ID' };
+    } finally {
+      timers.clearTimeout(timer);
+    }
+  }
+
+  /** 独立保存通知规则，写入成功后才生效，不改动开关、分类和策略。 */
+  async function saveRules(params) {
+    if (params?.action === 'options') return ruleOptions();
+    if (stopped() || editing) return { ok: false, error: '请稍后重试' };
+    if (params?.baseRules && !sameRules(params.baseRules, rules)) {
+      return { ok: false, error: '规则已在别处更改，请放弃旧草稿后重新编辑。', snapshot: snapshot() };
+    }
+    let next;
+    try {
+      next = requireRules(params?.rules);
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+    editing++;
+    cancelJobs();
+    try {
+      await orca.storage.set(RULES_KEY, next);
+    } catch {
+      return { ok: false, error: '保存通知规则失败' };
+    } finally {
+      editing--;
+    }
+    if (stopped()) return { ok: false, error: '插件已停止' };
+    rules = next;
+    if (rulesDamaged) last = '通知规则已重新保存，恢复发送';
+    rulesDamaged = false;
+    postSnapshot();
+    return { ok: true, snapshot: snapshot() };
+  }
+
   /**
    * 独立保存一项 Bot 专属静音，写入成功后才生效，不改动其他设置。
    * 仅当面板以 firstTip 请求且这是首次开启时，返回值才带 firstTip。
@@ -822,6 +917,13 @@ export function createWorker(orca, {
       last = '推送策略读取失败，已暂停发送，请重新选择';
     }
     try {
+      rules = restoreRules(await orca.storage.get(RULES_KEY));
+    } catch {
+      // 用户可能设过免打扰或排除，读不到时不能擅自发送。
+      rulesDamaged = true;
+      last = '通知规则读取失败，已暂停发送，请在规则页重新保存';
+    }
+    try {
       config = restoreConfig(await settings.get(CONFIG_KEY));
     } catch {
       last = '读取设置失败';
@@ -870,6 +972,7 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.configure', configureOrReport));
       disposables.push(orca.panels.handle('notify.policy', savePolicy));
       disposables.push(orca.panels.handle('notify.content', saveContent));
+      disposables.push(orca.panels.handle('notify.rules', saveRules));
       disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
       disposables.push(orca.panels.handle('notify.bot', saveBot));
       disposables.push(orca.panels.handle('notify.preferences', async (params) => {
