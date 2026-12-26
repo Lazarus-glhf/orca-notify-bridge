@@ -122,6 +122,7 @@
             <div><dt>待发通知</dt><dd id="diag-pending" class="num">—</dd></div>
             <div><dt>活动监测</dt><dd id="diag-monitor">—</dd></div>
           </dl>
+          <p id="diag-monitor-help" class="notice" hidden>无法确认是否无人操作，期间不会发送。若持续出现，可在“规则 → 发送策略”改为“永远发送”。</p>
           <p id="diag-status" class="status" role="status"></p>
           <div class="actions">
             <button id="diag-copy" type="button" aria-describedby="diag-privacy" disabled>复制诊断信息</button>
@@ -201,11 +202,12 @@
         </div>
         <div id="policy-help" class="help" role="group" aria-label="发送策略帮助" hidden>
           <p>总开关、通知类型和临时静音始终有效，任何策略都不会绕过它们。</p>
-          <p>两种不活跃策略仅支持 Windows 桌面版，各自记住时长。“永远发送”不限平台。</p>
+          <p>两种不活跃策略支持 Windows、macOS 和 Linux X11，各自记住时长。GNOME Wayland 只支持操作系统不活跃，其他 Wayland 会话均不支持。“永远发送”不限平台。</p>
+          <p>Linux 上，GNOME 需要 <code>gdbus</code>，其他 X11 桌面需要 <code>xprintidle</code>，Orca 不活跃还需要 <code>xprop</code>。插件只使用 <code>/usr/bin</code> 中已有的工具，不会自动安装。无法确认时不发送。</p>
           <p>更改设置、关闭或重启插件会清空待发通知。切换策略后不补发之前跳过的通知。</p>
         </div>
         <div id="platform-note" class="notice" role="group" aria-label="平台提示" hidden>
-          <p>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”，保存后生效。</p>
+          <p id="platform-text"></p>
           <button id="policy-always" class="spaced" type="button" disabled>改为永远发送</button>
         </div>
         <div class="card rows">
@@ -704,7 +706,7 @@
             <li id="review-bot"></li>
           </ul>
           <p id="review-draft" class="notice" hidden>“消息”页有未保存的修改，以上按已保存的设置列出。</p>
-          <p id="review-platform" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送。</p>
+          <p id="review-platform" class="notice" hidden></p>
           <div class="actions">
             <button type="button" data-go="message" data-view="style" data-focus="style-show-title">调整标题</button>
             <button type="button" data-go="message" data-view="content" data-focus="content-enabled">调整回复</button>

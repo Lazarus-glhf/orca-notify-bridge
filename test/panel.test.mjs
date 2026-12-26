@@ -147,6 +147,17 @@ test('外发核对和平台提示默认隐藏，核对位于保存目标之前�
   assert.ok(service < review && review < html.indexOf('id="save"'));
 });
 
+test('面板为全部检测支持代码提供文字，帮助说明各平台范围和所需工具', async () => {
+  const source = await readFile(new URL('../src/desktop-idle.mjs', import.meta.url), 'utf8');
+  const listed = /只返回固定代码：\s*\* ([a-z| ]+)。/.exec(source)[1].split(' | ');
+  const table = /const IDLE_PROBLEMS = \{([\s\S]*?)\n {2}\};/.exec(js)[1];
+  assert.deepEqual(all(table, /^ {4}([a-z]+): "/gm).sort(),
+    [...listed.filter((code) => code !== 'ok'), 'legacy'].sort());
+  const body = help('policy-help');
+  assert.match(body, /Windows、macOS 和 Linux X11[^<]*GNOME Wayland 只支持操作系统不活跃[^<]*“永远发送”不限平台/);
+  assert.match(body, /gdbus[\s\S]*xprintidle[\s\S]*xprop[\s\S]*不会自动安装[^<]*无法确认时不发送/);
+});
+
 test('常驻说明保持简短，详细规则在帮助中，快捷命令教程默认收起', () => {
   assert.match(html, /id="style-show-title-help"[^>]*>标题可能包含首条消息的片段。</);
   assert.match(html, /id="style-keyword-help"[^>]*>有关键词校验时请保留。请勿填写密钥。</);

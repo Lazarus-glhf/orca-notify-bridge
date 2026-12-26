@@ -99,6 +99,7 @@ async function openPanel({
   omitTarget = [], // 同上，去掉 target 中的字段
   fetch = async () => { throw new Error('测试不应联网'); }, // 只能传入假实现
   style, noTimeZone = false, // 模拟不支持选择时间标准的旧 worker
+  idle, // 检测支持代码，不随运行测试的电脑变化；省略时模拟没有此字段的旧 worker
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -155,7 +156,7 @@ async function openPanel({
       ...Object.fromEntries(Object.entries(next).filter(([key]) => !omit.includes(key))),
       target: Object.fromEntries(Object.entries(next.target).filter(([key]) => !omitTarget.includes(key))),
       ...(noTimeZone && { content: { ...next.content, timeZone: undefined } }),
-      platform, ...(control && { control: state }) });
+      platform, idle, ...(control && { control: state }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
   };
@@ -2021,6 +2022,24 @@ panelTest('非 Windows 可选择改为永远发送，保存前不改变策略，
   assert.equal(await p.$('#platform-note').isVisible(), false);
   assert.deepEqual((await p.snapshot()).policy, { ...POLICY, mode: 'always', waitForIdle: true });
 });
+
+for (const [name, options, pattern] of [
+  ['macOS 可用', { platform: 'darwin', idle: { orca: 'ok', system: 'ok' } }, null],
+  ['GNOME Wayland 的 Orca 策略', { platform: 'linux', idle: { orca: 'wayland', system: 'ok' } },
+    /Wayland 会话无法可靠检测.*操作系统不活跃时发送.*永远发送/],
+  ['缺少工具', { platform: 'linux', idle: { orca: 'tool', system: 'tool' } }, /缺少检测所需.*可改用“永远发送”/],
+  ['未知代码', { platform: 'linux', idle: { orca: 'secret-code' } }, /不支持不活跃检测.*可改用“永远发送”/],
+]) {
+  panelTest(`平台提示反映实际支持范围：${name}`, options, async (p) => {
+    await p.ready();
+    await p.open('policy');
+    assert.equal(await p.$('#platform-note').isVisible(), pattern !== null);
+    if (pattern) assert.match(await p.text('#platform-text'), pattern);
+    assert.equal(/不会发送/.test(await p.text('#overview-reason')), pattern !== null);
+    assert.equal(/不会发送/.test(await p.text('#policy-hint')), pattern !== null);
+    assert.doesNotMatch(await p.text('#panel'), /secret-code/);
+  });
+}
 
 panelTest('Windows 上不显示平台提示', {}, async (p) => {
   await p.ready();
