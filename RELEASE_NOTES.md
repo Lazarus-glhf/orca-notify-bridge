@@ -1,10 +1,10 @@
 # Orca Notify Bridge 0.14.0 预览版（preview.1）
 
-> 这是供测试的预览版，不是正式版，计划仅以 GitHub 预发布 `v0.14.0-preview.1` 提供。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。新增功能尚未实机验证。
+> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.1`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
 
 Orca Notify Bridge 将 Orca 的 Agent 任务通知发送到你配置的一个 HTTPS 服务，支持 Apprise、飞书卡片、Discord、Slack、企业微信群机器人和自定义 JSON。
 
-*Preview build for testing, not a stable release. New features have not been verified on real devices. The interface defaults to Simplified Chinese and can be switched to English at the bottom of the Overview page. See the [English quick start](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md#quick-start).*
+*GitHub preview build for testing. New features are awaiting verification on real devices. The interface defaults to Simplified Chinese and can be switched to English at the bottom of the Overview page. See the [English quick start](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md#quick-start).*
 
 ## 下载
 
@@ -34,6 +34,8 @@ Orca Notify Bridge 将 Orca 的 Agent 任务通知发送到你配置的一个 HT
 2. 在 Notify Bridge 侧栏的「服务」页选择格式，填写地址和需要的请求头，核对外发内容后点击「保存目标」。
 3. 点击「发送测试通知」，在手机等接收端确认收到。
 4. 打开顶部的总开关。默认在 Orca 连续 3 分钟不活跃后发送。想立即收到通知，可在「规则 → 发送策略」选择「永远发送」并保存。
+
+请按手边已有的平台和通知渠道选测，无需全部具备。测试通知使用模拟内容，反馈时无需提供服务地址或密钥。
 
 详细说明见 [README](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md)，测试项目见[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md#预览版验收清单)，控制工具的校验和安装方法见[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/cli/README.md)。
 

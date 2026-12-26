@@ -1,12 +1,12 @@
 # Orca Notify Bridge 0.14.0 预览版（preview.1）
 
-> 这是供测试的 0.14.0 预览版 preview.1，不是正式版，新增功能尚未实机验证。GitHub 上只计划以预发布 `v0.14.0-preview.1` 提供，创建后本文的下载链接才可用。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
+> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.1`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
 
 Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向你配置的一个 HTTPS 服务发送 JSON，由服务端转发到手机等渠道。默认在连续 3 分钟没有操作 Orca 后才发送。
 
 需要 Orca 1.4.277 或更新版本，完整功能仅支持 Windows，macOS 和 Linux 的支持范围见[授权与已知限制](#授权与已知限制)。普通通知不需要独立的 `orca-notify` 控制工具，也无需安装 npm 依赖。
 
-[English quick start](#quick-start) · [预发布页（计划）](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.1) · [验收清单](#预览版验收清单)
+[English quick start](#quick-start) · [GitHub 预发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.1) · [验收清单](#预览版验收清单)
 
 | 下载 | 用途 |
 | --- | --- |
@@ -30,7 +30,7 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 
 Orca Notify Bridge sends Orca agent task notifications to one HTTPS service that you configure.
 
-**Preview** This is 0.14.0 preview.1, a test build and not a stable release. Its new features have not been verified on real devices. It is planned only as the GitHub pre-release `v0.14.0-preview.1`, and the download links work once that pre-release exists. The manifest and file names show `0.14.0` because they only accept `X.Y.Z`.
+**Preview** This is a GitHub preview build for testing, under the pre-release tag `v0.14.0-preview.1`. Its new features are awaiting verification on real devices. The manifest and file names show `0.14.0` because they only accept `X.Y.Z`.
 
 **Requirements** Orca 1.4.277 or later, and an HTTPS service that can receive notifications, such as an existing Apprise endpoint or a Discord, Slack or WeCom group bot webhook. The plugin does not provide a push service. Full functionality requires Windows.
 
@@ -446,17 +446,21 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 ## 预览版验收清单
 
-以下项目均待实机验证。请记录系统、Orca 版本和所用服务，勿公开地址、密钥或通知内容。
+以下项目均待实机验收。请按手边已有的平台和通知渠道选测，无需全部具备，未测的项目留空即可。
 
-- [ ] 从 ZIP 安装并启用，诊断信息中的版本为 `0.14.0`，升级前的设置保持不变。
+「发送测试通知」使用模拟内容。服务地址和密钥由你在自己的侧栏中填写，反馈时无需提供。请记录系统、Orca 版本和所用服务，勿公开地址、密钥或通知内容。
+
+- [ ] 从 ZIP 安装并启用，诊断信息中的版本为 `0.14.0`。
+- [ ] 新建配置并保存，重启 Orca 后设置仍然保留。
 - [ ] 语言默认为中文，切换 English 后面板和内置通知随之改变，用户原文和自定义模板不变，重启后仍为所选语言。
-- [ ] 向 Discord、Slack 和企业微信各发送一条测试通知并在接收端确认，填错地址时提示具体原因。
-- [ ] 飞书或企业微信官方机器人拒绝消息时，显示「业务失败」而不是「已发送」。
+- [ ] 从 Discord、Slack 和企业微信中选择手边已有的渠道，发送测试通知并在接收端确认，填错地址时提示具体原因。
+- [ ] 有飞书、Lark 或企业微信官方机器人时，机器人拒绝消息后显示「业务失败」。
 - [ ] 跨午夜的免打扰时段内不发送，结束后恢复且不补发。
 - [ ] 三种规则预设，以及工作区和 Agent 的「只通知」「不通知」均按预期生效。
-- [ ] Windows、macOS、Linux X11 上的两种不活跃策略按时发送，恢复操作后取消。
-- [ ] GNOME Wayland 上「操作系统不活跃时发送」可用。不支持的环境或缺少工具时说明原因，且不发送。
+- [ ] 在手边的 Windows、macOS 或 Linux X11 设备上，两种不活跃策略按时发送，恢复操作后取消。
+- [ ] 有 GNOME Wayland 环境时，「操作系统不活跃时发送」可用。
+- [ ] 遇到不支持的环境或缺少工具时，侧栏说明原因，且不发送。
 - [ ] 发送失败后可在 5 分钟内确认重发，过期、更改设置或重启插件后不能重发。
 - [ ] 自动重试默认关闭，未确认时不能开启。暂时失败时只重试一次，两次幂等键相同，更换服务后关闭。
 - [ ] 偏好导出不含上文列出的排除项，导入前显示差异，导入后总开关和服务不变。
-- [ ] 回归 Windows 原有功能，包括回复读取、Orca Bot 静音、临时静音和本机控制。
+- [ ] 有 Windows 设备时，回归原有功能，包括回复读取、Orca Bot 静音、临时静音和本机控制。

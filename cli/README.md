@@ -4,7 +4,7 @@
 
 当前版本为 0.9.0，仅支持 Windows x64。工具本身没有随 Orca Notify Bridge 0.14.0 预览版 preview.1 更新。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip)。该链接指向计划中的 GitHub 预发布 `v0.14.0-preview.1`，预发布创建后才能下载。
+下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip)。该链接对应 GitHub 预发布 `v0.14.0-preview.1`。
 
 ## 工具包内容
 
