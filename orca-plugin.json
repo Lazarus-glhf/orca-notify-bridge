@@ -6,6 +6,27 @@
   "version": "0.14.0",
   "license": "MIT",
   "description": "预览版 preview.1。按所选策略向一个 HTTPS 服务发送任务通知，支持 Apprise、飞书卡片、Discord、Slack、企业微信和自定义 JSON。可选读取助手回复、待回答的问题和授权标题，可选静音 Orca Bot 通知。完整功能需要 Windows。无需安装 orca-notify 控制工具即可投递。",
+  "cover": {
+    "path": "images/cover.png",
+    "alt": "Notify Bridge 封面，右侧是插件生成的三条模拟通知，分别为需要处理、已完成和执行失败"
+  },
+  "screenshots": [
+    {
+      "path": "images/overview.png",
+      "alt": "浅色主题下的概览页和消息页，显示发送条件、通知类型、消息示例和草稿预览",
+      "caption": "在概览查看发送条件和最近结果，在消息页预览通知内容。图中为模拟数据。"
+    },
+    {
+      "path": "images/rules.png",
+      "alt": "深色主题下的规则页和免打扰与过滤页，显示通知类型开关和 22:00 至次日 08:00 的免打扰设置",
+      "caption": "按类型开关通知，设置定时免打扰、工作区过滤和 Agent 过滤。图中为模拟数据。"
+    },
+    {
+      "path": "images/services.png",
+      "alt": "浅色主题下的服务页，左侧是保存前的外发内容核对，右侧是请求体预览、测试通知和自动重试",
+      "caption": "保存服务前核对外发内容，保存后可预览请求体并发送测试通知。图中为模拟数据。"
+    }
+  ],
   "engines": { "orca": ">=1.4.277" },
   "execution": "trusted-worker",
   "pluginApi": 1,

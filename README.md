@@ -13,6 +13,16 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 | [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
 | [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知 |
 
+## 界面预览
+
+![Notify Bridge 封面和三条模拟通知](images/cover.png)
+
+| 概览与消息 | 规则与免打扰 | 消息服务 |
+| --- | --- | --- |
+| [![概览页和消息预览](images/overview.png)](images/overview.png) | [![规则页和免打扰设置](images/rules.png)](images/rules.png) | [![服务配置、请求体预览和测试通知](images/services.png)](images/services.png) |
+
+图片取自真实的插件面板，其中的设置、任务和通知均为模拟数据，不代表实机验收结果。生成方法见[重新生成展示图片](#重新生成展示图片)。
+
 ## 快速上手
 
 开始前，请准备一个可接收通知的 HTTPS 服务，例如已有的 Apprise 接口，或 Discord、Slack、企业微信群机器人的 Webhook。插件不提供推送服务。
@@ -432,6 +442,8 @@ npm run release:build -- --ref HEAD --version 0.14.0 --base 46052dc \
 
 相同的 Git 树和 exe 会生成逐字节相同的结果。
 
+插件包只收录清单中 `cover` 和 `screenshots` 声明的 `images/*.png`。缺少声明的图片、`images/` 中有其他文件，或图片的格式、尺寸、体积不符时，校验不通过。
+
 ## 面板回归测试
 
 `npm test` 无需外部依赖，未设置下面两个环境变量时跳过浏览器用例。修改 `panel/` 后，可用已有的 playwright-core 和 Chromium 系浏览器运行交互测试，全程不联网。
@@ -443,6 +455,17 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 ```
 
 自动化测试使用虚构数据和模拟的系统工具，不能代替下面的实机验收。
+
+## 重新生成展示图片
+
+修改面板后，可用已有的 playwright-core 和 Chrome 重新生成封面与三张截图。需要安装中文字体和彩色 emoji 字体，推荐 Noto Sans CJK SC 和 Noto Color Emoji。
+
+```bash
+PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome \
+  node scripts/render_gallery.mjs
+```
+
+脚本打开真实的 `panel/index.html`，使用固定时间、内存中的模拟设置和保留域名 `notify.example.test`，不联网，也不发送通知。页面报错、内容缺失或图片超出限制时停止，不写入图片。同一台电脑上结果稳定，更换 Chrome 或字体版本后，文字边缘可能略有差异。
 
 ## 预览版验收清单
 

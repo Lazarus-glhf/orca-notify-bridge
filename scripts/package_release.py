@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,6 +37,16 @@ PLUGIN_DOCS = ('LICENSE', 'README.md', 'cli/README.md', 'orca-plugin.json', 'pac
 PLUGIN_DIRS = {'src/': ('.mjs',), 'panel/': ('.html', '.css', '.js', '.svg')}
 REQUIRED = PLUGIN_DOCS + ('cli/main.go',) + tuple(f'bin/{name}' for name in CLI_LICENSES)
 BINARY_SUFFIXES = ('.exe', '.dll', '.com', '.scr', '.msi', '.node', '.so', '.dylib', '.zip')
+
+# 展示图片是仓库中唯一允许的二进制文件，且必须由清单逐一声明。上限与 render_gallery.mjs 一致。
+IMAGE_DIR = 'images/'
+IMAGE_PATH = re.compile(r'images/[a-z0-9]+(?:-[a-z0-9]+)*\.png\Z')
+IMAGE_SIZE = (1600, 1000)
+MAX_SCREENSHOTS = 3
+MAX_COVER_BYTES = 1024 * 1024
+MAX_SCREENSHOT_BYTES = 1536 * 1024
+MAX_IMAGES_BYTES = 8 * 1024 * 1024
+PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 SAFE_PATH = re.compile(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\Z')
 VERSION = re.compile(r'\d+\.\d+\.\d+\Z')
@@ -86,13 +97,88 @@ def text(files, name):
     return files.get(name, b'').decode('utf-8', 'replace')
 
 
+def gallery(files):
+    """返回 ({清单声明的图片路径: 字节上限}, 问题列表)。没有声明图片也有效。"""
+    try:
+        plugin = json.loads(text(files, 'orca-plugin.json'))
+    except ValueError:
+        plugin = None
+    if not isinstance(plugin, dict):
+        return {}, []  # 清单格式错误由 load_json 报告
+    problems, entries = [], []
+    if 'cover' in plugin:
+        entries.append(('cover', plugin['cover'], ('path', 'alt'), MAX_COVER_BYTES))
+    screenshots = plugin.get('screenshots', [])
+    if not isinstance(screenshots, list) or len(screenshots) > MAX_SCREENSHOTS:
+        problems.append(f'screenshots 须为最多 {MAX_SCREENSHOTS} 项的列表')
+        screenshots = []
+    entries += [(f'screenshots[{index}]', item, ('path', 'alt', 'caption'), MAX_SCREENSHOT_BYTES)
+                for index, item in enumerate(screenshots)]
+    images = {}
+    for label, item, keys, limit in entries:
+        if (not isinstance(item, dict) or set(item) != set(keys)
+                or not all(isinstance(value, str) and value.strip() for value in item.values())):
+            problems.append(f'{label} 须只含非空文字 {"、".join(keys)}')
+        elif not IMAGE_PATH.match(item['path']):
+            problems.append(f'{label} 的图片路径无效：{item["path"]!r}')
+        elif item['path'] in images:
+            problems.append(f'重复声明的图片：{item["path"]}')
+        else:
+            images[item['path']] = limit
+    return images, problems
+
+
+def png_problem(data):
+    """检查 PNG 的结构、校验和与尺寸，有效时返回空字符串。"""
+    if not data.startswith(PNG_SIGNATURE):
+        return '不是 PNG'
+    start = position = len(PNG_SIGNATURE)
+    while position + 12 <= len(data):
+        length = int.from_bytes(data[position:position + 4], 'big')
+        end = position + 12 + length
+        if end > len(data):
+            break
+        kind, body = data[position + 4:position + 8], data[position + 8:end - 4]
+        if zlib.crc32(kind + body) != int.from_bytes(data[end - 4:end], 'big'):
+            return 'PNG 数据损坏'
+        if position == start:
+            if kind != b'IHDR' or length != 13:
+                return 'PNG 数据损坏'
+            size = tuple(int.from_bytes(body[at:at + 4], 'big') for at in (0, 4))
+            if size != IMAGE_SIZE:
+                return f'尺寸为 {size[0]}x{size[1]}，应为 {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}'
+        if kind == b'IEND':
+            return '' if end == len(data) else 'PNG 末尾有多余数据'
+        position = end
+    return 'PNG 数据不完整'
+
+
+def check_images(files, images):
+    problems = [f'{IMAGE_DIR} 中有未声明的文件：{name}' for name in sorted(files)
+                if name.startswith(IMAGE_DIR) and name not in images]
+    for name, limit in images.items():
+        if name not in files:
+            problems.append(f'缺少清单声明的图片：{name}')
+            continue
+        if len(files[name]) > limit:
+            problems.append(f'图片超过 {limit // 1024} KiB：{name}')
+        problem = png_problem(files[name])
+        if problem:
+            problems.append(f'图片无效：{name}，{problem}')
+    if sum(len(files.get(name, b'')) for name in images) > MAX_IMAGES_BYTES:
+        problems.append(f'图片总大小超过 {MAX_IMAGES_BYTES // 1024} KiB')
+    return problems
+
+
 def plugin_names(files):
-    return sorted(name for name in files if name in PLUGIN_DOCS
+    images, _ = gallery(files)
+    return sorted(name for name in files if name in PLUGIN_DOCS or name in images
                   or any(name.startswith(prefix) for prefix in PLUGIN_DIRS))
 
 
 def check_files(files):
-    problems = []
+    images, problems = gallery(files)
+    problems += check_images(files, images)
     folded = {}
     for name, data in sorted(files.items()):
         parts = name.split('/')
@@ -103,6 +189,8 @@ def check_files(files):
         if name.lower().endswith(BINARY_SUFFIXES):
             problems.append(f'仓库内不允许二进制或压缩文件：{name}')
             continue
+        if name in images:
+            continue  # 已由 check_images 按 PNG 检查
         try:
             data.decode('utf-8')
             is_text = b'\0' not in data
