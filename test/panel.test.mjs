@@ -137,6 +137,16 @@ test('帮助按钮默认收起，位于所属页头，且不被其他控件引�
   }
 });
 
+test('外发核对和平台提示默认隐藏，核对位于保存目标之前，不占用概览', () => {
+  const overview = html.slice(html.indexOf('id="page-overview"'), html.indexOf('id="page-rules"'));
+  assert.doesNotMatch(overview, /review-|外发/);
+  assert.match(html, /<div id="review"[^>]*aria-labelledby="review-title" hidden>/);
+  assert.match(html, /<div id="platform-note"[^>]* hidden>/);
+  const service = html.indexOf('id="page-service"');
+  const review = html.indexOf('id="review"');
+  assert.ok(service < review && review < html.indexOf('id="save"'));
+});
+
 test('常驻说明保持简短，详细规则在帮助中，快捷命令教程默认收起', () => {
   assert.match(html, /id="style-show-title-help"[^>]*>标题可能包含首条消息的片段。</);
   assert.match(html, /id="style-keyword-help"[^>]*>有关键词校验时请保留。请勿填写密钥。</);
@@ -164,9 +174,12 @@ test('服务页分开离线预览与联网测试，说明标签的路由作用�
   assert.match(js, /不代表手机已收到/);
 });
 
-test('面板说明使用电脑本地时间，并兼容缺少 control 的快照', () => {
-  assert.doesNotMatch(html, /北京时间/);
-  assert.match(html, /电脑本地时间/);
+test('消息时间默认标为北京时间，可选电脑本地时间，静音用电脑本地时间，并兼容缺少 control 的快照', () => {
+  assert.match(html, /<option value="beijing">北京时间（默认）<\/option>\s*<option value="local">电脑本地时间<\/option>/);
+  // 样式变量和 JSON 变量两处说明一致。
+  assert.equal(html.match(/<code>\{\{time\}\}<\/code> 北京时间</g).length, 2);
+  assert.equal(html.match(/<code>\{\{localTime\}\}<\/code> 电脑本地时间，含 UTC 偏移</g).length, 2);
+  assert.match(js, /（电脑本地时间）/);
   assert.match(js, /new Intl\.DateTimeFormat\(undefined/);
   assert.match(js, /value\?\.control === undefined/);
 });

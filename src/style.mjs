@@ -12,7 +12,7 @@ const STRING_VARS = [
   'workspace', 'agent', 'session', 'code', 'status', 'icon',
   'detail', 'time', 'event', 'type', 'color',
 ];
-const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'device']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'device', 'localTime']);
 
 const template = (title, ...lines) => Object.freeze({ title, body: lines.join('\n') });
 
@@ -86,7 +86,7 @@ function checkUnsafe(text) {
 
 // 单次从左到右替换，变量值不会被再次扫描。
 function substitute(source, valueOf) {
-  return source.replace(/\{\{(replyStatus|[a-z]+)\}\}|[{}]/g, (_, name) => {
+  return source.replace(/\{\{(replyStatus|localTime|[a-z]+)\}\}|[{}]/g, (_, name) => {
     if (name === undefined) fail('变量格式错误');
     if (!VAR_NAMES.has(name)) fail('未知变量');
     return valueOf(name);
@@ -147,7 +147,8 @@ function readVars(input, device) {
   } catch {
     fail('变量无效');
   }
-  for (const name of STRING_VARS) {
+  if (!values.has('localTime')) values.set('localTime', '');
+  for (const name of [...STRING_VARS, 'localTime']) {
     const value = values.get(name);
     if (typeof value !== 'string' || tooLong(value, MAX_VALUE) || CONTROL.test(value)) {
       fail('变量无效');
@@ -224,7 +225,8 @@ function builtIn(preset, v, content) {
   if (v.event === 'attention') details.push(v.detail);
   const elapsed = content.showDuration && (v.duration !== null ? `观察 ${v.duration} 秒`
     : v.event !== 'attention' && v.detail);
-  const time = content.showTime && `北京时间 ${v.time}`;
+  const time = content.showTime
+    && (content.timeZone === 'local' ? `电脑本地时间 ${v.localTime}` : `北京时间 ${v.time}`);
   const project = !same(workspace, subject) && workspace;
   const provider = !same(agent, subject) && !same(agent, workspace) && agent;
   const footer = join([project, provider, elapsed]);

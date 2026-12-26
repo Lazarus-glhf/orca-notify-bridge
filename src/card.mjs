@@ -48,12 +48,23 @@ function observation(seconds) {
     : '请回到 Orca 查看本轮记录';
 }
 
+const pad = (n) => String(n).padStart(2, '0');
+
+/** 电脑本地时间，附事件当时的 UTC 偏移，收件人在其他时区或跨夏令时也不会误读。 */
+function localTime(now) {
+  const date = new Date(now);
+  const offset = -date.getTimezoneOffset();
+  const minutes = Math.abs(offset) % 60;
+  const zone = `UTC${offset < 0 ? '-' : '+'}${Math.floor(Math.abs(offset) / 60)}${minutes ? `:${pad(minutes)}` : ''}`;
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())} ${zone}`;
+}
+
 function beijingTime(now) {
   const date = new Date(typeof now === 'number' ? now + BEIJING_OFFSET_MS : NaN);
   if (Number.isNaN(date.getTime())) {
     throw new TypeError('now 必须是有效的毫秒时间戳');
   }
-  const pad = (n) => String(n).padStart(2, '0');
   return `${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())} ` +
     `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
 }
@@ -96,7 +107,7 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
     else if (!fields.replyStatus && style.preset !== 'custom') [icon, type] = ['ℹ️', 'info'];
   }
   const vars = {
-    ...meta, ...fields, icon, type, workspace: name, time, duration,
+    ...meta, ...fields, icon, type, workspace: name, time, localTime: localTime(now), duration,
     session: (style.showTitle && safeTitle(session)) || provider || name,
     code: typeof code === 'string' && /^[A-F0-9]{4}$/.test(code) ? code : '----',
     agent: provider || 'Orca',

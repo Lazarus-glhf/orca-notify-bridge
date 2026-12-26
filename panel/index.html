@@ -204,7 +204,10 @@
           <p>两种不活跃策略仅支持 Windows 桌面版，各自记住时长。“永远发送”不限平台。</p>
           <p>更改设置、关闭或重启插件会清空待发通知。切换策略后不补发之前跳过的通知。</p>
         </div>
-        <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”。</p>
+        <div id="platform-note" class="notice" role="group" aria-label="平台提示" hidden>
+          <p>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”，保存后生效。</p>
+          <button id="policy-always" class="spaced" type="button" disabled>改为永远发送</button>
+        </div>
         <div class="card rows">
           <fieldset id="policy-mode" class="lines" aria-labelledby="policy-title" aria-describedby="policy-hint" disabled>
             <label class="option"><input type="radio" name="policy-mode" value="orca" checked><span>Orca 不活跃时发送<span class="muted">（默认）</span></span></label>
@@ -476,7 +479,11 @@
               <label class="row"><span>Agent</span><input id="content-agent" class="switch" type="checkbox" role="switch" disabled></label>
               <label class="row"><span>会话短码</span><input id="content-code" class="switch" type="checkbox" role="switch" disabled></label>
               <label class="row"><span>时长</span><input id="content-duration" class="switch" type="checkbox" role="switch" disabled></label>
-              <label class="row"><span>电脑本地时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
+              <label class="row"><span>时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
+              <label id="content-zone-field" class="row" hidden><span>时间标准</span><select id="content-zone" disabled>
+                <option value="beijing">北京时间（默认）</option>
+                <option value="local">电脑本地时间</option>
+              </select></label>
             </div>
           </details>
           <p id="content-fields-help" class="muted hints" hidden></p>
@@ -542,7 +549,8 @@
                 <li><code>{{icon}}</code> 状态图标</li>
                 <li><code>{{detail}}</code> 详情</li>
                 <li><code>{{duration}}</code> 时长</li>
-                <li><code>{{time}}</code> 时间</li>
+                <li><code>{{time}}</code> 北京时间</li>
+                <li><code>{{localTime}}</code> 电脑本地时间，含 UTC 偏移</li>
                 <li><code>{{event}}</code> 事件</li>
                 <li><code>{{type}}</code> 类型</li>
                 <li><code>{{color}}</code> 颜色</li>
@@ -664,7 +672,8 @@
               <li><code>{{type}}</code> 类型</li>
               <li><code>{{event}}</code> 事件</li>
               <li><code>{{duration}}</code> 时长</li>
-              <li><code>{{time}}</code> 时间</li>
+              <li><code>{{time}}</code> 北京时间</li>
+              <li><code>{{localTime}}</code> 电脑本地时间，含 UTC 偏移</li>
               <li><code>{{color}}</code> 颜色</li>
               <li><code>{{reply}}</code> 回复内容</li>
               <li><code>{{summary}}</code> 回复摘要</li>
@@ -679,6 +688,23 @@
         </div>
 
         <p id="stale-note" class="notice" hidden>已保存的目标已在别处更改。草稿仍保留，保存前请重新填写地址和请求头。</p>
+        <div id="review" class="help" role="group" aria-labelledby="review-title" hidden>
+          <h3 id="review-title">保存前请核对</h3>
+          <p id="review-target"></p>
+          <ul class="rules-list">
+            <li id="review-fields"></li>
+            <li id="review-session"></li>
+            <li id="review-reply"></li>
+            <li id="review-bot"></li>
+          </ul>
+          <p id="review-draft" class="notice" hidden>“消息”页有未保存的修改，以上按已保存的设置列出。</p>
+          <p id="review-platform" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送。</p>
+          <div class="actions">
+            <button type="button" data-go="message" data-view="style" data-focus="style-show-title">调整标题</button>
+            <button type="button" data-go="message" data-view="content" data-focus="content-enabled">调整回复</button>
+            <button id="review-policy" type="button" data-go="rules" data-view="policy" data-focus="policy-title" hidden>调整策略</button>
+          </div>
+        </div>
         <p id="draft-note" class="notice" hidden>保存后总开关会关闭，核对后请手动开启。</p>
         <div class="actions">
           <button id="save" class="primary" type="button" disabled>保存目标</button>

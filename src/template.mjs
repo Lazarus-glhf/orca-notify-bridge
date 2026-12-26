@@ -6,7 +6,7 @@ const MAX_DEPTH = 16;
 
 const STRING_VARS = ['title', 'body', 'type', 'workspace', 'event', 'time',
   'session', 'code', 'agent', 'status', 'detail', 'icon'];
-const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'color', 'device']);
+const VAR_NAMES = new Set([...STRING_VARS, ...REPLY_FIELDS, 'duration', 'color', 'device', 'localTime']);
 const COLORS = new Set(['green', 'red', 'orange', 'blue']);
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
@@ -46,7 +46,7 @@ function checkVars(input) {
   for (const name of STRING_VARS) {
     if (typeof vars.get(name) !== 'string') fail('变量无效');
   }
-  for (const name of [...REPLY_FIELDS, 'device']) {
+  for (const name of [...REPLY_FIELDS, 'device', 'localTime']) {
     if (!Object.hasOwn(input, name)) vars.set(name, '');
     if (typeof vars.get(name) !== 'string') fail('变量无效');
   }
@@ -63,7 +63,7 @@ function nextSignificant(text, index) {
 
 // 单次从左到右扫描:替换值只写入输出,不会被再次扫描。
 function substitute(template, vars) {
-  const variable = /\{\{(replyStatus|[a-z]+)\}\}/y;
+  const variable = /\{\{(replyStatus|localTime|[a-z]+)\}\}/y;
   const unicodeEscape = /\\u[0-9a-fA-F]{4}/y;
   let output = '';
   let insertedBytes = 0;

@@ -68,7 +68,7 @@ async function eventually(check, timeout = 4000) {
   }
 }
 
-function fakeOrca({ config, policy, content, target }) {
+function fakeOrca({ config, policy, content, target, style }) {
   const area = (map) => ({
     get: async (key) => map.get(key),
     set: async (key, value) => { map.set(key, structuredClone(value)); },
@@ -79,7 +79,7 @@ function fakeOrca({ config, policy, content, target }) {
     handlers.set(name, handler);
     return { dispose: () => handlers.delete(name) };
   };
-  const stored = Object.entries({ config, policy, content }).filter(([, value]) => value);
+  const stored = Object.entries({ config, policy, content, style }).filter(([, value]) => value);
   return {
     handlers,
     post: () => {},
@@ -98,11 +98,12 @@ async function openPanel({
   omit = [], // 从快照中去掉的字段，模拟旧 worker
   omitTarget = [], // 同上，去掉 target 中的字段
   fetch = async () => { throw new Error('测试不应联网'); }, // 只能传入假实现
+  style, noTimeZone = false, // 模拟不支持选择时间标准的旧 worker
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
 
-  const orca = fakeOrca({ config, policy, content, target });
+  const orca = fakeOrca({ config, policy, content, target, style });
   orca.panels.owner = orca;
   // 控制工具由用户在插件之外安装，测试用 setTool 模拟。
   let tool = control?.installed ? 'ready' : 'missing';
@@ -153,6 +154,7 @@ async function openPanel({
     const snapshot = ({ control: state, ...next }) => ({
       ...Object.fromEntries(Object.entries(next).filter(([key]) => !omit.includes(key))),
       target: Object.fromEntries(Object.entries(next.target).filter(([key]) => !omitTarget.includes(key))),
+      ...(noTimeZone && { content: { ...next.content, timeZone: undefined } }),
       platform, ...(control && { control: state }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
@@ -728,7 +730,7 @@ panelTest('Orca Bot 页显示全局的回复与字段摘要，点击直达并保
   await p.ready();
   await p.open('bot');
   assert.equal(await p.text('#bot-content-entry'),
-    '本地规则提取 · 最多 300 字 · 字段：工作区、Agent、会话短码、电脑本地时间');
+    '本地规则提取 · 最多 300 字 · 字段：工作区、Agent、会话短码、北京时间');
   await p.$('#bot-content').click();
   assert.deepEqual(await p.visiblePages(), ['message']);
   assert.equal(await p.$('#view-content').isVisible(), true);
@@ -1569,7 +1571,7 @@ panelTest('回复开关控制从属选项，内置字段可展开', {}, async (p
   assert.equal(await p.$('#content-reply-fields').isVisible(), false);
 
   assert.equal(await p.text('#content-fields-count'), '已选 4 / 5');
-  assert.equal(await p.text('#content-fields-list'), '工作区、Agent、会话短码、电脑本地时间');
+  assert.equal(await p.text('#content-fields-list'), '工作区、Agent、会话短码、北京时间');
   assert.equal(await p.$('#content-time').isVisible(), false);
   await p.$('#content-fields > summary').click();
   await p.$('#content-time').click();
@@ -1782,6 +1784,267 @@ for (const width of [240, 320, 360, 560]) {
     }
   });
 }
+
+// ---- 首次配置核对、平台与时间 ----
+
+const OFF = { ...CONFIG, enabled: false };
+const SAVE_DESCRIPTION = 'review-target review-fields review-session review-reply review-bot';
+
+panelTest('首次配置：填好地址后在保存前列出目标主机和外发内容，保存后收起，再手动开启', {
+  target: null, config: OFF,
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  const review = p.$('#review');
+  assert.equal(await review.isVisible(), false);
+  assert.equal(await p.$('#save').getAttribute('aria-describedby'), null);
+  await p.$('#url').fill('https://');
+  assert.equal(await review.isVisible(), false);
+
+  await p.$('#url').fill('https://new.example.test/secret-path?key=secret-key');
+  assert.equal(await review.isVisible(), true);
+  assert.match(await p.text('#review-target'), /发送到 new\.example\.test。$/);
+  assert.equal(await p.text('#review-fields'), '字段：状态、工作区、Agent、会话短码、北京时间。');
+  assert.match(await p.text('#review-session'), /历史标题可能含首条消息/);
+  assert.equal(await p.text('#review-reply'), '回复：不读取。');
+  assert.match(await p.text('#review-bot'), /未开启静音，不查询/);
+  assert.equal(await p.$('#review-platform').isVisible(), false);
+  assert.equal(await p.$('#review-policy').isVisible(), false);
+  assert.doesNotMatch(await p.text('#review'), /secret/);
+  assert.equal(await p.$('#save').getAttribute('aria-describedby'), SAVE_DESCRIPTION);
+  assert.deepEqual(p.writes(), []);
+
+  await p.$('#save').click();
+  await p.expectText('#target-result', /总开关已关闭/);
+  assert.equal(await review.isVisible(), false);
+  assert.equal((await p.snapshot()).config.enabled, false);
+  await eventually(async () => assert.equal(await p.$('#enabled').isEnabled(), true));
+  await p.$('#enabled').click();
+  await eventually(async () => assert.equal((await p.snapshot()).config.enabled, true));
+});
+
+panelTest('核对时可直达标题和回复设置，目标草稿保留，保存后说明随之更新', {
+  target: null, config: OFF, height: 480,
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  const url = 'https://new.example.test/path';
+  await p.$('#url').fill(url);
+  await p.$('#headers').fill('{"X-Test":"a"}');
+  await p.$('#review [data-view="style"]').click();
+  assert.equal(await p.$('#view-style').isVisible(), true);
+  assert.equal(await p.focused(), 'style-show-title');
+  const clear = await p.page.evaluate(() => {
+    const box = document.getElementById('style-show-title').getBoundingClientRect();
+    const bar = document.querySelector('#view-style .savebar').getBoundingClientRect();
+    return box.top >= document.getElementById('top').getBoundingClientRect().bottom && box.bottom <= bar.top;
+  });
+  assert.equal(clear, true);
+  await p.page.keyboard.press('Space');
+
+  // 未保存的消息草稿不会外发，核对中只提示。
+  await p.tab('service');
+  assert.equal(await p.$('#url').inputValue(), url);
+  assert.equal(await p.$('#headers').inputValue(), '{"X-Test":"a"}');
+  assert.equal(await p.$('#review-draft').isVisible(), true);
+  assert.match(await p.text('#review-session'), /：发送/);
+  await p.tab('message');
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+
+  await p.tab('service');
+  assert.equal(await p.text('#review-session'), '会话标题：不发送。');
+  assert.equal(await p.$('#review-draft').isVisible(), false);
+  await p.$('#review [data-view="content"]').click();
+  assert.equal(await p.focused(), 'content-enabled');
+  await p.page.keyboard.press('Space');
+  await p.$('#content-save').click();
+  await p.expectText('#content-result', /会读取本轮回复/);
+  await p.tab('service');
+  assert.match(await p.text('#review-reply'), /本地规则提取，最多 300 字.*问题和授权标题.*遗漏敏感信息/);
+  assert.equal(await p.$('#url').inputValue(), url);
+  assert.equal((await p.snapshot()).configured, false);
+});
+
+panelTest('核对按自定义 JSON 和自定义样式的实际变量说明，区分 Bot 本机查询', {
+  config: OFF, content: { ...DEFAULT_CONTENT, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  await p.$('#preset').selectOption('custom');
+  await p.$('#url').fill('https://new.example.test/path');
+  const fields = (expected) => p.expectText('#review-fields', `字段：${expected}。`);
+  const template = (value) => p.$('#template').fill(JSON.stringify(value));
+
+  await template({ a: 'hi' });
+  await fields('仅模板中的固定文字');
+  assert.equal(await p.text('#review-session'), '会话标题：不发送。');
+  assert.equal(await p.text('#review-reply'), '回复：会在本机读取，当前模板不发送正文。');
+
+  await template({ a: '{{workspace}} {{time}} {{localTime}} {{device}}' });
+  await fields('工作区、北京时间、电脑本地时间'); // 未设别名时没有内容可发
+  await template({ a: '{{title}}' });
+  await fields('状态、工作区、Agent、会话短码、回复中的主题');
+  assert.match(await p.text('#review-reply'), /不发送正文/);
+  await template({ a: '{{body}}' });
+  await fields('工作区、Agent、北京时间');
+  assert.match(await p.text('#review-reply'), /最多 300 字/);
+
+  await p.handle('notify.style', { style: {
+    ...DEFAULT_STYLE, preset: 'custom', title: '{{session}}', body: '{{duration}}', showTitle: false, device: '公司',
+  } });
+  await template({ a: '{{title}} {{body}}' });
+  await fields('时长、本机别名');
+  await p.expectText('#review-session', '会话标题：不发送，以 Agent 或工作区名代替。');
+  assert.match(await p.text('#review-reply'), /不发送正文/);
+
+  await p.handle('notify.workers', { mute: true });
+  await p.expectText('#review-bot', 'Orca Bot 归属：仅在本机查询，结果不外发。');
+  assert.equal(await p.$('#url').inputValue(), 'https://new.example.test/path');
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('已保存目标的用户直接开启，不出现核对；只改请求头也不出现', { config: OFF }, async (p) => {
+  await p.ready();
+  await p.$('#enabled').click();
+  await eventually(async () => assert.equal((await p.snapshot()).config.enabled, true));
+  await p.expectText('#message', '设置已保存。');
+  await p.tab('service');
+  await p.$('#headers').fill('{}');
+  assert.equal(await p.$('#review').isVisible(), false);
+});
+
+panelTest('240px 的核对和平台提示无横向溢出', {
+  target: null, config: OFF, platform: 'linux', width: 240,
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  await p.$('#url').fill(`https://${'long-name'.repeat(6)}.example.test/path`);
+  assert.equal(await p.$('#review').isVisible(), true);
+  const overflow = () => p.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  assert.ok(await overflow() <= 0);
+  assert.equal(await p.$('#review-platform').isVisible(), true);
+  await p.$('#review-policy').click();
+  assert.equal(await p.focused(), 'policy-title');
+  assert.equal(await p.$('#policy-always').isVisible(), true);
+  assert.ok(await overflow() <= 0);
+});
+
+panelTest('非 Windows 可选择改为永远发送，保存前不改变策略，放弃后恢复，分钟数保留', {
+  platform: 'linux',
+}, async (p) => {
+  await p.ready();
+  await p.open('policy');
+  assert.equal(await p.$('#platform-note').isVisible(), true);
+  await p.$('#policy-always').focus();
+  await p.page.keyboard.press('Enter');
+  assert.equal(await p.$('#policy-mode input[value="always"]').isChecked(), true);
+  assert.equal(await p.focused(), 'policy-save');
+  assert.match(await p.text('#policy-result'), /保存策略.*后生效/);
+  assert.equal(await p.$('#policy-always').isVisible(), false);
+  assert.equal(await p.$('#platform-note').isVisible(), true);
+  assert.deepEqual(p.writes(), []);
+  assert.equal((await p.snapshot()).policy.mode, 'orca');
+
+  await p.$('#policy-discard').click();
+  assert.equal(await p.$('#policy-mode input[value="orca"]').isChecked(), true);
+  await p.$('#policy-always').click();
+  await p.$('#policy-save').click();
+  await p.expectText('#policy-result', '策略已保存。');
+  assert.equal(await p.$('#platform-note').isVisible(), false);
+  assert.deepEqual((await p.snapshot()).policy, { ...POLICY, mode: 'always', waitForIdle: true });
+});
+
+panelTest('Windows 上不显示平台提示', {}, async (p) => {
+  await p.ready();
+  await p.open('policy');
+  assert.equal(await p.$('#platform-note').isVisible(), false);
+  assert.equal(await p.$('#policy-always').isVisible(), false);
+});
+
+const { timeZone: _, ...LEGACY_CONTENT } = DEFAULT_CONTENT;
+panelTest('UTC 电脑：旧设置仍为北京时间，可改用电脑本地时间，预览、保存、重启一致', {
+  content: LEGACY_CONTENT,
+}, async (p) => {
+  const before = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    const beijing = /北京时间 12-22 19:48 · Notify$/;
+    const local = /电脑本地时间 12-22 11:48 UTC\+0 · Notify$/;
+    await p.ready();
+    assert.match(await p.text('#overview-sample-body'), beijing);
+    await p.open('content');
+    await p.$('#content-fields > summary').click();
+    const zone = p.$('#content-zone');
+    assert.equal(await zone.inputValue(), 'beijing');
+    assert.equal(await p.$('#content-save').isDisabled(), true); // 旧设置不算修改
+    await p.$('#content-time').click();
+    assert.equal(await zone.isVisible(), false);
+    await p.$('#content-time').click();
+
+    await zone.selectOption('local');
+    assert.equal(await p.text('#content-fields-list'), '工作区、Agent、会话短码、电脑本地时间');
+    await p.expectText('#style-sample-body', local);
+    await p.tab('overview');
+    assert.match(await p.text('#overview-sample-body'), beijing); // 草稿不影响概览
+    await p.tab('service');
+    await p.$('#preview').click();
+    await p.expectText('#preview-body', /电脑本地时间 12-22 11:48 UTC\+0/);
+
+    await p.tab('message');
+    await p.$('#content-save').click();
+    await p.expectText('#content-result', /内容设置已保存/);
+    await p.expectText('#overview-sample-body', local);
+    await p.restart();
+    await p.ready();
+    await p.expectText('#overview-sample-body', local);
+    await p.open('content');
+    await p.$('#content-fields > summary').click();
+    assert.equal(await zone.inputValue(), 'local');
+
+    await zone.selectOption('beijing');
+    await p.$('#content-discard').click();
+    assert.equal(await zone.inputValue(), 'local');
+  } finally {
+    if (before === undefined) delete process.env.TZ;
+    else process.env.TZ = before;
+  }
+});
+
+panelTest('改用电脑本地时间不改变旧自定义模板，新复制的模板标注与变量一致', {
+  content: { ...DEFAULT_CONTENT, timeZone: 'local' },
+  style: { preset: 'custom', title: '旧版 {{status}}', body: '北京时间 {{time}}', showTitle: true },
+}, async (p) => {
+  await p.ready();
+  await p.expectText('#overview-sample-body', '北京时间 12-22 19:48 · Notify');
+  await p.open('content');
+  assert.match(await p.text('#content-fields-help'), /\{\{time\}\} 始终为北京时间/);
+  await p.open('style');
+  assert.equal(await p.$('#style-body').inputValue(), '北京时间 {{time}}');
+  await p.$('#style-preset').selectOption('session');
+  await p.expectText('#style-sample-body', /电脑本地时间 12-2\d \d\d:\d\d UTC[+-]\d/);
+  await p.$('#style-copy').click();
+  await p.$('#style-confirm-copy').click();
+  const body = await p.$('#style-body').inputValue();
+  assert.match(body, /电脑本地时间 \{\{localTime\}\}/);
+  assert.doesNotMatch(body, /北京时间|\{\{time\}\}/);
+  await p.expectText('#style-sample-body', /电脑本地时间 12-2\d \d\d:\d\d UTC[+-]\d/);
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+});
+
+panelTest('旧 worker 不支持时间标准时隐藏该项，保存内容不提交新字段', { noTimeZone: true }, async (p) => {
+  await p.ready();
+  await p.open('content');
+  await p.$('#content-fields > summary').click();
+  assert.equal(await p.$('#content-time').isVisible(), true);
+  assert.equal(await p.$('#content-zone').isVisible(), false);
+  assert.match(await p.text('#content-fields-list'), /北京时间$/);
+  await p.$('#content-code').click();
+  await p.$('#content-save').click();
+  await p.expectText('#content-result', /内容设置已保存/);
+  assert.equal('timeZone' in p.writes()[0].params.content, false);
+});
 
 for (const colorScheme of ['light', 'dark']) {
   panelTest(`跟随 Orca 主题变量：${colorScheme}`, { colorScheme }, async (p) => {
