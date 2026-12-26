@@ -69,6 +69,7 @@
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
     "control-check",
+    "prefs-export", "prefs-text", "prefs-check", "prefs-apply", "prefs-cancel",
   ];
 
   const POLICY_HINTS = {
@@ -159,6 +160,7 @@
   const CONFIRMS = {
     confirm: "cancel-clear",
     "style-confirm": "style-cancel-copy",
+    "prefs-preview": "prefs-cancel",
   };
   const CONTENT_FIELD_NAMES = {
     showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "北京时间",
@@ -2242,6 +2244,140 @@
     $("diag-text").hidden = false;
     selectCommand($("diag-text"));
     showStatus("diag-copy-result", "无法直接写入剪贴板，已选中诊断信息，请按 Ctrl+C 复制。", "warn");
+  });
+
+  // ---- 导出与导入偏好 ----
+  // 白名单、校验和差异文字都由 worker 决定，面板只显示。确认时只提交预览标识，不再提交文本。
+
+  const PREFS_MAX = 4096; // 与 worker 一致
+  let prefsToken = ""; // 当前预览的标识
+
+  const prefsShown = () => page === "overview" && $("prefs").open;
+  const prefsError = (result, fallback) => `${(text(result?.error) || fallback).replace(/。$/, "")}。`;
+
+  function closePrefsPreview() {
+    prefsToken = "";
+    $("prefs-preview").hidden = true;
+    $("prefs-changes").replaceChildren();
+    $("prefs-notes").textContent = "";
+  }
+
+  function openPrefsPreview({ token, changes, notes }) {
+    prefsToken = token;
+    $("prefs-changes").replaceChildren(...changes.map(({ label, from, to }) => {
+      const item = document.createElement("li");
+      item.textContent = `${text(label)}：${text(from)} → ${text(to)}`;
+      return item;
+    }));
+    const hints = [...notes.map(text), (isPolicyDirty() || isContentDirty() || isStyleDirty())
+      && "未保存的草稿会保留，之后保存草稿可能覆盖导入的设置。"].filter(Boolean);
+    $("prefs-notes").textContent = hints.join("");
+    $("prefs-notes").hidden = !hints.length;
+    $("prefs-preview").hidden = false;
+    $("prefs-cancel").focus();
+  }
+
+  $("prefs-export").addEventListener("click", async () => {
+    if (busy || !snapshot) return;
+    let value = "";
+    showStatus("prefs-export-result");
+    $("prefs-output").hidden = true;
+    await exclusive(async () => {
+      try {
+        const result = await request("notify.preferences", { action: "export" });
+        if (result?.ok === true) value = text(result.text);
+        if (!value) showStatus("prefs-export-result", text(result?.error) || "导出失败，请重试。", "error");
+      } catch {
+        showStatus("prefs-export-result", "导出失败，请确认插件已更新并仍在运行。", "error");
+      }
+    });
+    if (!value) return;
+    $("prefs-output").textContent = value;
+    $("prefs-output").hidden = false;
+    if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
+      try {
+        await navigator.clipboard.writeText(value);
+        showStatus("prefs-export-result", "已复制偏好 JSON。", "ok");
+        return;
+      } catch {
+        // 宿主或系统可能拒绝剪贴板；继续提供手动复制退路。
+      }
+    }
+    if (!prefsShown()) return;
+    selectCommand($("prefs-output"));
+    showStatus("prefs-export-result", "无法直接写入剪贴板，已选中偏好 JSON，请按 Ctrl+C 复制。", "warn");
+  });
+
+  // 文本改动后，原来的预览不再对应。
+  $("prefs-text").addEventListener("input", () => {
+    closePrefsPreview();
+    showStatus("prefs-result");
+  });
+
+  $("prefs").addEventListener("toggle", () => {
+    if (!$("prefs").open) closePrefsPreview();
+  });
+
+  $("prefs-check").addEventListener("click", async () => {
+    if (busy || !snapshot) return;
+    closePrefsPreview();
+    const value = $("prefs-text").value;
+    if (!value.trim() || value.length > PREFS_MAX) {
+      showStatus("prefs-result", value.trim() ? `偏好数据过长，最多 ${PREFS_MAX} 个字符。` : "请先粘贴偏好 JSON。", "error");
+      $("prefs-text").focus();
+      return;
+    }
+    let ready = null;
+    await exclusive(async () => {
+      showStatus("prefs-result", "正在检查…");
+      try {
+        const result = await request("notify.preferences", { action: "preview", text: value });
+        if (result?.ok !== true) {
+          showStatus("prefs-result", prefsError(result, "无法预览，请检查后重试"), "error");
+        } else if (!result.changes.length) {
+          showStatus("prefs-result", `${result.notes.map(text).join("")}没有需要导入的更改。`, "ok");
+        } else {
+          ready = result;
+          showStatus("prefs-result");
+        }
+      } catch {
+        showStatus("prefs-result", "无法预览，请确认插件已更新并仍在运行。", "error");
+      }
+    });
+    // 检查期间已收起或离开时不展开，避免回来后误点。
+    if (ready && prefsShown()) openPrefsPreview(ready);
+  });
+
+  $("prefs-cancel").addEventListener("click", () => {
+    closePrefsPreview();
+    $("prefs-check").focus();
+  });
+
+  $("prefs-apply").addEventListener("click", async () => {
+    if (busy || !snapshot || !prefsToken) return;
+    const token = prefsToken;
+    await exclusive(async () => {
+      showStatus("prefs-result", "正在导入…");
+      try {
+        const result = await request("notify.preferences", { action: "apply", token });
+        if (result?.snapshot) applySnapshot(result.snapshot);
+        if (result?.ok === true) {
+          $("prefs-text").value = "";
+          showStatus("prefs-result", "偏好已导入，总开关和消息服务未改变。", "ok");
+        } else {
+          showStatus("prefs-result", prefsError(result, "导入失败，请重新预览"), "error");
+        }
+      } catch {
+        showStatus("prefs-result", "未能确认导入结果，请重新预览核对。", "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+        } catch {
+          // 无法重新读取时，保留草稿和最后一次已知状态。
+        }
+      }
+      closePrefsPreview();
+    });
+    settle("prefs-result", "prefs-apply");
   });
 
   $("retry").addEventListener("click", load);

@@ -696,13 +696,13 @@ const REGISTERED = [
   'agent.status.changed', 'toggle',
   'notify.snapshot', 'notify.diagnostics', 'notify.control', 'notify.configure', 'notify.policy',
   'notify.content', 'notify.workers', 'notify.bot', 'notify.preview', 'notify.test', 'notify.sample',
-  'notify.style',
+  'notify.style', 'notify.preferences',
 ].sort();
 const registered = (orca) => [...orca.handlers.keys()].sort();
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 14);
+  assert.equal(orca.handlers.size, 15);
   assert.deepEqual(registered(orca), REGISTERED);
   for (const name of ['notify.test', 'notify.diagnostics']) assert.equal(orca.handlers.has(name), true, name);
   assert.equal(orca.handlers.has('notify.check'), false);
@@ -716,7 +716,7 @@ test('停止后释放全部注册和监视器', async () => {
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 14);
+  assert.equal(orca.handlers.size, 15);
   assert.deepEqual(registered(orca), REGISTERED);
   await deactivate();
   assert.deepEqual(registered(orca), []);

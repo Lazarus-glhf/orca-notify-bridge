@@ -14,6 +14,7 @@ import {
   DEFAULT_POLICY, GRACE_MS, activeSince, describePolicy, idleLimit, isIdle, parseSample,
   requirePolicy, restorePolicy,
 } from './policy.mjs';
+import { createJournal, createPreferences } from './preferences.mjs';
 import { readPrompt as defaultReadPrompt, readReply as defaultReadReply } from './reply-source.mjs';
 import { normalizeTarget, sendCard } from './transport.mjs';
 import { loadSalt, sessionContext } from './session.mjs';
@@ -142,6 +143,20 @@ export function createWorker(orca, {
     setPolicy: (next) => savePolicy({ policy: next }),
     onMute(muted) {
       if (muted) cancelJobs('muted');
+      syncMonitor();
+      publish();
+    },
+  });
+  // 偏好导入涉及的四项设置都经由 settings 读写，未完成的导入会先恢复。
+  const settings = createJournal(orca.storage, stopped);
+  const preferences = createPreferences({
+    journal: settings, now, stopped, busy: () => editing > 0,
+    read: () => ({ config, policy, style, content }),
+    validate: (next) => validateRender(target ?? { preset: 'apprise' }, next.style, next.content),
+    begin() { editing++; cancelJobs(); },
+    end() { editing--; },
+    accept(next) {
+      ({ config, policy, style, content } = next);
       syncMonitor();
       publish();
     },
@@ -501,7 +516,7 @@ export function createWorker(orca, {
     const refused = next.enabled && !target;
     if (replacement !== undefined || refused) next.enabled = false;
     try {
-      await orca.storage.set(CONFIG_KEY, next);
+      await settings.set(CONFIG_KEY, next);
       if (replacement !== undefined) {
         if (replacement === null) await orca.secrets.delete(TARGET_KEY);
         else await orca.secrets.set(TARGET_KEY, JSON.stringify(replacement));
@@ -670,7 +685,7 @@ export function createWorker(orca, {
     editing++;
     cancelJobs();
     try {
-      await orca.storage.set(STYLE_KEY, next);
+      await settings.set(STYLE_KEY, next);
       style = next;
       postSnapshot();
       return { ok: true, snapshot: snapshot() };
@@ -696,7 +711,7 @@ export function createWorker(orca, {
     editing++;
     cancelJobs();
     try {
-      await orca.storage.set(POLICY_KEY, next);
+      await settings.set(POLICY_KEY, next);
     } catch {
       return { ok: false, error: '保存推送策略失败' };
     } finally {
@@ -722,7 +737,7 @@ export function createWorker(orca, {
     editing++;
     cancelJobs();
     try {
-      await orca.storage.set(CONTENT_KEY, next);
+      await settings.set(CONTENT_KEY, next);
     } catch {
       return { ok: false, error: '保存回复摘要设置失败' };
     } finally {
@@ -772,15 +787,16 @@ export function createWorker(orca, {
 
   async function load() {
     salt = await loadSalt(orca.storage);
+    if (await settings.recover()) last = '上次偏好导入未完成，已恢复原设置';
     try {
-      const saved = await orca.storage.get(STYLE_KEY);
+      const saved = await settings.get(STYLE_KEY);
       if (saved != null) style = normalizeStyle(saved);
     } catch {
       style = { ...DEFAULT_STYLE, showTitle: false };
       last = '样式读取失败，已隐藏会话标题';
     }
     try {
-      const saved = await orca.storage.get(CONTENT_KEY);
+      const saved = await settings.get(CONTENT_KEY);
       if (saved != null) content = normalizeContent(saved);
     } catch {
       // 不确定用户是否同意读取回复时，一律不读。
@@ -799,14 +815,14 @@ export function createWorker(orca, {
       }
     }
     try {
-      policy = restorePolicy(await orca.storage.get(POLICY_KEY));
+      policy = restorePolicy(await settings.get(POLICY_KEY));
     } catch {
       // 用户可能选过 never，读不到时不能擅自发送。
       policy = { ...DEFAULT_POLICY, mode: 'never' };
       last = '推送策略读取失败，已暂停发送，请重新选择';
     }
     try {
-      config = restoreConfig(await orca.storage.get(CONFIG_KEY));
+      config = restoreConfig(await settings.get(CONFIG_KEY));
     } catch {
       last = '读取设置失败';
     }
@@ -856,6 +872,10 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.content', saveContent));
       disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
       disposables.push(orca.panels.handle('notify.bot', saveBot));
+      disposables.push(orca.panels.handle('notify.preferences', async (params) => {
+        const result = await preferences(params);
+        return params?.action === 'apply' ? { ...result, snapshot: snapshot() } : result;
+      }));
       disposables.push(orca.panels.handle('notify.preview', preview));
       disposables.push(orca.panels.handle('notify.test', sendTest));
       disposables.push(orca.panels.handle('notify.sample', sample));

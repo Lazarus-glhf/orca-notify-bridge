@@ -134,6 +134,35 @@
           <p id="diag-privacy" class="muted spaced">仅保存在内存，插件重启后清空。不含通知内容、标题、路径、会话 ID 和服务信息。</p>
         </div>
       </details>
+
+      <details id="prefs" class="card rows disclosure">
+        <summary><span>导出与导入偏好</span><span class="muted">JSON</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
+        <div class="disclosure-body">
+          <p id="prefs-scope" class="muted">只含通知类型、发送策略、内置样式和字段显示。不含总开关、服务、标签、自定义文字、别名、关键词、会话标题与回复读取授权、静音和本机控制。</p>
+          <div class="actions">
+            <button id="prefs-export" type="button" aria-describedby="prefs-scope" disabled>复制偏好 JSON</button>
+          </div>
+          <p id="prefs-export-result" class="status" role="status"></p>
+          <pre id="prefs-output" tabindex="0" role="region" aria-label="偏好 JSON" hidden></pre>
+
+          <label class="field-label" for="prefs-text">粘贴偏好 JSON</label>
+          <textarea id="prefs-text" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="prefs-result" disabled></textarea>
+          <div class="actions">
+            <button id="prefs-check" type="button" disabled>预览差异</button>
+          </div>
+          <div id="prefs-preview" class="confirm" role="group" aria-labelledby="prefs-preview-title" hidden>
+            <h3 id="prefs-preview-title">确认导入以下更改</h3>
+            <ul id="prefs-changes" class="rules-list"></ul>
+            <p id="prefs-notes" class="notice" hidden></p>
+            <p class="muted spaced">其他设置不变，待发通知会清空。</p>
+            <div class="actions">
+              <button id="prefs-apply" class="primary" type="button" disabled>确认导入</button>
+              <button id="prefs-cancel" type="button" disabled>取消</button>
+            </div>
+          </div>
+          <p id="prefs-result" class="status" role="status" tabindex="-1"></p>
+        </div>
+      </details>
     </div>
 
     <div id="page-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
