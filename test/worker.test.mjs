@@ -91,9 +91,9 @@ function fakeMonitor() {
   };
 }
 
-function fakeOrca({ config, target, policy, content, style } = {}) {
+function fakeOrca({ config, target, policy, content, style, muteBotWorkers } = {}) {
   const orca = {
-    stored: new Map(Object.entries({ config, policy, content, style }).filter(([, value]) => value)),
+    stored: new Map(Object.entries({ config, policy, content, style, muteBotWorkers }).filter(([, value]) => value)),
     secret: new Map(target ? [['target', JSON.stringify(target)]] : []),
     handlers: new Map(),
     posts: [],
@@ -132,11 +132,13 @@ function fakeOrca({ config, target, policy, content, style } = {}) {
 
 /** 默认用 always 策略，便于直接检查发送内容。 */
 async function setup({
-  config = ALL_ON, target = TARGET, policy = ALWAYS, content, style, readReply = async () => '', ...deps
+  config = ALL_ON, target = TARGET, policy = ALWAYS, content, style, muteBotWorkers,
+  readReply = async () => '', readBotWorker = async () => 'other', ...deps
 } = {}) {
-  const orca = fakeOrca({ config, target, policy, content, style });
+  const orca = fakeOrca({ config, target, policy, content, style, muteBotWorkers });
   const requests = [];
   const reads = [];
+  const checks = [];
   const clock = fakeClock();
   const monitor = fakeMonitor();
   const shared = {
@@ -146,6 +148,10 @@ async function setup({
     readReply: (payload, signal) => {
       reads.push({ payload, signal });
       return readReply(payload, signal);
+    },
+    readBotWorker: (payload, signal) => {
+      checks.push({ payload, signal });
+      return readBotWorker(payload, signal);
     },
   };
   const worker = createWorker(orca, {
@@ -163,6 +169,7 @@ async function setup({
     worker,
     requests,
     reads,
+    checks,
     clock,
     monitor,
     shared,
@@ -319,6 +326,7 @@ test('默认配置、快照与状态栏', async () => {
     target: { preset: 'apprise', host: '', template: '' }, example: snapshot.example,
     style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
+    muteBotWorkers: false,
     control: { enabled: false, available: true, running: false,
       installed: false, error: '', muteUntil: 0 },
   });
@@ -675,7 +683,7 @@ test('关闭会中止进行中的请求', async () => {
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 10);
+  assert.equal(orca.handlers.size, 11);
   assert.equal(orca.handlers.has('notify.check'), false);
   assert.deepEqual(monitor.active(), ['orca']);
   worker.stop();
@@ -686,7 +694,7 @@ test('停止后释放全部注册和监视器', async () => {
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 10);
+  assert.equal(orca.handlers.size, 11);
   await deactivate();
   assert.equal(orca.handlers.size, 0);
   await deactivate();
@@ -1590,6 +1598,174 @@ test('五种回复示例离线渲染，不读真实回复、不联网、不保�
   await orca.request('notify.content', { content: SUMMARY });
   const { title, body } = await orca.request('notify.sample', { kind: 'success' });
   assert.equal(`${title}\n${body}`, question);
+});
+
+// ---- 静音 Bot Worker ----
+
+test('Bot Worker 默认和升级后关闭，从不查询归属', async () => {
+  for (const muteBotWorkers of [undefined, 'true', 1]) {
+    const { orca, checks, kinds, last } = await setup({ muteBotWorkers });
+    assert.equal((await orca.request('notify.snapshot')).muteBotWorkers, false);
+    finish(orca);
+    await flush();
+    assert.equal(checks.length, 0);
+    assert.deepEqual(kinds(), ['success']);
+    assert.equal(await last(), '已发送（正常结束）');
+  }
+});
+
+test('开启后静音 Worker 的全部结束类通知，不读标题和回复，记录中没有名称', async () => {
+  for (const outcome of ['success', 'failure', 'cancellation', undefined]) {
+    const { orca, checks, reads, requests, last, clock } = await setup({
+      muteBotWorkers: true, content: SUMMARY, readBotWorker: async () => 'worker',
+    });
+    orca.emit(ev('working', 0));
+    orca.emit(ev('done', 1, { outcome, title: '机密任务名' }));
+    await flush();
+    assert.equal(checks.length, 1);
+    assert.equal(requests.length, 0);
+    assert.equal(reads.length, 0);
+    assert.deepEqual(lookups(orca), []);
+    assert.match(await last(), /^未发送（.+）：已静音 Bot Worker$/);
+    assert.equal(JSON.stringify(orca.posts).includes('机密任务名'), false);
+    assert.equal(clock.pending.size, 0);
+  }
+});
+
+test('需要处理、已关闭的分类、从不发送和静音期间都不查归属', async () => {
+  const success = ev('done', 1, { outcome: 'success' });
+  const cases = [
+    [{}, ev('blocked', 1), 1],
+    [{}, ev('waiting', 1), 1],
+    [{ config: { ...ALL_ON, success: false } }, success, 0],
+    [{ config: { ...ALL_ON, enabled: false } }, success, 0],
+    [{ policy: NEVER }, success, 0],
+  ];
+  for (const [options, event, sent] of cases) {
+    const { orca, checks, requests } = await setup({
+      muteBotWorkers: true, readBotWorker: async () => 'worker', ...options,
+    });
+    orca.emit(ev('working', 0));
+    orca.emit(event);
+    await flush();
+    assert.equal(checks.length, 0);
+    assert.equal(requests.length, sent);
+  }
+  const { send, orca, checks, worker } = await quick({ muteBotWorkers: true });
+  await send('mute 1h');
+  finish(orca);
+  await flush();
+  assert.equal(checks.length, 0);
+  worker.stop();
+});
+
+test('归属无法确认、查询出错或超时都照常发送，并说明原因', async () => {
+  const readers = [
+    async () => 'unknown', async () => undefined, async () => { throw new Error('机密'); },
+    () => { throw new Error('机密'); }, () => new Promise(() => {}),
+  ];
+  for (const readBotWorker of readers) {
+    const { orca, checks, kinds, last, clock } = await setup({ muteBotWorkers: true, readBotWorker });
+    finish(orca);
+    await flush();
+    clock.advance(10_000);
+    await flush();
+    assert.deepEqual(kinds(), ['success']);
+    assert.equal(await last(), '已发送（正常结束）：未能确认是否为 Bot Worker');
+    assert.equal(checks.length, 1);
+    assert.equal(clock.pending.size, 0);
+  }
+});
+
+test('计时策略在事件发生时就查归属，其他会话照常等待后发送', async () => {
+  const { orca, checks, kinds, cards, sample, clock } = await setup({
+    policy: ORCA, muteBotWorkers: true,
+    readBotWorker: async ({ paneKey }) => (paneKey === 'worker' ? 'worker' : 'other'),
+  });
+  for (const paneKey of ['worker', 'core']) {
+    orca.emit(ev('working', 0, { paneKey }));
+    orca.emit(ev('done', paneKey === 'core' ? 2 : 1, { outcome: 'success', paneKey }));
+  }
+  await flush();
+  assert.equal(checks.length, 2);
+  assert.equal(clock.pending.size, 1);
+  await sample(LIMIT);
+  assert.deepEqual(kinds(), ['success']);
+  assert.equal(cards()[0].seconds, 2);
+});
+
+test('查询归属期间核心 Bot 开始下一轮，直接发送时每轮回复都保留', async () => {
+  const gates = [deferred(), deferred()];
+  let count = 0;
+  const { orca, cards } = await setup({
+    muteBotWorkers: true, readBotWorker: () => gates[count++].promise,
+  });
+  finish(orca);
+  await flush();
+  orca.emit(ev('working', 2));
+  orca.emit(ev('done', 5, { outcome: 'success' }));
+  for (const gate of gates) gate.resolve('other');
+  await flush();
+  assert.deepEqual(cards().map((card) => card.seconds), [1, 3]);
+});
+
+test('查询归属期间 superseded、补充结果、改设置、静音或停止，不误发也不重复', async () => {
+  const cases = [
+    [({ orca }) => orca.emit(ev('done', 2, { outcome: 'superseded', started: 1 })), []],
+    [({ orca }) => orca.emit(ev('done', 2, { outcome: 'success', started: 1 })), ['success']],
+    [({ orca }) => orca.toggle(), []],
+    [({ policy }) => policy(NEVER), []],
+    [({ orca }) => orca.request('notify.workers', { mute: false }), []],
+    [({ send }) => send('mute 1h'), []],
+    [({ worker }) => worker.stop(), []],
+  ];
+  for (const [action, expected] of cases) {
+    const gate = deferred();
+    const context = await quick({ muteBotWorkers: true, readBotWorker: () => gate.promise });
+    context.orca.emit(ev('working', 0));
+    context.orca.emit(ev('done', 1));
+    await flush();
+    await action(context);
+    assert.equal(context.checks[0].signal.aborted, true);
+    gate.resolve('other');
+    await flush();
+    assert.deepEqual(context.kinds(), expected);
+    context.worker.stop();
+  }
+});
+
+test('Bot Worker 设置独立保存，重启后保留；无效或保存失败时不变', async () => {
+  const { orca, worker, shared } = await setup();
+  const before = await orca.request('notify.snapshot');
+  const save = (mute) => orca.request('notify.workers', { mute });
+  for (const value of [undefined, 'yes', 1]) assert.equal((await save(value)).ok, false);
+  const saved = await save(true);
+  assert.deepEqual(saved, { ok: true, snapshot: { ...before, muteBotWorkers: true } });
+  assert.deepEqual(orca.posts.at(-1), ['notify.changed', saved.snapshot]);
+  assert.deepEqual(orca.stored.get('config'), ALL_ON);
+
+  const { set } = orca.storage;
+  orca.storage.set = async () => { throw new Error(PASSWORD); };
+  assert.deepEqual(await save(false), { ok: false, error: '保存 Bot Worker 设置失败' });
+  orca.storage.set = set;
+  worker.stop();
+
+  const again = createWorker(orca, shared);
+  await again.start();
+  assert.equal((await orca.request('notify.snapshot')).muteBotWorkers, true);
+  again.stop();
+
+  const { get } = orca.storage;
+  orca.storage.get = async (key) => {
+    if (key === 'muteBotWorkers') throw new Error(PASSWORD);
+    return get(key);
+  };
+  const broken = createWorker(orca, shared);
+  await broken.start();
+  const snapshot = await orca.request('notify.snapshot');
+  assert.equal(snapshot.muteBotWorkers, false);
+  assert.match(snapshot.last, /Bot Worker 设置读取失败/);
+  broken.stop();
 });
 
 test('等待后发送失败也只发一次，不自动重发', async () => {

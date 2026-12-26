@@ -36,6 +36,7 @@ const CONTROL = {
 };
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style'];
 const PAGES = ['overview', 'rules', 'message', 'service'];
+const VIEWS = { policy: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
 
 let browser;
 after(() => browser?.close());
@@ -101,6 +102,7 @@ async function openPanel({
     },
     startMonitor: () => () => {},
     readReply: async () => '',
+    readBotWorker: async () => 'unknown',
     fetch: async () => { throw new Error('测试不应联网'); },
   });
   await worker.start();
@@ -161,6 +163,18 @@ async function openPanel({
     handle: (method, params) => orca.handlers.get(method)(params),
     snapshot: async () => adapt(await orca.handlers.get('notify.snapshot')()),
     tab: (name) => $(`#tab-${name}`).click(),
+    /** 像用户一样进入二级页面：切到所属标签，必要时先返回，再点入口。 */
+    open: async (name) => {
+      const owner = VIEWS[name];
+      if (!await $(`#page-${owner}`).isVisible()) await $(`#tab-${owner}`).click();
+      if (await $(`#view-${name}`).isVisible()) return;
+      if (!await $(`#home-${owner}`).isVisible()) {
+        await $(`#page-${owner} .view:not([hidden]) [data-back]`).click();
+      }
+      await $(`#open-${name}`).click();
+      assert.equal(await $(`#view-${name}`).isVisible(), true);
+    },
+    scrollY: () => page.evaluate(() => window.scrollY),
     ready: () => eventually(async () => {
       assert.equal(await $('#enabled').isEnabled(), true);
       assert.equal(await $('#overview-sample').isVisible(), true);
@@ -198,7 +212,7 @@ function panelTest(name, options, run) {
 
 panelTest('本机别名和关键词支持草稿、放弃、保存、自定义位置和服务预览', {}, async (p) => {
   await p.ready();
-  await p.tab('message');
+  await p.open('style');
   assert.equal(await p.$('#style-keyword').inputValue(), 'Notify');
   await p.$('#style-device').fill('家里');
   await p.expectText('#style-sample-title', /^【家里】/);
@@ -235,7 +249,9 @@ panelTest('自定义正文只在部分通知为空时，阻止保存并说明如
 }, async (p) => {
   await p.ready();
   await p.tab('message');
+  await p.$('#sample-conditions > summary').click();
   await p.$('#style-kind').selectOption('success');
+  await p.open('style');
   await p.$('#style-preset').selectOption('custom');
   await p.$('#style-body').fill('{{reply}}');
   await p.$('#style-keyword').fill('');
@@ -259,7 +275,7 @@ panelTest('自定义正文只在部分通知为空时，阻止保存并说明如
 
 panelTest('别名或关键词无效时，内置和自定义样式都标记并聚焦该字段', {}, async (p) => {
   await p.ready();
-  await p.tab('message');
+  await p.open('style');
   let saves = 0;
   for (const preset of ['status', 'custom']) {
     await p.$('#style-preset').selectOption(preset);
@@ -270,7 +286,7 @@ panelTest('别名或关键词无效时，内置和自定义样式都标记并聚
       await p.$('#style-save').click();
       await p.expectText('#style-result', message);
       assert.equal(await field.getAttribute('aria-invalid'), 'true');
-      assert.equal(await p.$('#style [aria-invalid]').count(), 1);
+      assert.equal(await p.$('#view-style [aria-invalid]').count(), 1);
       assert.equal(await p.focused(), id);
       await p.expectText('#style-sample-result', message); // 预览与保存结论一致
       assert.equal(p.writes().length, saves);
@@ -288,11 +304,13 @@ panelTest('别名或关键词无效时，内置和自定义样式都标记并聚
   }
 });
 
-panelTest('别名为空或自定义模板含 {{device}} 时，别名位置不可选', {}, async (p) => {
+panelTest('别名为空或自定义模板含 {{device}} 时，别名位置不可选也不显示', {}, async (p) => {
   await p.ready();
-  await p.tab('message');
-  const enabled = (expected) => eventually(async () => (
-    assert.equal(await p.$('#style-position').isEnabled(), expected)));
+  await p.open('style');
+  const enabled = (expected) => eventually(async () => {
+    assert.equal(await p.$('#style-position').isEnabled(), expected);
+    assert.equal(await p.$('#style-position').isVisible(), expected);
+  });
   await enabled(false);
   await p.$('#style-device').fill('公司');
   await enabled(true);
@@ -304,6 +322,7 @@ panelTest('别名为空或自定义模板含 {{device}} 时，别名位置不可
   for (const id of ['style-title', 'style-body']) {
     await p.$(`#${id}`).fill('{{device}} {{status}}');
     await enabled(false);
+    assert.equal(await p.$('#style-placed-note').isVisible(), true);
     // 内置样式不使用自定义模板，位置仍然有效。
     await p.$('#style-preset').selectOption('status');
     await enabled(true);
@@ -317,7 +336,7 @@ panelTest('别名为空或自定义模板含 {{device}} 时，别名位置不可
 
 panelTest('还原默认样式时保留本机别名、别名位置和服务关键词', {}, async (p) => {
   await p.ready();
-  await p.tab('message');
+  await p.open('style');
   await p.$('#style-device').fill('公司');
   await p.$('#style-position').selectOption('footer');
   await p.$('#style-keyword').fill('提醒');
@@ -381,6 +400,37 @@ panelTest('概览点选类型即时保存，与规则页同步', {}, async (p) =
   assert.equal(p.writes()[1].params.baseConfig.cancelled, true);
 });
 
+panelTest('静音 Worker 结束通知默认关闭，即时保存，不影响策略草稿，失败时回到原值', {}, async (p) => {
+  await p.ready();
+  await p.open('policy');
+  await p.$('#policy-orca').fill('42');
+  await p.open('bot');
+  const toggle = p.$('#workers-mute');
+  assert.equal(await toggle.isChecked(), false);
+  for (const id of ['workers-privacy', 'workers-scope']) assert.equal(await p.$(`#${id}`).isVisible(), true);
+
+  await toggle.click();
+  await p.expectText('#workers-result', '已静音 Worker 结束通知。');
+  for (const id of ['workers-privacy', 'workers-scope']) assert.equal(await p.$(`#${id}`).isVisible(), true);
+  assert.equal((await p.snapshot()).muteBotWorkers, true);
+  assert.deepEqual((await p.snapshot()).config, CONFIG);
+  assert.equal(await p.$('#policy-orca').inputValue(), '42');
+
+  p.hooks['notify.workers'] = () => { throw new Error('private-detail'); };
+  await toggle.click();
+  await p.expectText('#workers-result', /未能确认保存/);
+  assert.equal(await toggle.isChecked(), true);
+  assert.equal((await p.page.content()).includes('private-detail'), false);
+  delete p.hooks['notify.workers'];
+
+  await toggle.click();
+  await p.expectText('#workers-result', '已恢复 Worker 结束通知。');
+  assert.equal((await p.snapshot()).muteBotWorkers, false);
+  await p.handle('notify.workers', { mute: true }); // 其他窗口修改
+  await eventually(async () => assert.equal(await toggle.isChecked(), true));
+  assert.deepEqual(p.writes(), []);
+});
+
 panelTest('类型保存失败时回到已保存状态，可以重试', {}, async (p) => {
   await p.ready();
   p.hooks['notify.configure'] = () => { throw new Error('底层错误 private-detail'); };
@@ -398,16 +448,27 @@ panelTest('概览入口跳到对应页面并移动焦点', {}, async (p) => {
   await p.ready();
   for (const [id, name, focus] of [
     ['go-rules', 'rules', 'policy-title'],
-    ['go-message', 'message', 'content-title'],
+    ['go-message', 'message', 'message-title'],
     ['go-service', 'service', 'target-title'],
   ]) {
     await p.tab('overview');
     await p.$(`#${id}`).click();
     assert.deepEqual(await p.visiblePages(), [name]);
     assert.equal(await p.focused(), focus);
+    assert.equal(await p.$(`#${focus}`).isVisible(), true);
   }
-  await p.tab('message');
-  await p.$('[data-jump="style-heading"]').click();
+  assert.equal(await p.$('#view-policy').getAttribute('hidden'), null);
+  // 曾停留在二级页面时，概览入口仍直达指定页面。
+  await p.open('content');
+  await p.open('bot');
+  await p.tab('overview');
+  await p.$('#go-rules').click();
+  assert.equal(await p.focused(), 'policy-title');
+  assert.equal(await p.$('#view-bot').isVisible(), false);
+  await p.tab('overview');
+  await p.$('#go-message').click();
+  assert.equal(await p.$('#home-message').isVisible(), true);
+  await p.$('#open-style').click();
   assert.equal(await p.focused(), 'style-heading');
   const covered = await p.page.evaluate(() => (
     document.getElementById('style-heading').getBoundingClientRect().top
@@ -419,11 +480,13 @@ panelTest('概览入口跳到对应页面并移动焦点', {}, async (p) => {
 panelTest('草稿跨页保留并标记，推送不覆盖，概览只反映已保存设置', {}, async (p) => {
   await p.ready();
   const sample = await p.text('#overview-sample-title');
-  await p.tab('rules');
+  await p.open('policy');
   await p.$('#policy-mode input[value="system"]').check();
   await p.$('#policy-system').fill('42');
-  await p.tab('message');
+  await p.open('content');
+  await p.$('#content-fields > summary').click();
   await p.$('#content-code').click();
+  await p.open('style');
   await p.$('#style-preset').selectOption('custom');
   await p.$('#style-title').fill('草稿标题 {{status}}');
   await p.expectText('#style-sample-title', /^草稿标题/);
@@ -460,7 +523,7 @@ panelTest('草稿跨页保留并标记，推送不覆盖，概览只反映已保
 
 panelTest('到时补发仅在计时策略下显示，支持放弃、保存和重新打开', {}, async (p) => {
   await p.ready();
-  await p.tab('rules');
+  await p.open('policy');
   const toggle = p.$('#policy-wait');
   assert.equal(await toggle.isChecked(), true);
   await toggle.uncheck();
@@ -479,14 +542,14 @@ panelTest('到时补发仅在计时策略下显示，支持放弃、保存和重
   await p.page.reload();
   await p.ready();
   await p.expectText('#overview-reason', /不补发/);
-  await p.tab('rules');
+  await p.open('policy');
   assert.equal(await toggle.isChecked(), false);
   assert.equal(await p.$('#policy-save').isDisabled(), true);
 });
 
 panelTest('策略校验、加减分钟、失败后重试', {}, async (p) => {
   await p.ready();
-  await p.tab('rules');
+  await p.open('policy');
   await p.$('#policy-orca').fill('121');
   await p.$('#policy-save').click();
   assert.match(await p.text('#policy-result'), /1 到 120/);
@@ -513,7 +576,7 @@ panelTest('策略校验、加减分钟、失败后重试', {}, async (p) => {
 
 panelTest('保存期间切页，隐藏页面不抢焦点，结果仍可见', {}, async (p) => {
   await p.ready();
-  await p.tab('rules');
+  await p.open('policy');
   await p.$('#policy-mode input[value="always"]').check();
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
@@ -616,12 +679,11 @@ panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八
   control: { ...CONTROL, muteUntil: 4_102_444_800_000 },
 }, async (p) => {
   await p.ready();
-  await p.tab('rules');
-  await p.$('#control-details').click();
+  await p.open('commands');
   assert.deepEqual(await p.$('[data-command]').evaluateAll((nodes) => nodes.map((node) => node.dataset.command)),
     COMMANDS);
   assert.match(await p.text('#control-install-help'), /%LOCALAPPDATA%\\OrcaNotifyBridge.*重启 Orca/);
-  assert.match(await p.text('.command-content > .field-label + .muted'), /更多 → 快捷命令 → 新建快捷命令.*终端命令.*全局.*追加 Enter/);
+  assert.match(await p.text('#control-guide'), /更多 → 快捷命令 → 新建快捷命令.*终端命令.*全局.*追加 Enter/);
 
   const firstCopy = p.$('[data-copy-command]').first();
   assert.equal(await firstCopy.textContent(), '选中');
@@ -670,10 +732,13 @@ panelTest('静音在顶栏、概览和规则页显示电脑本地时间，并可
   await p.tab('rules');
   assert.equal(await p.text('#mute-state'), '已静音');
   assert.match(await p.text('#mute-description'), /电脑本地时间/);
+  assert.equal(await p.$('#mute').isVisible(), true);
   await p.$('#rules-unmute').click();
-  await p.expectText('#mute-result', '已取消静音。');
+  await p.expectText('#message', '已取消静音。');
   assert.equal((await p.snapshot()).control.muteUntil, 0);
   assert.equal(await p.$('#rules-unmute').isVisible(), false);
+  assert.equal(await p.$('#mute').isVisible(), false); // 未静音时整块不显示
+  await eventually(async () => assert.equal(await p.focused(), 'tab-rules'));
   await p.tab('overview');
   assert.equal(await p.$('#overview-mute').isVisible(), false);
 });
@@ -682,13 +747,12 @@ panelTest('快捷命令失败与成功刷新都保留策略和服务草稿', {
   control: { ...CONTROL, installed: true, enabled: true },
 }, async (p) => {
   await p.ready();
-  await p.tab('rules');
+  await p.open('policy');
   await p.$('#policy-mode input[value="system"]').check();
   await p.$('#policy-system').fill('42');
   await p.tab('service');
   await p.$('#url').fill('https://draft.example.test/control');
-  await p.tab('rules');
-  await p.$('#control-details').click();
+  await p.open('commands');
 
   p.hooks['notify.control'] = () => { throw new Error('private-control-detail'); };
   await p.$('#control-check').click();
@@ -713,7 +777,7 @@ panelTest('手机命令更新策略时保留电脑草稿，过期保存被拒绝
   control: { ...CONTROL, installed: true, enabled: true },
 }, async (p) => {
   await p.ready();
-  await p.tab('rules');
+  await p.open('policy');
   await p.$('#policy-mode input[value="system"]').check();
   await p.$('#policy-system').fill('42');
   assert.equal((await p.command('mode orca 9')).ok, true);
@@ -733,26 +797,367 @@ panelTest('手机命令更新策略时保留电脑草稿，过期保存被拒绝
 panelTest('兼容没有 control 字段的旧快照', { control: null }, async (p) => {
   await p.ready();
   await p.tab('rules');
-  await p.$('#control-details').click();
+  assert.equal(await p.text('#commands-entry'), '版本不支持');
+  await p.open('commands');
   assert.equal(await p.text('#control-state'), '版本不支持');
   assert.match(await p.text('#control-description'), /当前插件版本未提供/);
   assert.equal(await p.$('#control-install').isDisabled(), true);
   assert.equal(await p.text('#mute-state'), '未静音');
+  assert.equal(await p.$('#mute').isVisible(), false);
+});
+
+// ---- 二级页面 ----
+
+panelTest('二级页面进入后聚焦标题，返回按钮和 Esc 回到入口', {}, async (p) => {
+  await p.ready();
+  for (const [name, title, back] of [
+    ['policy', 'policy-title', '规则'], ['bot', 'bot-title', '规则'], ['commands', 'control-title', '规则'],
+    ['content', 'content-title', '消息'], ['style', 'style-heading', '消息'],
+  ]) {
+    const owner = VIEWS[name];
+    for (const leave of ['button', 'escape']) {
+      await p.open(name);
+      assert.equal(await p.focused(), title);
+      assert.equal(await p.$(`#home-${owner}`).isVisible(), false);
+      assert.equal(await p.$(`#tab-${owner}`).getAttribute('aria-selected'), 'true');
+      const button = p.$(`#view-${name} [data-back]`);
+      assert.equal((await button.textContent()).trim(), back);
+      if (leave === 'button') await button.click();
+      else await p.page.keyboard.press('Escape');
+      assert.equal(await p.$(`#view-${name}`).isVisible(), false);
+      assert.equal(await p.$(`#home-${owner}`).isVisible(), true);
+      assert.equal(await p.focused(), `open-${name}`);
+    }
+  }
+  // 一级页面没有上一级，Esc 不改变页面。
+  await p.page.keyboard.press('Escape');
+  assert.deepEqual(await p.visiblePages(), ['message']);
+  assert.equal(await p.$('#home-message').isVisible(), true);
+  // 再次点击当前标签也能回到一级页面。
+  await p.open('style');
+  await p.tab('message');
+  assert.equal(await p.$('#home-message').isVisible(), true);
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('返回和切换标签时恢复滚动位置，切换标签保留二级页面', { height: 480 }, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  await p.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const home = await p.scrollY();
+  assert.ok(home > 0);
+  await p.$('#open-commands').click();
+  assert.equal(await p.scrollY(), 0);
+  await p.page.evaluate(() => window.scrollTo(0, 120));
+  const inner = await p.scrollY();
+  assert.ok(inner > 0);
+  await p.tab('service');
+  assert.equal(await p.scrollY(), 0);
+  await p.tab('rules');
+  assert.equal(await p.$('#view-commands').isVisible(), true);
+  assert.ok(Math.abs(await p.scrollY() - inner) <= 1);
+  await p.page.keyboard.press('Escape');
+  assert.ok(Math.abs(await p.scrollY() - home) <= 1);
+  assert.equal(await p.focused(), 'open-commands');
+});
+
+panelTest('聚焦固定页头中的控件不会滚动页面', { height: 480 }, async (p) => {
+  await p.ready();
+  await p.open('commands');
+  for (const id of ['tab-rules', 'enabled']) {
+    const [before, after] = await p.page.evaluate((name) => {
+      document.activeElement?.blur();
+      window.scrollTo(0, 120);
+      const start = window.scrollY;
+      document.getElementById(name).focus(); // 与键盘聚焦一样，允许浏览器滚动
+      return [start, window.scrollY];
+    }, id);
+    assert.ok(before > 0);
+    assert.equal(await p.focused(), id);
+    assert.equal(after, before, id);
+  }
+});
+
+panelTest('Esc 先收起危险确认，离开页面也会收起', {
+  control: { ...CONTROL, installed: true, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.open('commands');
+  const confirm = p.$('#control-uninstall-confirm');
+  await p.$('#control-uninstall').click();
+  await p.page.keyboard.press('Escape');
+  assert.equal(await confirm.isVisible(), false);
+  assert.equal(await p.$('#view-commands').isVisible(), true);
+  assert.equal(await p.focused(), 'control-uninstall');
+
+  await p.$('#control-uninstall').click();
+  await p.$('#view-commands [data-back]').click();
+  await p.open('commands');
+  assert.equal(await confirm.isVisible(), false);
+
+  await p.tab('service');
+  await p.$('#clear').click();
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.$('#confirm').isVisible(), false);
+  assert.equal(await p.focused(), 'clear');
+  assert.equal((await p.snapshot()).configured, true);
+  assert.equal((await p.snapshot()).control.installed, true);
+
+  await p.open('style');
+  await p.$('#style-preset').selectOption('custom');
+  await p.$('#style-title').fill('自定义 {{status}}');
+  await p.$('#style-preset').selectOption('status');
+  await p.$('#style-copy').click();
+  assert.equal(await p.$('#style-confirm').isVisible(), true);
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.$('#style-confirm').isVisible(), false);
+  assert.equal(await p.$('#style-title').inputValue(), '自定义 {{status}}');
+});
+
+panelTest('入口摘要只反映已保存设置，并标出对应草稿', {
+  content: { ...DEFAULT_CONTENT, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.tab('rules');
+  assert.equal(await p.text('#policy-entry'), 'Orca 不活跃 3 分钟后发送');
+  assert.equal(await p.text('#bot-entry'), 'Worker 结束时也会通知');
+  assert.equal(await p.text('#commands-entry'), '未安装');
+  await p.open('policy');
+  await p.$('#policy-orca').fill('8');
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.text('#policy-entry'), 'Orca 不活跃 3 分钟后发送');
+  assert.equal(await p.$('#draft-policy').isVisible(), true);
+
+  await p.tab('message');
+  assert.equal(await p.text('#content-entry'), '本地规则提取 · 最多 300 字');
+  assert.equal(await p.text('#style-entry'), '状态/待办优先 · 未设别名');
+  await p.open('content');
+  await p.$('#content-max').fill('500');
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.text('#content-entry'), '本地规则提取 · 最多 300 字');
+  assert.equal(await p.$('#draft-content').isVisible(), true);
+  assert.equal(await p.$('#draft-style').isVisible(), false);
+
+  await p.open('style');
+  await p.$('#style-device').fill('公司');
+  await p.$('#style-save').click();
+  await p.expectText('#style-result', '样式已保存。');
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.text('#style-entry'), '状态/待办优先 · 本机别名「公司」');
+  // 保存样式不带走另外两份草稿。
+  assert.equal((await p.snapshot()).content.maxChars, 300);
+  assert.equal((await p.snapshot()).policy.orcaMinutes, 3);
+  assert.equal(await p.$('#content-max').inputValue(), '500');
+  assert.equal(await p.$('#policy-orca').inputValue(), '8');
+});
+
+panelTest('消息首页用草稿预览，模拟条件默认收起并显示摘要', {}, async (p) => {
+  await p.ready();
+  await p.tab('message');
+  await eventually(async () => assert.equal(await p.$('#style-sample').isVisible(), true));
+  assert.equal(await p.$('#style-kind').isVisible(), false);
+  assert.equal(await p.text('#sample-summary'), '正常结束 · 不含回复');
+  await p.open('content');
+  await p.$('#content-enabled').click();
+  await p.page.keyboard.press('Escape');
+  await p.expectText('#sample-summary', '正常结束 · 待确认');
+  await p.expectText('#style-sample-body', /联机关卡/);
+  await p.$('#sample-conditions > summary').click();
+  await p.$('#style-reply').selectOption('completed');
+  await p.$('#style-missing').check();
+  await p.expectText('#sample-summary', '正常结束 · 已完成 · 无标题');
+  await p.expectText('#style-sample-body', /订单导出功能已完成/);
+  await p.$('#style-kind').selectOption('failure');
+  await p.expectText('#sample-summary', '执行失败 · 无标题');
+  assert.equal(await p.$('#preview-kind').inputValue(), 'failure');
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('回复开关控制从属选项，内置字段可展开', {}, async (p) => {
+  await p.ready();
+  await p.open('content');
+  assert.equal(await p.$('#content-privacy').isVisible(), true);
+  assert.equal(await p.$('#content-reply-fields').isVisible(), false);
+  await p.$('#content-enabled').click();
+  assert.equal(await p.$('#content-reply-fields').isVisible(), true);
+  await p.$('#content-enabled').click();
+  assert.equal(await p.$('#content-reply-fields').isVisible(), false);
+
+  assert.equal(await p.text('#content-fields-count'), '已选 4 / 5');
+  assert.equal(await p.text('#content-fields-list'), '工作区、Agent、会话短码、电脑本地时间');
+  assert.equal(await p.$('#content-time').isVisible(), false);
+  await p.$('#content-fields > summary').click();
+  await p.$('#content-time').click();
+  assert.equal(await p.text('#content-fields-count'), '已选 3 / 5');
+  await p.$('#content-save').click();
+  await p.expectText('#content-result', /内容设置已保存/);
+  assert.equal((await p.snapshot()).content.showTime, false);
+});
+
+panelTest('关闭“显示回复与待处理内容”时隐藏提取选项，无效字数不阻止保存', {
+  content: { ...DEFAULT_CONTENT, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.open('content');
+  const extract = ['content-mode', 'content-max', 'content-question', 'content-detect'];
+  const visible = async (expected) => {
+    for (const id of extract) assert.equal(await p.$(`#${id}`).isVisible(), expected, id);
+  };
+  await visible(true);
+  // 有效的草稿在隐藏后保留，重新开启仍可继续编辑。
+  await p.$('#content-max').fill('500');
+  await p.$('#content-summary').click();
+  await visible(false);
+  assert.equal(await p.$('#content-summary').isVisible(), true);
+  await p.$('#content-summary').click();
+  await visible(true);
+  assert.equal(await p.$('#content-max').inputValue(), '500');
+
+  // 可见时仍校验；隐藏后恢复已保存的字数，可以正常保存。
+  await p.$('#content-max').fill('9999');
+  await p.$('#content-save').click();
+  await p.expectText('#content-result', /50 到 1000/);
+  assert.deepEqual(p.writes(), []);
+  await p.$('#content-summary').click();
+  await visible(false);
+  assert.equal(await p.$('#content-max').inputValue(), '300');
+  await p.$('#content-save').click();
+  await p.expectText('#content-result', '内容设置已保存，不会读取回复。');
+  assert.deepEqual((await p.snapshot()).content, { ...DEFAULT_CONTENT, enabled: true, showSummary: false });
+});
+
+panelTest('消息内容和样式在别处更改时提示冲突，草稿保留', {}, async (p) => {
+  await p.ready();
+  await p.open('content');
+  await p.$('#content-enabled').click();
+  await p.open('style');
+  await p.$('#style-device').fill('草稿');
+  await p.handle('notify.content', { content: { ...DEFAULT_CONTENT, maxChars: 200 } });
+  await p.handle('notify.style', { style: { ...DEFAULT_STYLE, device: '别处' } });
+  await eventually(async () => assert.equal(await p.$('#style-stale-note').isVisible(), true));
+  assert.equal(await p.$('#style-device').inputValue(), '草稿');
+  await p.open('content');
+  assert.equal(await p.$('#content-stale-note').isVisible(), true);
+  assert.equal(await p.$('#content-enabled').isChecked(), true);
+  await p.$('#content-discard').click();
+  assert.equal(await p.$('#content-max').inputValue(), '200');
+  assert.equal(await p.$('#content-stale-note').isVisible(), false);
+  assert.equal(await p.$('#draft-style').getAttribute('hidden'), null);
+});
+
+panelTest('Orca Bot 的通知效果随已保存设置变化', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  const effects = async () => [
+    await p.text('#effect-reply'), await p.text('#effect-worker'), await p.text('#effect-attention'),
+  ];
+  const expect = (expected) => eventually(async () => assert.deepEqual(await effects(), expected));
+  await expect(['仅提醒状态', '按类型提醒', '保留提醒']);
+  assert.equal(await p.$('#effect-note').isVisible(), false);
+
+  await p.$('#workers-mute').click();
+  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await p.expectText('#bot-entry', '优先接收核心 Bot 回复');
+
+  // 草稿不影响效果，保存后才生效；关闭摘要后不再附带。
+  await p.open('content');
+  await p.$('#content-enabled').click();
+  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await p.$('#content-save').click();
+  await expect(['可附摘要', '已静音', '保留提醒']);
+  await p.handle('notify.content', { content: { ...DEFAULT_CONTENT, enabled: true, showSummary: false } });
+  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await p.handle('notify.content', { content: { ...DEFAULT_CONTENT, enabled: true } });
+  await expect(['可附摘要', '已静音', '保留提醒']);
+  // 自定义模板没有使用回复变量时，不会附带摘要。
+  const custom = { ...DEFAULT_STYLE, preset: 'custom', title: '{{status}}', body: '{{agent}}' };
+  await p.handle('notify.style', { style: custom });
+  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await p.handle('notify.style', { style: { ...custom, body: '{{status}} {{summary}}' } });
+  await expect(['可附摘要', '已静音', '保留提醒']);
+
+  await p.handle('notify.configure', { config: { ...CONFIG, success: false } });
+  await expect(['类型已关闭', '已静音', '保留提醒']);
+  await p.open('bot');
+  assert.equal(await p.$('#effect-note').isVisible(), true);
+  assert.match(await p.text('#effect-note'), /“正常结束”已关闭.*核心 Bot/);
+  assert.match(await p.text('#bot-entry'), /正常结束已关闭/);
+  await p.handle('notify.configure', { config: { ...CONFIG, attention: false } });
+  await expect(['可附摘要', '已静音', '类型已关闭']);
+  await eventually(async () => assert.equal(await p.$('#effect-note').isVisible(), false));
+
+  await p.handle('notify.policy', { policy: { ...POLICY, mode: 'never', waitForIdle: true } });
+  await expect(['不会发送', '不会发送', '不会发送']);
+  assert.match(await p.text('#effect-note'), /永远不发送/);
+});
+
+for (const [name, options, reason] of [
+  ['总开关关闭', { config: { ...CONFIG, enabled: false } }, /总开关已关闭/],
+  ['未配置服务', { target: null, config: { ...CONFIG, enabled: false } }, /尚未配置/],
+  ['平台不支持计时', { platform: 'linux' }, /不是 Windows/],
+  ['临时静音', { control: { ...CONTROL, muteUntil: Date.now() + 3_600_000 } }, /静音至.*暂不发送/],
+]) {
+  panelTest(`Orca Bot 的通知效果说明拦截原因：${name}`, options, async (p) => {
+    await p.ready();
+    await p.open('bot');
+    for (const id of ['effect-reply', 'effect-worker', 'effect-attention']) {
+      assert.equal(await p.text(`#${id}`), '不会发送');
+    }
+    assert.match(await p.text('#effect-note'), reason);
+  });
+}
+
+panelTest('即时保存期间返回上一级，结果在页头提示', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  p.hooks['notify.workers'] = () => gate;
+  await p.$('#workers-mute').click();
+  await p.expectText('#workers-result', '正在保存…');
+  await p.$('#view-bot [data-back]').click();
+  release();
+  await p.expectText('#message', '已静音 Worker 结束通知。');
+  assert.equal(await p.focused(), 'open-bot');
+});
+
+panelTest('保存栏停在底部，矮屏随内容滚动', {}, async (p) => {
+  await p.ready();
+  const bar = (view) => p.$(`#view-${view} .savebar`).evaluate((node) => ({
+    position: getComputedStyle(node).position,
+    gap: Math.abs(window.innerHeight - node.getBoundingClientRect().bottom),
+  }));
+  for (const view of ['policy', 'content', 'style']) {
+    await p.open(view);
+    const { position, gap } = await bar(view);
+    assert.equal(position, 'sticky');
+    assert.ok(gap <= 1, `${view} 保存栏距底部 ${gap}px`);
+  }
+  await p.page.setViewportSize({ width: 360, height: 400 });
+  assert.equal((await bar('style')).position, 'static');
+  assert.equal(await p.$('#top').evaluate((node) => getComputedStyle(node).position), 'static');
 });
 
 for (const width of [240, 320, 360, 560]) {
-  panelTest(`${width}px 无横向溢出，固定页头不遮挡焦点`, { width, height: 480 }, async (p) => {
+  panelTest(`${width}px 无横向溢出，固定页头和保存栏不遮挡焦点`, { width, height: 480 }, async (p) => {
     await p.ready();
-    await p.tab('message');
+    await p.open('content');
     await p.$('#content-enabled').click();
+    await p.open('style');
     await p.$('#style-preset').selectOption('custom');
+    await p.$('#style-device').fill('公司');
     await p.tab('service');
     await p.$('#preset').selectOption('custom');
     await p.page.evaluate(() => {
       for (const node of document.querySelectorAll('details')) node.open = true;
     });
-    for (const name of PAGES) {
-      await p.tab(name);
+    for (const name of [...PAGES, ...Object.keys(VIEWS)]) {
+      if (VIEWS[name]) await p.open(name);
+      else {
+        await p.tab(name);
+        // 标签会回到上次停留的二级页面，再点一次回到一级。
+        if (await p.$(`#page-${name} .view:not([hidden]) [data-back]`).count()) await p.tab(name);
+      }
       const result = await p.page.evaluate(() => {
         const label = (node) => node.id || node.className || node.tagName;
         const wide = [...document.querySelectorAll('body *')].filter((node) => {
@@ -762,14 +1167,17 @@ for (const width of [240, 320, 360, 560]) {
         }).map(label);
         if (document.documentElement.scrollWidth > innerWidth) wide.push('document');
         const top = document.getElementById('top').getBoundingClientRect();
-        const covered = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) :is(button,input,select,textarea,summary)')]
-          .filter((node) => !node.matches(':disabled') && node.getClientRects().length)
-          .reverse()
-          .filter((node) => {
-            node.focus();
-            return node.getBoundingClientRect().top < top.bottom - 1;
-          })
-          .map(label);
+        const bar = [...document.querySelectorAll('.savebar')].find((node) => node.offsetHeight);
+        const hidden = (node) => {
+          node.focus();
+          const box = node.getBoundingClientRect();
+          if (box.top < top.bottom - 1) return true;
+          return Boolean(bar) && !bar.contains(node) && box.bottom > bar.getBoundingClientRect().top + 1;
+        };
+        const nodes = [...document.querySelectorAll('[role="tabpanel"]:not([hidden]) :is(button,input,select,textarea,summary)')]
+          .filter((node) => !node.matches(':disabled') && node.getClientRects().length);
+        // 正向和反向各走一遍，分别检查底部和顶部。
+        const covered = [...nodes.filter(hidden), ...nodes.reverse().filter(hidden)].map(label);
         return { wide, covered };
       });
       assert.deepEqual(result, { wide: [], covered: [] }, name);

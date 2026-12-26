@@ -56,7 +56,7 @@
     status: "先看状态和待确认事项，再看是哪个会话。",
     session: "先看是哪个会话，再看结果。",
     compact: "只留两行，适合手机横幅。",
-    detail: "逐项列出“消息内容”中开启的字段。",
+    detail: "逐项列出“回复与字段”中开启的字段。",
     custom: "自行编写标题和正文。",
   };
   const STYLE_VARS = [
@@ -72,12 +72,32 @@
   const SAMPLE_DELAY = 250;
   const MESSAGE_TIME = 3000;
   const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
+  // 二级页面与所属标签。一级页面为 home-<标签>，入口为 open-<页面>。
+  const VIEWS = { policy: "rules", bot: "rules", commands: "rules", content: "message", style: "message" };
+  // 需要二次确认的操作与对应的取消按钮。
+  const CONFIRMS = {
+    confirm: "cancel-clear",
+    "style-confirm": "style-cancel-copy",
+    "control-uninstall-confirm": "control-cancel-uninstall",
+  };
+  const CONTENT_FIELD_NAMES = {
+    showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "电脑本地时间",
+  };
+  const CONTENT_MODES = { rules: "本地规则提取", excerpt: "原文摘录" };
+  const STYLE_NAMES = {
+    status: "状态/待办优先", session: "会话优先", compact: "极简两行", detail: "字段明细", custom: "自定义",
+  };
+  const REPLY_VAR = /\{\{(?:reply|summary|question|conclusion)\}\}/;
 
   const $ = (id) => document.getElementById(id);
   const switches = [...document.querySelectorAll("[data-key]")];
   const chips = [...document.querySelectorAll("[data-toggle]")]; // 与规则页开关共用 config
   const tabs = [...document.querySelectorAll('[role="tab"]')];
+  const savebars = [...document.querySelectorAll(".savebar")];
 
+  let page = "overview";
+  const opened = { rules: "", message: "" }; // 各标签当前的二级页面，空为一级
+  const scrolls = new Map(); // 各页面离开时的滚动位置
   let snapshot = null;
   let busy = false;
   let subscribed = false;
@@ -168,6 +188,8 @@
         showTitle: value.style.showTitle !== false,
       },
       styles: Object.fromEntries(BUILTIN_STYLES.map((key) => [key, parseTemplates(value.styles[key])])),
+      // 旧 worker 没有此字段时为 null，开关不可用。
+      muteBotWorkers: typeof value.muteBotWorkers === "boolean" ? value.muteBotWorkers : null,
       // 旧 worker 没有 control 字段时仍可使用原有面板，只把快捷命令标为不可用。
       control: missingControl ? {
         enabled: false, available: false, running: false, installed: false, error: "", muteUntil: 0,
@@ -179,41 +201,77 @@
   function showStatus(id, message = "", tone = "") {
     $(id).textContent = message;
     $(id).dataset.tone = tone;
+    measure(); // 提示会改变页头或保存栏高度，随后的聚焦需要新值
     if (id !== "message") return;
     clearTimeout(messageTimer);
     if (tone === "ok") messageTimer = setTimeout(() => showStatus("message"), MESSAGE_TIME);
   }
 
-  // 保存结束后聚焦结果。用户已离开该页时改在页头提示，已移到别处的焦点不抢回。
-  function settle(id, trigger) {
+  // 用户已离开结果所在的页面时，改在页头提示。返回是否已转到页头。
+  function relay(id) {
     const result = $(id);
-    if (result.closest("[hidden]")) {
-      showStatus("message", result.textContent, result.dataset.tone);
-      return;
-    }
-    const active = document.activeElement;
-    if (!active || active === document.body || active === $(trigger)) result.focus();
+    if (!result.closest("[hidden]")) return false;
+    showStatus("message", result.textContent, result.dataset.tone);
+    return true;
   }
 
-  // ---- 分页导航，只切换显示，不提交也不重置草稿 ----
+  // 保存结束后聚焦结果，已移到别处的焦点不抢回。
+  function settle(id, trigger) {
+    if (relay(id)) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === $(trigger)) $(id).focus();
+  }
 
-  function openPage(name) {
+  // ---- 页面导航，只切换显示，不提交也不重置草稿 ----
+
+  // 页头和保存栏高度随提示文字变化，同步给滚动定位，避免挡住聚焦的输入框。
+  function measure() {
+    const { style } = document.documentElement;
+    style.setProperty("--top-height", `${Math.ceil($("top").offsetHeight)}px`);
+    // 隐藏页面的保存栏高度为 0。
+    style.setProperty("--bar-height", `${Math.ceil(Math.max(...savebars.map((bar) => bar.offsetHeight)))}px`);
+  }
+
+  const place = () => `${page}/${opened[page] ?? ""}`;
+
+  // 不指定 view 时回到该标签上次停留的页面。fresh 从顶部开始，否则恢复滚动位置。
+  function show(nextPage, view = opened[nextPage] ?? "", fresh = false) {
+    const from = place();
+    scrolls.set(from, window.scrollY);
+    page = nextPage;
+    if (Object.hasOwn(opened, page)) opened[page] = view;
+    if (place() !== from) {
+      // 离开页面时收起待确认的操作，避免回来后误点。
+      for (const id of Object.keys(CONFIRMS)) $(id).hidden = true;
+    }
     for (const tab of tabs) {
-      const selected = tab.dataset.page === name;
-      if (!selected && tab.getAttribute("aria-selected") === "true") {
-        // 离开页面时收起待确认的操作，避免回来后误点。
-        $("confirm").hidden = true;
-        $("style-confirm").hidden = true;
-        $("control-uninstall-confirm").hidden = true;
-      }
+      const selected = tab.dataset.page === page;
       tab.setAttribute("aria-selected", String(selected));
       tab.tabIndex = selected ? 0 : -1;
       $(tab.getAttribute("aria-controls")).hidden = !selected;
     }
-    window.scrollTo(0, 0);
+    for (const [name, owner] of Object.entries(VIEWS)) $(`view-${name}`).hidden = opened[owner] !== name;
+    for (const [name, current] of Object.entries(opened)) $(`home-${name}`).hidden = current !== "";
+    measure();
+    window.scrollTo(0, fresh ? 0 : scrolls.get(place()) ?? 0);
     // 参数未变时不会重复请求，只补上失败的示例。
-    if (name === "overview") queue(savedSample, 0);
-    if (name === "message") queue(draftSample, 0);
+    if (page === "overview") queue(savedSample, 0);
+    if (page === "message") queue(draftSample, 0);
+  }
+
+  function openView(name) {
+    show(VIEWS[name], name, true);
+    $($(`view-${name}`).getAttribute("aria-labelledby")).focus({ preventScroll: true });
+  }
+
+  // 返回一级页面，焦点回到对应入口。
+  function closeView() {
+    const name = opened[page];
+    if (!name) return;
+    show(page, "");
+    const entry = $(`open-${name}`);
+    entry.focus({ preventScroll: true });
+    entry.scrollIntoView({ block: "nearest" });
   }
 
   // ---- 策略草稿，与其他草稿互不影响 ----
@@ -566,10 +624,10 @@
     const locked = busy || !snapshot;
     for (const control of [...switches, ...chips]) control.disabled = locked;
     for (const id of LOCKABLE) $(id).disabled = locked;
+    $("workers-mute").disabled = locked || snapshot.muteBotWorkers === null;
     $("save").disabled = locked || !isDirty();
     const style = readStyle();
-    const placed = style.preset === "custom" && (style.title.includes("{{device}}") || style.body.includes("{{device}}"));
-    $("style-position").disabled = locked || !style.device || placed;
+    $("style-position").disabled = locked || !style.device || aliasPlaced(style);
     $("style-save").disabled = locked || !isStyleDirty();
     $("policy-save").disabled = locked || !isPolicyDirty();
     $("content-save").disabled = locked || !isContentDirty();
@@ -577,6 +635,7 @@
     const canSimulate = readsReply(readContent()) && $("style-kind").value === "success";
     $("style-reply").disabled = locked || !canSimulate;
     $("style-reply-hint").hidden = canSimulate;
+    $("sample-summary").textContent = sampleSummary(canSimulate);
     $("style-default").disabled = locked
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     const control = snapshot?.control;
@@ -596,11 +655,24 @@
     renderDrafts();
   }
 
-  // 在标签上标出未保存的页面，切页后仍能看到。
+  // 收起模拟条件时，仍能看到当前选择。
+  function sampleSummary(canSimulate) {
+    const label = (id) => $(id).selectedOptions[0].textContent.replace(/（.*$/, "");
+    const reply = canSimulate ? label("style-reply") : "不含回复";
+    return [
+      label("style-kind"),
+      $("style-kind").value === "success" && reply,
+      $("style-missing").checked && "无标题",
+    ].filter(Boolean).join(" · ");
+  }
+
+  // 在标签和入口上标出未保存的页面，切页后仍能看到。
   function renderDrafts() {
+    const views = { policy: isPolicyDirty(), content: isContentDirty(), style: isStyleDirty() };
+    for (const [name, value] of Object.entries(views)) $(`draft-${name}`).hidden = !value;
     const dirty = {
-      rules: isPolicyDirty(),
-      message: isContentDirty() || isStyleDirty(),
+      rules: views.policy,
+      message: views.content || views.style,
       service: isDirty(),
     };
     for (const page of Object.keys(PAGE_NAMES)) $(`dirty-${page}`).hidden = !dirty[page];
@@ -627,7 +699,7 @@
 
   function contentHint(content) {
     if (!content.enabled) return "当前选择：不读取回复。";
-    if (!content.showSummary) return "回复摘要已关闭，因此不会读取回复。";
+    if (!content.showSummary) return "“显示回复与待处理内容”已关闭，因此不会读取回复。";
     return CONTENT_HINTS[content.mode];
   }
 
@@ -635,7 +707,13 @@
     const content = readContent();
     const dirty = isContentDirty();
     $("content-reply-fields").hidden = !content.enabled;
+    // 两个开关任一关闭时，提取选项都不会生效。
+    $("content-extract-fields").hidden = !readsReply(content);
     $("content-hint").textContent = contentHint(content);
+    const fields = Object.keys(CONTENT_FIELD_NAMES);
+    const chosen = fields.filter((key) => content[key]).map((key) => CONTENT_FIELD_NAMES[key]);
+    $("content-fields-list").textContent = chosen.join("、") || "未选择字段";
+    $("content-fields-count").textContent = `已选 ${chosen.length} / ${fields.length}`;
     $("content-state").textContent = dirty ? "未保存" : "已保存";
     $("content-state").dataset.tone = dirty ? "warn" : "ok";
     $("content-discard").hidden = !dirty;
@@ -668,12 +746,10 @@
     $("header-unmute").hidden = !muted;
     $("overview-mute").hidden = !muted;
     $("overview-mute-until").textContent = description;
+    $("mute").hidden = !muted;
     $("mute-state").textContent = muted ? "已静音" : "未静音";
     $("mute-state").dataset.tone = muted ? "warn" : "ok";
-    $("mute-description").textContent = muted
-      ? `${description}。到时自动恢复；也可现在取消。`
-      : "快捷命令设置的临时静音会显示在这里。";
-    $("rules-unmute").hidden = !muted;
+    $("mute-description").textContent = muted ? `${description}。到时自动恢复；也可现在取消。` : description;
     scheduleMuteExpiry();
   }
 
@@ -684,6 +760,8 @@
         : !control.installed ? "未安装"
           : !control.enabled ? "控制已关闭"
             : control.running ? "已连接" : "待检查";
+    $("commands-entry").textContent = control.known && control.available && control.installed
+      ? `已安装 · ${state}` : state;
     $("control-state").textContent = state;
     $("control-state").dataset.tone = control.running ? "ok"
       : control.error || !control.available ? "warn" : "";
@@ -735,6 +813,7 @@
     const detail = isMuted() ? muteText() : !configured ? "未配置服务"
       : config.enabled && reason ? "当前不会发送" : format;
     $("summary").textContent = `${state} · ${detail}`;
+    $("summary").dataset.state = !config.enabled ? "off" : reason ? "warn" : "on";
 
     $("setup").hidden = configured;
     $("overview-condition").textContent = conditionText(policy);
@@ -750,12 +829,79 @@
     $("saved-target").textContent = configured ? `已保存：${[format, target.host].filter(Boolean).join(" · ")}` : "";
   }
 
+  // 一级页面的入口摘要，只反映已保存的设置。
+  function renderEntries() {
+    const { policy, content, style, config, muteBotWorkers } = snapshot;
+    const timed = Object.hasOwn(POLICY_TIMERS, policy.mode);
+    const unsupported = timerUnsupported(snapshot);
+    $("policy-entry").textContent = [
+      timed ? `${conditionText(policy)}后发送` : conditionText(policy),
+      unsupported ? "当前平台不支持" : timed && !policy.waitForIdle && "不补发",
+    ].filter(Boolean).join(" · ");
+    $("policy-entry").dataset.tone = unsupported ? "warn" : "";
+
+    let bot = "Worker 结束时也会通知";
+    if (muteBotWorkers === null) bot = "当前版本不支持";
+    else if (muteBotWorkers) bot = config.success ? "优先接收核心 Bot 回复" : "Worker 已静音 · 正常结束已关闭";
+    $("bot-entry").textContent = bot;
+    $("bot-entry").dataset.tone = muteBotWorkers && !config.success ? "warn" : "";
+
+    $("content-entry").textContent = readsReply(content)
+      ? `${CONTENT_MODES[content.mode]} · 最多 ${content.maxChars} 字` : "不读取回复";
+    $("style-entry").textContent = `${STYLE_NAMES[style.preset]} · ${
+      style.device ? `本机别名「${style.device}」` : "未设别名"}`;
+  }
+
+  // 已保存的样式和请求体是否会带上回复内容。
+  function carriesReply({ content, style, target }) {
+    if (!readsReply(content)) return false;
+    const custom = style.preset === "custom";
+    const inTitle = custom && REPLY_VAR.test(style.title);
+    const inBody = !custom || REPLY_VAR.test(style.body);
+    if (target.preset !== "custom") return inTitle || inBody;
+    return REPLY_VAR.test(target.template)
+      || (inTitle && target.template.includes("{{title}}"))
+      || (inBody && target.template.includes("{{body}}"));
+  }
+
+  // Orca Bot 页的实际效果，由全部已保存的设置共同决定。
+  function renderBot() {
+    const { config, muteBotWorkers } = snapshot;
+    const reason = silentReason(snapshot);
+    const effect = (id, on, message, tone = "") => {
+      const [label, state] = reason ? ["不会发送", "warn"] : on ? [message, tone] : ["类型已关闭", "off"];
+      $(id).textContent = label;
+      $(id).dataset.tone = state;
+    };
+    effect("effect-reply", config.success, carriesReply(snapshot) ? "可附摘要" : "仅提醒状态");
+    effect("effect-worker", ["success", "failure", "cancelled", "neutral"].some((key) => config[key]),
+      muteBotWorkers ? "已静音" : "按类型提醒", muteBotWorkers ? "off" : "");
+    effect("effect-attention", config.attention, "保留提醒");
+
+    const note = [
+      reason,
+      !config.success && "“正常结束”已关闭，不会收到核心 Bot 的正常回复，可在规则页的“通知类型”中开启",
+    ].filter(Boolean).map((line) => `${line}。`).join("");
+    // 内容未变时不重写，避免后台推送引起重复播报。
+    if ($("effect-note").textContent !== note) $("effect-note").textContent = note;
+    $("effect-note").hidden = !note;
+  }
+
+  // 自定义模板已安排别名时，位置设置不起作用。
+  const aliasPlaced = ({ preset, title, body }) => (
+    preset === "custom" && (title.includes("{{device}}") || body.includes("{{device}}"))
+  );
+
   function renderStyle() {
-    const { preset, title, body } = readStyle();
+    const style = readStyle();
+    const { preset, title, body } = style;
     const custom = preset === "custom";
     const dirty = isStyleDirty();
+    const placed = aliasPlaced(style);
     $("style-hint").textContent = STYLE_HINTS[preset];
     $("style-fields").hidden = !custom;
+    $("style-position-field").hidden = !style.device || placed;
+    $("style-placed-note").hidden = !style.device || !placed;
     $("style-copy").hidden = custom;
     $("style-title-count").textContent = `${title.length}/${TITLE_MAX}`;
     $("style-body-count").textContent = `${body.length}/${BODY_MAX}`;
@@ -793,9 +939,12 @@
   function render() {
     if (snapshot) {
       for (const input of switches) input.checked = snapshot.config[input.dataset.key];
+      $("workers-mute").checked = snapshot.muteBotWorkers === true;
       $("platform-note").hidden = !timerUnsupported(snapshot);
       $("retry").hidden = true;
       renderOverview();
+      renderEntries();
+      renderBot();
       renderPolicy();
       renderContent();
       renderStyle();
@@ -909,7 +1058,13 @@
 
   // ---- 交互 ----
 
-  for (const tab of tabs) tab.addEventListener("click", () => openPage(tab.dataset.page));
+  // 再次点击当前标签回到一级页面，切换标签则保留各自停留的位置。
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => {
+      if (tab.dataset.page === page) show(page, "");
+      else show(tab.dataset.page);
+    });
+  }
 
   document.querySelector('[role="tablist"]').addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -922,25 +1077,38 @@
     }[event.key];
     if (index < 0 || next === undefined) return;
     event.preventDefault();
-    openPage(tabs[next].dataset.page);
-    tabs[next].focus();
+    show(tabs[next].dataset.page);
+    tabs[next].focus({ preventScroll: true });
   });
 
   // 入口所在页面会隐藏，因此把焦点交给目标页面的标题。
   for (const button of document.querySelectorAll("[data-go]")) {
     button.addEventListener("click", () => {
-      openPage(button.dataset.go);
+      show(button.dataset.go, button.dataset.view ?? "", true);
       $(button.dataset.focus).focus({ preventScroll: true });
     });
   }
 
-  for (const button of document.querySelectorAll("[data-jump]")) {
-    button.addEventListener("click", () => {
-      const heading = $(button.dataset.jump);
-      heading.focus({ preventScroll: true });
-      heading.scrollIntoView({ block: "start" });
-    });
+  for (const button of document.querySelectorAll("[data-open]")) {
+    button.addEventListener("click", () => openView(button.dataset.open));
   }
+  for (const button of document.querySelectorAll("[data-back]")) button.addEventListener("click", closeView);
+
+  // Esc 先收起待确认的操作，再返回一级页面。输入法组字时不处理。
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const pending = Object.keys(CONFIRMS).find((id) => !$(id).hidden);
+    if (!pending && !opened[page]) return;
+    event.preventDefault();
+    if (pending) $(CONFIRMS[pending]).click();
+    else closeView();
+  });
+
+  // 浏览器聚焦多行输入框时只露出光标所在行，这里保证整个输入框可见。
+  document.addEventListener("focusin", (event) => {
+    if (event.target.matches("textarea")) event.target.scrollIntoView({ block: "nearest" });
+  });
 
   for (const sampler of [draftSample, savedSample]) {
     $(`${sampler.card}-retry`).addEventListener("click", () => queue(sampler, 0));
@@ -978,6 +1146,36 @@
       setFlag(chip.dataset.toggle, !snapshot.config[chip.dataset.toggle]);
     });
   }
+
+  $("workers-mute").addEventListener("change", async (event) => {
+    if (busy || !snapshot) {
+      render();
+      return;
+    }
+    const mute = event.target.checked;
+    const failed = "Orca Bot 设置未能确认保存，请检查开关后重试。";
+    await exclusive(async () => {
+      showStatus("workers-result", "正在保存…");
+      try {
+        const result = await request("notify.workers", { mute });
+        if (result?.ok !== true) {
+          showStatus("workers-result", text(result?.error) || failed, "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (snapshot.muteBotWorkers !== mute) showStatus("workers-result", failed, "error");
+        else showStatus("workers-result", mute ? "已静音 Worker 结束通知。" : "已恢复 Worker 结束通知。", "ok");
+      } catch {
+        showStatus("workers-result", failed, "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+        } catch {
+          // 无法重新读取时，回到最后一次已知状态。
+        }
+      }
+    });
+    relay("workers-result");
+  });
 
   function policyChanged() {
     if (!snapshot) return;
@@ -1075,8 +1273,8 @@
 
   for (const id of Object.values(CONTENT_FLAGS)) {
     $(id).addEventListener("change", () => {
-      // 关闭读取会隐藏字数，无效时恢复已保存的值，避免看不见的错误阻止保存。
-      if (snapshot && !$("content-enabled").checked && Number.isNaN(readMaxChars())) {
+      // 关闭读取或显示会隐藏字数，无效时恢复已保存的值，避免看不见的错误阻止保存。
+      if (snapshot && !readsReply(readContent()) && Number.isNaN(readMaxChars())) {
         $("content-max").value = String(snapshot.content.maxChars);
       }
       contentChanged(0);
@@ -1168,6 +1366,7 @@
   for (const id of ["style-missing", "style-reply"]) {
     $(id).addEventListener("change", () => {
       clearPreview();
+      updateControls();
       queueSample(0);
     });
   }
@@ -1415,6 +1614,7 @@
         showStatus(statusId, "操作失败，请确认插件仍在运行后重试。", "error");
       }
     });
+    if (statusId !== "message") relay(statusId);
   }
 
   $("control-enabled").addEventListener("change", (event) => {
@@ -1457,10 +1657,15 @@
     $(snapshot?.control.installed ? "control-uninstall" : "control-install").focus();
   });
 
-  for (const [id, statusId] of [
-    ["header-unmute", "message"], ["overview-unmute", "message"], ["rules-unmute", "mute-result"],
-  ]) {
-    $(id).addEventListener("click", () => controlAction("unmute", statusId, "已取消静音。"));
+  for (const id of ["header-unmute", "overview-unmute", "rules-unmute"]) {
+    $(id).addEventListener("click", async () => {
+      await controlAction("unmute", "message", "已取消静音。");
+      // 取消后按钮随提示一起隐藏，焦点交给当前标签。
+      const active = document.activeElement;
+      if (!active || active === document.body || active.closest("[hidden]")) {
+        $(`tab-${page}`).focus({ preventScroll: true });
+      }
+    });
   }
 
   function selectCommand(node) {
@@ -1493,10 +1698,18 @@
 
   $("retry").addEventListener("click", load);
 
-  // 页头高度随提示文字变化，同步给滚动定位，避免挡住聚焦的输入框。
-  new ResizeObserver(() => {
-    document.documentElement.style.setProperty("--top-height", `${Math.ceil($("top").offsetHeight)}px`);
-  }).observe($("top"));
+  // 保存栏因提示变高时，让正在编辑的字段保持可见。
+  const chrome = new ResizeObserver(() => {
+    measure();
+    const active = document.activeElement;
+    const bar = savebars.find((item) => item.offsetHeight > 0);
+    if (!bar || !active || getComputedStyle(bar).position !== "sticky") return;
+    if (!bar.parentElement.contains(active) || bar.contains(active)) return;
+    const { top, bottom } = active.getBoundingClientRect();
+    const edge = bar.getBoundingClientRect().top;
+    if (top < window.innerHeight && bottom > edge) active.scrollIntoView({ block: "nearest" });
+  });
+  for (const node of [$("top"), ...savebars]) chrome.observe(node);
 
   load();
 })();

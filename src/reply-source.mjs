@@ -1,82 +1,15 @@
-import { execFile as nodeExecFile } from 'node:child_process';
-import { lstat as nodeLstat } from 'node:fs/promises';
-import path from 'node:path';
+import { parseResult, untilAbort, withOrcaCli } from './orca-cli.mjs';
 
-const TIMEOUT_MS = 5000; // 整次读取的总时限，包含列表与消息核对
-const MAX_BYTES = 1024 * 1024;
 const MAX_ID_LENGTH = 512;
 const HOST_LIST_LIMIT = 50; // 宿主 agents.list 的条数上限
 const PROMPT_ENTRIES = 20; // 待处理项之后可能还有并行的工具，只在最近这些条目中查找
 const MAX_TEXT = 20_000;
 const PREVIEW_LENGTH = 200; // Orca 的 Chat 预览上限
 const PREVIEW_SCAN = PREVIEW_LENGTH * 8 + 64; // Orca 生成预览时最多扫描的原文长度
-// 前者会让 Electron 程序变成普通 Node，后者可注入代码或参数。
-const OMITTED_ENV = new Set(['ELECTRON_RUN_AS_NODE', 'NODE_OPTIONS', 'BUN_BE_BUN', 'BUN_OPTIONS']);
 
 const isId = (v) => typeof v === 'string' && v.length > 0 && v.length <= MAX_ID_LENGTH
   && !/[\u0000-\u001f\u007f]/.test(v);
 const isTime = (v) => Number.isFinite(v) && v > 0;
-
-/** 通过桌面 Worker 的宿主路径定位 CLI，不查 PATH、cwd 或注册表。 */
-function cliPath({ platform, electron, bun, execPath, resourcesPath, env }) {
-  const win = path.win32;
-  if (platform !== 'win32') return null;
-  if (typeof execPath !== 'string' || !/^[A-Za-z]:[\\/]/.test(execPath)) return null;
-  const host = win.normalize(execPath);
-  if (bun && /^orca-runtime(?:-[a-f0-9]{16})?\.exe$/i.test(win.basename(host))) {
-    // AOT Worker 由 Orca 传入安装资源目录，运行时本身可能位于用户数据目录。
-    const dir = env.ORCA_APP_RESOURCES_PATH;
-    if (typeof dir !== 'string' || !/^[A-Za-z]:[\\/]/.test(dir)
-      || win.basename(dir).toLowerCase() !== 'resources' || dir.split(/[\\/]/).includes('..')) return null;
-    return win.join(dir, 'bin', 'orca.exe');
-  }
-  if (!electron || win.basename(host).toLowerCase() !== 'orca.exe') return null;
-
-  const resources = win.join(win.dirname(host), 'resources');
-  // resourcesPath 可能缺失；存在时必须与宿主程序属于同一安装。
-  if (resourcesPath != null && (typeof resourcesPath !== 'string'
-    || win.relative(resources, win.normalize(resourcesPath)) !== '')) return null;
-  return win.join(resources, 'bin', 'orca.exe');
-}
-
-/** 返回标准输出；失败、超时或取消均返回空字符串，错误内容直接丢弃。 */
-function run(execFile, file, args, options, signal) {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve('');
-      return;
-    }
-    // 不等子进程真正退出，避免管道被孙进程占用时卡住。
-    signal.addEventListener('abort', () => resolve(''), { once: true });
-    try {
-      const child = execFile(file, args, { ...options, signal }, (error, stdout) => {
-        resolve(error ? '' : stdout);
-      });
-      child?.stdin?.on('error', () => {});
-      child?.stdin?.end();
-    } catch {
-      resolve('');
-    }
-  });
-}
-
-/** 等待 promise；中止或失败时得到 undefined，不会一直挂起。 */
-function untilAbort(promise, signal) {
-  return new Promise((resolve) => {
-    if (signal.aborted) resolve(undefined);
-    signal.addEventListener('abort', () => resolve(undefined), { once: true });
-    promise.then(resolve, () => resolve(undefined));
-  });
-}
-
-function parseResult(stdout) {
-  try {
-    const response = JSON.parse(stdout);
-    return response?.ok === true ? response.result : null;
-  } catch {
-    return null;
-  }
-}
 
 /** 在完整的列表中找到事件所属窗格的唯一一行。 */
 function matchRow(stdout, worktreeId, paneKey) {
@@ -219,60 +152,22 @@ async function findPrompt(cli, payload) {
   return await isHostTurn(cli, row, payload) ? prompt : null;
 }
 
-/** 核对运行环境后执行 task；环境不符、取消或超时返回 undefined。 */
-async function withCli(task, payload, signal, {
-  platform = process.platform,
-  electron = Boolean(process.versions.electron),
-  bun = Boolean(process.versions.bun),
-  execPath = process.execPath,
-  resourcesPath = process.resourcesPath,
-  env = process.env,
-  execFile = nodeExecFile,
-  lstat = nodeLstat,
-  timeoutMs = TIMEOUT_MS,
-  listAgents,
-}) {
+/** 核对事件后执行 task；事件无效、环境不符、取消或超时返回 undefined。 */
+async function withCli(task, payload, signal, { listAgents, ...options }) {
   const { paneKey, receivedAt } = payload;
-  if (!isId(paneKey) || !Number.isFinite(receivedAt)) return undefined;
   const id = payload.workspaceId ?? payload.workspaceListId;
-  const file = cliPath({ platform, electron, bun, execPath, resourcesPath, env });
-  if (!file || !isId(id) || signal?.aborted) return undefined;
-
-  const controller = new AbortController();
-  const cancel = () => controller.abort();
-  const timer = setTimeout(cancel, timeoutMs);
-  signal?.addEventListener('abort', cancel, { once: true });
-  try {
-    if (!(await lstat(file)).isFile()) return undefined; // 符号链接也不接受
-    const options = {
-      cwd: path.win32.dirname(file),
-      env: Object.fromEntries(
-        Object.entries(env).filter(([name]) => !OMITTED_ENV.has(name.toUpperCase())),
-      ),
-      shell: false,
-      windowsHide: true,
-      encoding: 'utf8',
-      timeout: timeoutMs,
-      maxBuffer: MAX_BYTES,
-    };
-    const invoke = args => run(execFile, file, args, options, controller.signal);
-    const selector = id.startsWith('identity:') ? id : `id:${id}`;
-    // 中止后各步都得到空结果，因此不会再启动新的命令或查询。
-    const value = await task({
-      listRow: async () => matchRow(
-        await invoke(['agent', 'list', '--worktree', selector, '--json']), id, paneKey,
-      ),
-      read: async (row, limit) => parseResult(await invoke(
-        ['agent', 'read', `orca_session_id:${row.orcaSessionId}`, '--limit', String(limit), '--json'],
-      )),
-      hostAgents: async () => (typeof listAgents === 'function' && !controller.signal.aborted
-        ? untilAbort(Promise.resolve().then(listAgents), controller.signal) : undefined),
-    }, payload);
-    return controller.signal.aborted ? undefined : value;
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', cancel);
-  }
+  if (!isId(paneKey) || !Number.isFinite(receivedAt) || !isId(id)) return undefined;
+  const selector = id.startsWith('identity:') ? id : `id:${id}`;
+  return withOrcaCli((invoke, active) => task({
+    listRow: async () => matchRow(
+      await invoke(['agent', 'list', '--worktree', selector, '--json']), id, paneKey,
+    ),
+    read: async (row, limit) => parseResult(await invoke(
+      ['agent', 'read', `orca_session_id:${row.orcaSessionId}`, '--limit', String(limit), '--json'],
+    )),
+    hostAgents: async () => (typeof listAgents === 'function' && !active.aborted
+      ? untilAbort(Promise.resolve().then(listAgents), active) : undefined),
+  }, payload), signal, options);
 }
 
 /**
