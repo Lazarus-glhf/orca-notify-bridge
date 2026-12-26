@@ -1,23 +1,47 @@
-# Orca Notify Bridge 0.13.0 发布候选
+# Orca Notify Bridge 0.13.0
 
 Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向你配置的一个 HTTPS 服务发送 JSON，由服务端转发到手机等渠道。默认在连续 3 分钟没有操作 Orca 后才发送。
 
-完整功能需要 Windows 版 Orca 1.4.277 或更新版本。投递通知无需安装 `orca-notify` 控制工具，也无需安装 npm 依赖。
+需要 Orca 1.4.277 或更新版本，完整功能仅支持 Windows。普通通知不需要独立的 `orca-notify` 控制工具，也无需安装 npm 依赖。
 
-> 0.13.0 是待验收的发布候选，尚未发布。[公开仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)的 `main` 分支可能仍是较早版本。
+[English quick start](#quick-start) · [0.13.0 发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.13.0)
+
+| 下载 | 用途 |
+| --- | --- |
+| [orca-notify-bridge-0.13.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-bridge-0.13.0.zip) | 插件，必需 |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，用于从手机或终端调整通知 |
 
 ## 快速上手
 
-1. 将候选插件包解压到固定目录，在 Orca 的 Settings → Plugins → Development folders 中添加该目录，核对权限后启用。也可[从 GitHub 安装](#从-github-安装) `main` 上的版本。
+开始前，请准备一个可接收通知的 HTTPS 服务，例如已有的 Apprise 接口。插件不提供推送服务。
+
+1. 下载插件包并解压到固定的新文件夹，在 Orca 的 Settings → Plugins → Development folders 中添加该文件夹，核对权限后启用。
 2. 打开 Notify Bridge 侧栏的「服务」页，选择 Apprise、飞书卡片或自定义 JSON，填写 HTTPS 地址和需要的请求头。
-3. 填入有效地址后，「保存目标」上方会列出将外发的内容。核对后保存，再发送一条模拟测试，在接收端确认收到。
-4. 打开顶部的总开关。默认的策略是「Orca 不活跃时发送」，想立即收到通知可改为「永远发送」。
+3. 核对「保存目标」上方列出的外发内容，再点击「保存目标」。
+4. 点击「发送测试通知」，在手机等接收端确认收到带「模拟测试」标记的消息。侧栏提示成功只表示服务已接收请求。
+5. 打开顶部的总开关。默认在 Orca 连续 3 分钟不活跃后发送。想立即收到通知，或使用的不是 Windows，请在「规则 → 发送策略」选择「永远发送」并点击「保存策略」。
+6. 运行一个简短的 Agent 任务，确认能收到真实通知。没有收到时参见[发送时机与排查](#发送时机与排查)。
 
 需要用手机或终端调整通知时，再[安装可选的控制工具](#从手机调整这台电脑的通知)。
 
+## Quick start
+
+Orca Notify Bridge sends Orca agent task notifications to one HTTPS service that you configure. The plugin interface is in Chinese, so the labels below are shown as they appear on screen.
+
+**Requirements** Orca 1.4.277 or later, and an HTTPS service that can receive notifications, such as an existing Apprise endpoint. Full functionality requires Windows. On other systems only status notifications with the 永远发送 (always send) policy may work, and this is untested.
+
+1. Download [orca-notify-bridge-0.13.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-bridge-0.13.0.zip) and extract it to a new permanent folder. Regular notifications do not need the separate `orca-notify` CLI.
+2. In Orca, open Settings → Plugins → Development folders, add the folder, review the permissions and enable the plugin.
+3. Open the Notify Bridge sidebar and go to 服务 (Service). Choose Apprise, 飞书卡片 (Feishu card) or 自定义 JSON (custom JSON), then enter the HTTPS URL and any required headers.
+4. Review the list of outgoing data and click 保存目标 (Save target).
+5. Click 发送测试通知 (Send test notification) and check that the message arrives on your phone or other receiver. A success message in the sidebar only means that the service accepted the request.
+6. Turn on the main switch at the top. By default, notifications are sent after Orca has been inactive for 3 minutes. To send them immediately, open 规则 → 发送策略 (Rules → Sending policy), select 永远发送 (Always send) and click 保存策略 (Save policy).
+
+**Privacy** Notifications may include the workspace name, session title, agent, status and time. A session title may contain part of your first message and can be turned off. Reading replies, questions and approval titles is off by default.
+
 ## 授权与已知限制
 
-**插件权限**：插件以受信任的 Worker 运行，请只从你信任的来源安装。
+**插件权限**　插件以受信任的 Worker 运行，请只从你信任的来源安装。
 
 | 权限 | 用途 |
 | --- | --- |
@@ -29,16 +53,16 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 
 它还会按已启用的功能在本机运行 PowerShell、Orca CLI 或 `orca-notify`，各节有具体说明。
 
-**外发内容**：通知只发往你保存的一个 HTTPS 地址，默认可能包含工作区名、会话标题、Agent、状态和时间。会话标题可能含首条消息片段，可以关闭。读取回复、问题和授权标题默认关闭。
+**外发内容**　通知只发往你保存的一个 HTTPS 地址，默认可能包含工作区名、会话标题、Agent、状态和时间。会话标题可能含首条消息片段，可以关闭。读取回复、问题和授权标题默认关闭。
 
 **已知限制**
 
 - 两种不活跃策略、读取回复与问题、Orca Bot 归属查询和本机控制只支持 Windows。其他系统可尝试「永远发送」的状态通知，未经验证。
-- 目前依据 Orca 源码、模拟数据和离线测试开发，Windows 安装、不活跃计时、内容读取、手机控制和真实投递仍待实机验证。
+- 现有功能已在 Windows 上实测通过，但没有逐一验证所有消息服务和下游渠道。请用自己的服务发送测试通知确认。
 - 「已发送」只表示服务返回了 HTTP 2xx，不代表手机已收到。插件不自动重试。
 - 敏感信息识别可能漏判。开启内容读取前，请确认可以把这些内容发给所配置的服务及其下游渠道。
 
-**许可**：本项目自有代码采用 [MIT 许可](LICENSE)，版权归 2026 Lazarus-glhf。控制工具包含的第三方组件沿用各自的许可，全文在源码仓库的 `bin/` 目录和控制工具包中。
+**许可**　本项目自有代码采用 [MIT 许可](LICENSE)，版权归 2026 Lazarus-glhf。控制工具包含的第三方组件沿用各自的许可，全文在源码仓库的 `bin/` 目录和控制工具包中。
 
 ## 0.13.0 的变化
 
@@ -60,7 +84,7 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 
 ## 设置 Orca Bot 的通知
 
-打开「规则 → Orca Bot」。三项静音默认关闭，此时 Bot 的通知跟随全局设置。开启一次即对所有 Bot 生效，无需逐个配置。开启任一项后，插件会在本机查询其他工作区的信息，可能包含正文。首次成功开启时页面会提示一次，完整说明见页头右侧的「帮助」和下文。展开或收起帮助不会修改设置。是否首次由已保存的三项静音值判断：任一项保存过开或关，就不再提示，重新打开面板、全部关闭或重启插件后也一样。升级前已设置过 Worker 静音的也不会提示。保存失败不算，可以重试。插件不为此另存标记，也不使用浏览器存储。
+打开「规则 → Orca Bot」。三项静音默认关闭，此时 Bot 的通知跟随全局设置。开启一次即对所有 Bot 生效，无需逐个配置。开启任一项后，插件会在本机查询其他工作区的信息，可能包含正文。首次成功开启时页面会提示一次，完整说明见页头右侧的「帮助」和下文。展开或收起帮助不会修改设置。是否首次由已保存的三项静音值判断。任一项保存过开或关，就不再提示，重新打开面板、全部关闭或重启插件后也一样。升级前已设置过 Worker 静音的也不会提示。保存失败不算，可以重试。插件不为此另存标记，也不使用浏览器存储。
 
 | 设置 | 开启后不再通知 | 仍会通知 |
 | --- | --- | --- |
@@ -68,7 +92,7 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 | 静音 Worker 结束通知 | Worker 的正常结束、失败、取消和结果未确认 | 核心 Bot 的回复，以及所有需要处理 |
 | 静音提问与授权请求 | 核心 Bot 和 Worker 的提问与授权请求 | 核心 Bot 和 Worker 的结束通知 |
 
-**开启「静音提问与授权请求」的风险**：Bot 等你回答或授权时不会有任何通知，任务可能一直停在那里。建议保持关闭。事件不能可靠区分授权和提问，因此两者只能一起静音。
+**开启「静音提问与授权请求」的风险**　Bot 等你回答或授权时不会有任何通知，任务可能一直停在那里。建议保持关闭。事件不能可靠区分授权和提问，因此两者只能一起静音。
 
 「仍会通知」以全局设置允许为前提。这三项只能减少通知。总开关、发送策略、临时静音或对应的全局通知类型已经拦截时，关闭静音也不会发送。例如核心 Bot 的正常回复属于「正常结束」类型，关闭该类型后就收不到。
 
@@ -83,19 +107,19 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 
 「回复与字段」是全局设置，对所有会话生效，不能只为 Bot 修改。
 
-**隐私**：开启任一静音后，只在可能被它静音的通知发送前，在本机运行 `orca worktree ps --limit 2000 --json`。它会向本插件返回各工作区的提示词、回复、工具参数等内容，即使「读取本轮回复」或「显示回复与待处理内容」已关闭也一样。插件只在内存中使用归属、主机、状态和时间字段，其余内容随即丢弃，不保存、不外发。归属查询不调用 `agent read`，已静音的通知也不会触发回复或问题的读取。「最近」只记录类型和「已静音 Bot Worker」这类固定文字，不含任何名称。三项都关闭时不运行该命令。
+**隐私**　开启任一静音后，只在可能被它静音的通知发送前，在本机运行 `orca worktree ps --limit 2000 --json`。它会向本插件返回各工作区的提示词、回复、工具参数等内容，即使「读取本轮回复」或「显示回复与待处理内容」已关闭也一样。插件只在内存中使用归属、主机、状态和时间字段，其余内容随即丢弃，不保存、不外发。归属查询不调用 `agent read`，已静音的通知也不会触发回复或问题的读取。「最近」只记录类型和「已静音 Bot Worker」这类固定文字，不含任何名称。三项都关闭时不运行该命令。
 
 - **判断依据**　只使用 Orca 返回的归属字段，不看标题或名称。工作区和窗格须唯一匹配，进入结束或等待状态的时刻须与事件完全相同，避免窗格复用时误用旧结果。需要处理还要求列表中的等待状态与事件一致。
 - **无法确认时照常发送**　包括旧版 Orca 缺少所需字段、列表被截断、数据无效、同一工作区 ID 出现在多台主机、父会话循环、状态与事件不符、超时和非 Windows 桌面环境。「最近」会显示「未能确认是否为 Bot Worker」或「未能确认是否为 Bot 会话」。
 - **耗时**　每次查询最多 5 秒，连同排队和一次重查，需要查询的通知最多延迟 10 秒。开启「静音提问与授权请求」后，独立会话的提问和授权提醒也会受此影响。同时发生的事件合并查询，同一时间只运行一个。等待期间任务已恢复时，旧的「需要处理」会取消。
 - **多轮回复**　核心 Bot 若在每个 Worker 完成后都回复一次，这些都是它的正常回复，插件不会合并或猜测哪条是最终汇总。选择「永远发送」时逐条发送。两种计时策略沿用原规则，新一轮开始会取消上一轮尚未发出的提醒。
-- **已知限制**　Orca 的列表不提供仅以终端句柄记录的父会话，Home 中的这类 Worker 会按核心 Bot 处理。Home 中的核心会话若自身被其他 Bot 会话派发了任务，也会按 Worker 处理。本功能依据 Orca 源码和模拟数据测试，尚未在 Windows 实机验证。
+- **已知限制**　Orca 的列表不提供仅以终端句柄记录的父会话，Home 中的这类 Worker 会按核心 Bot 处理。Home 中的核心会话若自身被其他 Bot 会话派发了任务，也会按 Worker 处理。
 
 ## 从手机调整这台电脑的通知
 
 本机控制是可选功能，仅支持 Windows x64，默认关闭，自 0.9.0 起提供。它使用独立的 `orca-notify` 控制工具，不安装也能正常投递通知。工具版本仍为 0.9.0，与以前随插件提供的原版完全相同，已安装的可直接使用，设置继续有效。手机只需通过 Orca 现有连接执行终端快捷命令，无需打开浏览器或调用 AI。
 
-1. 尚未安装时，取得独立工具包 `orca-notify-0.9.0-windows-x64.zip`，解压到新建的文件夹，按[控制工具说明](cli/README.md)核对 SHA256，再在该文件夹的 PowerShell 中运行 `.\orca-notify.exe --install`。工具会复制到 `%LOCALAPPDATA%\OrcaNotifyBridge` 并加入当前用户的 PATH。完全退出 Orca，再从开始菜单启动。
+1. 尚未安装时，下载独立工具包 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-0.9.0-windows-x64.zip)，解压到新建的文件夹，按[控制工具说明](cli/README.md)核对 SHA256，再在该文件夹的 PowerShell 中运行 `.\orca-notify.exe --install`。工具会复制到 `%LOCALAPPDATA%\OrcaNotifyBridge` 并加入当前用户的 PATH。完全退出 Orca，再从开始菜单启动。
 2. 在 PC 侧栏「规则 → 快捷命令」点击「重新检测」。检测通过后，开启「允许本机当前用户进程控制」，再次点击「重新检测」测试本机管道。在新建的 Windows PowerShell 中运行 `orca-notify status`，确认终端也能找到工具。若找不到，请重启启动 Orca 的父进程，必要时重新登录 Windows。
 3. 手机连接这台电脑后，进入普通 Git 项目工作区，选择「更多 → 快捷命令 → 新建快捷命令」。选择「终端命令」，设为「全局」并开启「追加 Enter」。在侧栏展开「手动添加到 Orca」，复制需要的模板，逐条添加一次。建议先添加「查看状态」和「静音 1 小时」。
 4. 以后点选命令即可在独立终端查看结果。菜单是静态的，查看当前设置请点「查看状态」。终端标签可能需要手动关闭。
@@ -117,8 +141,6 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 - 控制通道使用 Windows 本机命名管道，拒绝远程管道客户端，不监听网络端口。开启后，该 Windows 用户在本机运行的其他程序也能执行这些控制操作。每个用户的同一桌面会话只开启一个 Orca 实例。命令与回执不含服务地址、请求头或消息正文。只在 PC 端配置消息服务。
 - 关闭本机控制会停止管道，通知设置继续生效。插件不会更新或卸载工具，移除插件也不会移除它。需要卸载时，先关闭本机控制，再在解压文件夹运行 `.\orca-notify.exe --uninstall`，工具会移除已安装的文件和由它添加的 PATH 条目。已添加的全局快捷命令由 Orca 管理，可自行删除。
 
-控制工具在 Linux 上交叉编译。Windows 安装、管道连接、手机配对和真实消息投递仍待实机验证。
-
 ## 区分多台设备的通知
 
 在每台电脑的 Notify Bridge 侧栏打开「消息 → 通知样式」，填写不同的「本机别名」，例如“家里”或“公司”，再点击「保存样式」。保存前可返回「消息」首页查看草稿预览。填写别名后才会显示「别名位置」。别名保存在当前 Orca 插件的本地设置中。留空时不显示，升级后默认留空。插件不会自动读取系统主机名。别名会发给配置的服务及其下游渠道，请使用方便公开的简称。
@@ -128,22 +150,9 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 - 服务关键词默认保留 `Notify`。若服务依赖该关键词，请保持默认值。改用其他服务时可以修改关键词，留空可关闭自动追加。模板中手写的文字会保留。别名和关键词各限 24 字，支持文字、数字、空格、短横线和下划线。两项均为明文设置，请勿填写密钥。
 - 自定义样式在标题或正文中使用 `{{device}}` 后，插件按模板放置别名，停止自动添加。自定义 JSON 也可用 `"device": "{{device}}"` 单独传递别名，未设置时为空字符串。若 JSON 省略 `{{body}}`，请自行确认请求中包含服务所需的关键词。
 
-## 从 0.7.0 之前的版本升级
-
-0.7.0 起，回复读取有以下变化。
-
-- 原生 Chat（含 Bot）的日志时间与事件时间不同时，可由 Orca 的状态列表证明同一轮，减少缺少摘要的情况。
-- 原生 Chat（含 Bot）等待回答或授权时，通知可显示具体问题或授权标题。
-- 回复中的 UUID、带标签的提交号和校验值只隐藏 ID，保留其余正文。
-- 工作区和会话名称支持更多常用符号，过长时截断。
-
-**升级前请留意**：升级沿用原有的「读取本轮回复」和「显示回复与待处理内容」（旧称「显示回复摘要」）开关。如果两者已经开启，升级后待回答的问题和授权标题也会发送到所配置的服务。不希望发送时请关闭其中任一开关。
-
-其他配置保持不变，插件没有新增权限，新安装时读取仍默认关闭。Windows 实机的内容读取、不活跃计时和本版真实投递仍待验证。
-
 ## 从 GitHub 安装
 
-[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需 GitHub 登录或额外授权。以下命令安装 `main` 分支当前的版本，可能早于本候选版。在运行 Orca 的 Windows 电脑上打开 PowerShell，运行以下命令。
+[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需 GitHub 登录或额外授权。以下命令安装 `main` 分支当前的版本，不固定为 0.13.0。需要固定版本时，请下载[发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.13.0)的插件包并[从本地文件夹安装](#从本地文件夹安装)。在运行 Orca 的 Windows 电脑上打开 PowerShell，运行以下命令。
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -153,9 +162,9 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 
 ## 从本地文件夹安装
 
-1. 使用 Orca 1.4.277 或更新版本。解压到固定目录，确认目录根部有 `orca-plugin.json`。
+1. 使用 Orca 1.4.277 或更新版本。将[插件包](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-bridge-0.13.0.zip)解压到固定的新文件夹，确认目录根部有 `orca-plugin.json`。
 2. 在 Settings → Plugins → Development folders 中添加该目录，检查权限并启用 Orca Notify Bridge。这个受信任的 Worker 会读取任务状态和工作区列表，在需要计时的策略下调用本机 PowerShell 判断不活跃时长，并向你指定的 HTTPS 地址提交请求。
-3. 如曾装过旧版通知插件，先关闭旧版，避免重复提醒。从同一插件 ID 的 0.2.0 升级时会沿用已保存的服务配置。
+3. 如曾装过旧版通知插件，先关闭旧版，避免重复提醒。
 4. 打开 Notify Bridge 侧栏。通知总开关默认关闭，可在侧栏或状态栏切换。
 
 ## 使用侧栏
@@ -195,7 +204,7 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 
 ## 配置消息内容
 
-在「消息 → 回复与字段」打开「读取本轮回复」，保持「显示回复与待处理内容」开启，点击「保存内容」。这两个开关任一关闭，插件都不会调用 `agent list` 和 `agent read`。Orca Bot 静音使用的归属查询由那三项设置单独控制。升级沿用已保存的开关，从未设置过时默认关闭。任一开关关闭时，提取方式、字数等不会生效的选项会隐藏。只有分类已启用、达到发送条件的事件才会触发读取：「正常结束」读取助手回复，「需要处理」读取待回答的问题或授权标题。助手在回复正文里提出的确认问题仍受「正常结束」分类控制。等待期间有新操作、任务恢复或提醒过时会取消读取和投递。
+在「消息 → 回复与字段」打开「读取本轮回复」，保持「显示回复与待处理内容」开启，点击「保存内容」。这两个开关任一关闭，插件都不会调用 `agent list` 和 `agent read`。Orca Bot 静音使用的归属查询由那三项设置单独控制。升级沿用已保存的开关，从未设置过时默认关闭。任一开关关闭时，提取方式、字数等不会生效的选项会隐藏。只有分类已启用、达到发送条件的事件才会触发读取。「正常结束」读取助手回复，「需要处理」读取待回答的问题或授权标题。助手在回复正文里提出的确认问题仍受「正常结束」分类控制。等待期间有新操作、任务恢复或提醒过时会取消读取和投递。
 
 在「消息」首页展开「模拟条件」，选择「正常结束」和模拟回复，可离线预览待确认、明确完成、普通回复、缺少正文、敏感内容五种情况。预览只使用示例数据。默认使用本地规则，先展示明确问题，再展示结论和验证限制。原文摘录按顺序保留清理后的文字。两种模式都不调用模型。默认上限 300 字，可设为 50–1000 字。内置样式的问题和摘要共用上限，自定义模板为每个文本变量分别限长。工作区、Agent、短码、时长、时间的开关影响内置样式。时长默认隐藏。内置样式的时间默认为北京时间，可在「时间标准」改为电脑本地时间，显示时附 UTC 偏移。该选项不影响自定义样式和自定义 JSON 中的变量。
 
@@ -211,11 +220,11 @@ Windows 桌面版需要随安装包提供支持 `agent list` 和 `agent read` �
 
 最后一条是工具调用时，CLI 不提供轮次信息，无法区分前面的回复属于本轮还是上一轮，因此不会向前查找。原生 Chat 的日志可能稍晚落盘，若此时列表和宿主都证明仍是同一轮，插件会重读最后一条，最多一次。重读后仍须是已结束轮次的助手消息。
 
-「需要处理」只对原生 Chat（含 Bot）读取内容，且始终需要宿主证据，读取前后各核对一次列表和宿主。插件调用一次 `agent read --limit 20`，要求这些条目中恰好有一个尚未处理的项目：等待回答时须为问题，等待授权时须为授权请求。同时有多个待处理项、内容被截短、状态矛盾，或其后又出现用户消息、上下文清除等边界时，回到原来的「需要处理」。更早的条目不在检查范围内。授权标题只接受 Orca 的固定标题、`Allow 工具名?`，以及不含字母、数字和其他符号的中文问句，不发送命令、路径和工具输入。Agent 自拟的其他标题不会显示。
+「需要处理」只对原生 Chat（含 Bot）读取内容，且始终需要宿主证据，读取前后各核对一次列表和宿主。插件调用一次 `agent read --limit 20`，要求这些条目中恰好有一个尚未处理的项目。等待回答时须为问题，等待授权时须为授权请求。同时有多个待处理项、内容被截短、状态矛盾，或其后又出现用户消息、上下文清除等边界时，回到原来的「需要处理」。更早的条目不在检查范围内。授权标题只接受 Orca 的固定标题、`Allow 工具名?`，以及不含字母、数字和其他符号的中文问句，不发送命令、路径和工具输入。Agent 自拟的其他标题不会显示。
 
 待回答的问题含有疑似命令、参数、路径、文件名、链接、代码或工具输入时，整条不显示，回到原来的「需要处理」。检查在清理和截断之前进行，按固定规则判断，宁可误拒。例如提到 `Node.js`，或在中文里夹带「dark mode」这类小写英文词组的问题也不会显示。规则无法覆盖所有命令写法，用纯文字描述的操作仍会显示。
 
-一次读取的全部命令和宿主查询共用 5 秒总时限。CLI 不支持、列表不完整、时间或文本不符、正文疑似截断或超过 20000 个 UTF-16 单元、二次核验有变化、读取超时或失败时，仅发送状态。主任务已结束但子任务仍在运行时也可能匹配失败。二次核验只能发现列表中可见的变化，不能保证覆盖所有并发情况。以上规则依据 Orca 源码和模拟数据测试，尚未在 Windows 实机验证。
+一次读取的全部命令和宿主查询共用 5 秒总时限。CLI 不支持、列表不完整、时间或文本不符、正文疑似截断或超过 20000 个 UTF-16 单元、二次核验有变化、读取超时或失败时，仅发送状态。主任务已结束但子任务仍在运行时也可能匹配失败。二次核验只能发现列表中可见的变化，不能保证覆盖所有并发情况。
 
 插件会先检查全文，尝试识别常见凭据等敏感信息，命中时放弃整条回复或问题。独立的 UUID，以及紧跟在提交、SHA、MD5、校验值等标签后且长度正确的十六进制串，会替换为「【已隐藏】」，其余文字保留。附近出现令牌、密钥等字样时仍按凭据处理。其他长串照旧整条放弃，包括不含数字的十六进制长串。代码块、链接、提及和路径等会尽量清理，可能保留文件名。识别可能漏掉敏感内容，也可能误判状态。开启前请确认你允许把回复片段、待回答的问题和授权标题发送给所配置的服务及其下游渠道。切换目标后重新开启通知前请再次核对。插件不把这些真实内容写入存储、日志、面板消息或状态快照。
 
@@ -293,9 +302,9 @@ HT · Claude
 
 在 `cli/` 下运行 `go test ./...`。在 Windows 测试账户中请先关闭本机控制，测试会临时创建同名管道。可用 `GOOS=windows GOARCH=amd64 go vet ./...` 静态检查 Windows 实现。
 
-## 校验与打包发布候选
+## 校验与打包
 
-以下命令在源码仓库中运行，需要 Python 3 和 Git，不联网，也不修改仓库。内容取自已提交的 Git 树，未提交的改动不会进入候选包。
+以下命令在源码仓库中运行，需要 Python 3 和 Git，不联网，也不修改仓库。内容取自已提交的 Git 树，未提交的改动不会进入发布包。
 
 ```bash
 # 只校验版本、许可、权限、文件类型和引用
@@ -303,7 +312,7 @@ npm run release:check -- --ref HEAD --version 0.13.0 --base 46052dc
 
 # 校验后生成两个 ZIP
 npm run release:build -- --ref HEAD --version 0.13.0 --base 46052dc \
-  --exe /仓库外/orca-notify.exe --out /仓库外/候选目录
+  --exe /仓库外/orca-notify.exe --out /仓库外/输出目录
 ```
 
 `--base` 用于确认第三方许可与该提交逐字节相同。`--ref` 也接受标签或树 ID。输出目录会得到以下文件，已有内容不同的同名文件时停止，不覆盖。
