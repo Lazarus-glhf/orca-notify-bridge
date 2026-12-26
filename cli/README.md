@@ -2,7 +2,7 @@
 
 `orca-notify` 是 Orca Notify Bridge 的可选附件，让 Orca 快捷命令可以调整这台 Windows 电脑的通知设置。插件不含此工具，也不会自动下载或安装。不安装不影响通知。
 
-当前版本为 0.9.0，仅支持 Windows x64。
+当前版本为 0.9.0，仅支持 Windows x64。可从 Orca Notify Bridge 0.13.0 发布页下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.13.0/orca-notify-0.9.0-windows-x64.zip)。
 
 ## 工具包内容
 
@@ -20,7 +20,7 @@ orca-notify-0.9.0-windows-x64/
 
 ## 校验
 
-将工具包解压到新建的文件夹，不要解压到 `%LOCALAPPDATA%\OrcaNotifyBridge`。在该文件夹打开 PowerShell，运行：
+将工具包解压到新建的文件夹，不要解压到 `%LOCALAPPDATA%\OrcaNotifyBridge`。在该文件夹打开 PowerShell，运行以下命令。
 
 ```powershell
 (Get-FileHash .\orca-notify.exe -Algorithm SHA256).Hash -eq '1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe'
@@ -33,7 +33,7 @@ orca-notify-0.9.0-windows-x64/
 ## 安装或更新
 
 1. 若已开启「允许本机当前用户进程控制」，先在 Notify Bridge 侧栏「规则 → 快捷命令」关闭，避免文件被占用。
-2. 在解压文件夹运行：
+2. 在解压文件夹运行以下命令。
 
    ```powershell
    .\orca-notify.exe --install
@@ -48,7 +48,7 @@ orca-notify-0.9.0-windows-x64/
 ## 卸载
 
 1. 在侧栏关闭本机控制。当前静音会保留。
-2. 在解压文件夹运行：
+2. 在解压文件夹运行以下命令。
 
    ```powershell
    .\orca-notify.exe --uninstall
