@@ -1,3 +1,4 @@
+import { DEFAULT_LANGUAGE, format, localize } from './i18n.mjs';
 import { describePolicy } from './policy.mjs';
 
 const KEY = 'quickControl';
@@ -25,29 +26,37 @@ export function muteEnd(value, now) {
   return duration <= 7 * DAY ? now + duration : 0;
 }
 
-export function localTime(ms) {
+export function localTime(ms, language) {
+  // hour12: false 在英文区域的午夜会显示 24:00，改用 h23。
+  if (language === 'en') return new Date(ms).toLocaleString('en-US', { month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   return new Date(ms).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
 // Explicit projection, independent of the PC panel's richer snapshot.
-function receipt(title, { device, configured, config, policy, types, outcome }, until) {
-  const state = !configured ? '请先在 PC 配置消息服务' : !config.enabled ? '总开关已关闭'
-    : policy.mode === 'never' ? '策略禁止发送'
-      : !types.length ? '未开启任何类型'
-        : until ? `静音至 ${localTime(until)}` : '按策略发送';
+function receipt(title, { device, configured, config, policy, types, outcome }, until, language) {
+  const say = (key, ...args) => format(key, language, ...args);
+  const onOff = (value) => say(value ? '开' : '关');
+  const time = until ? localTime(until, language) : '';
+  const state = !configured ? say('请先在 PC 配置消息服务') : !config.enabled ? say('总开关已关闭')
+    : policy.mode === 'never' ? say('策略禁止发送')
+      : !types.length ? say('未开启任何类型')
+        : until ? say('静音至 {0}', time) : say('按策略发送');
   return { ok: true, message: [
-    `Notify Bridge · ${device || '本机'}`, `✓ ${title}`, '',
-    `总开关　${config.enabled ? '开' : '关'}`, `策略　　${describePolicy(policy).text}`,
-    `补发　　${policy.waitForIdle ? '开' : '关'}`, `静音　　${until ? localTime(until) + ' 结束' : '无'}`,
-    `当前　　${state}`, `服务　　${configured ? '已配置' : '未配置'}`,
-    `类型　　${types.join('、') || '无'}`, `最近　　${outcome}`,
-    ...(until ? ['静音期间的消息不补发。'] : []),
+    `Notify Bridge · ${device || say('本机')}`, `✓ ${say(title)}`, '',
+    say('总开关　{0}', onOff(config.enabled)),
+    say('策略　　{0}', localize(describePolicy(policy).text, language)),
+    say('补发　　{0}', onOff(policy.waitForIdle)), say('静音　　{0}', until ? say('{0} 结束', time) : say('无')),
+    say('当前　　{0}', state), say('服务　　{0}', say(configured ? '已配置' : '未配置')),
+    say('类型　　{0}', types.map((name) => say(name)).join(say('、')) || say('无')),
+    say('最近　　{0}', say(outcome)),
+    ...(until ? [say('静音期间的消息不补发。')] : []),
   ].join('\n') };
 }
 
 export function createControl({ bridge, storage, now, timers, stopped, busy,
-  read, setEnabled, setPolicy, onMute, publish }) {
+  read, setEnabled, setPolicy, onMute, publish, language = () => DEFAULT_LANGUAGE }) {
   let enabled = false;
   let installed = false;
   let error = '';
@@ -79,9 +88,14 @@ export function createControl({ bridge, storage, now, timers, stopped, busy,
       onMute(Boolean(until));
     }
   }
+  // Failures are fixed source text, translated once here. Receipts are already localized.
   async function execute(command) {
+    const reply = await run(command);
+    return reply.ok ? reply : { ...reply, message: localize(reply.message, language()) };
+  }
+  async function run(command) {
     if (!enabled || stopped()) return fail('本机控制已关闭。');
-    if (command === 'status') return receipt('通知状态', read(), activeUntil());
+    if (command === 'status') return receipt('通知状态', read(), activeUntil(), language());
     if (writing || busy() || managing) return fail('设置正在更新，请稍后重试。');
     writing = true;
     try {
@@ -113,7 +127,7 @@ export function createControl({ bridge, storage, now, timers, stopped, busy,
         }
         title = '发送策略已保存';
       }
-      return stopped() ? fail('插件已停止。') : receipt(title, read(), activeUntil());
+      return stopped() ? fail('插件已停止。') : receipt(title, read(), activeUntil(), language());
     } catch { return fail('保存设置失败，请核对当前状态。'); }
     finally { writing = false; }
   }

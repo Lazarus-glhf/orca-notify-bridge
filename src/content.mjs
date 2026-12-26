@@ -1,6 +1,8 @@
 // 从助手回复中提取可放进通知的纯文本。只做本地规则处理，不联网、不记录、不保存。
 // 原则：拿不准就返回空字段，由外层回退到不含回复内容的通知。
 
+import { format } from './i18n.mjs';
+
 const MODES = ['rules', 'excerpt'];
 const MIN_CHARS = 50;
 const MAX_CHARS = 1000;
@@ -136,19 +138,20 @@ const CONTEXT_BEFORE = 80;
 const CONTEXT_AFTER = 40;
 
 /** 去掉控制字符并隐藏开发 ID；含凭据、未知长串或过长时返回 null。须在清理和截断之前调用。 */
-function sanitize(text) {
+function sanitize(text, language) {
   if (typeof text !== 'string' || text.length > MAX_INPUT) return null;
   const source = text
     .replace(/\r\n?|[\u2028\u2029]/g, '\n')
     .replace(/(?![\n\t])[\p{Cc}\p{Cf}\p{Cs}]/gu, '');
   // 先用未改动的全文检查凭据，隐藏 ID 不能让凭据失去上下文。
   if (matchesAny(source, SECRETS)) return null;
+  const mark = format(HIDDEN_ID, language);
   let suspicious = false;
   const hidden = source.replace(DEV_ID, (id, offset) => {
     const context = source.slice(Math.max(0, offset - CONTEXT_BEFORE), offset + id.length + CONTEXT_AFTER);
     suspicious ||= matchesAny(context, [CREDENTIAL_WORD])
       || (matchesAny(id, NUMBERS) && matchesAny(context, [ACCOUNT_WORD]));
-    return HIDDEN_ID;
+    return mark;
   });
   // 卡号等数字规则在隐藏完整 ID 之后检查，ID 以外的数字仍全部参与。
   return suspicious || matchesAny(hidden, NUMBERS) || hasToken(hidden, looksRandom) || hasToken(hidden, isHexToken)
@@ -534,10 +537,10 @@ const APPROVAL_TITLES = new Set([
 const APPROVAL_TITLE = /^(?:Allow [A-Za-z][\w-]{0,63}\?|(?:是否)?(?:允许|批准|授权|同意)[\p{Script=Han}，、]{1,60}[？?])$/u;
 
 /** 整理待回答的问题或授权标题；类型不符、内容缺失或不安全时，所有字段都是空字符串。 */
-export function analyzePrompt(prompt, content) {
+export function analyzePrompt(prompt, content, language) {
   const options = activeOptions(content);
   const status = PROMPT_STATUS.get(prompt?.kind);
-  const source = options && status ? sanitize(prompt.text) : null;
+  const source = options && status ? sanitize(prompt.text, language) : null;
   if (source === null) return emptyResult();
 
   let text = source.trim();
@@ -550,12 +553,15 @@ export function analyzePrompt(prompt, content) {
   return { ...emptyResult(), reply: text, question: text, replyStatus: options.detectStatus ? status : '' };
 }
 
-/** 提取失败、内容缺失或不安全时，所有字段都是空字符串。 */
-export function analyzeReply(text, content, kind) {
+/**
+ * 提取失败、内容缺失或不安全时，所有字段都是空字符串。
+ * language 只决定隐藏 ID 的标记文字；replyStatus 始终是中文代码，由 card.mjs 翻译。
+ */
+export function analyzeReply(text, content, kind, language) {
   const options = activeOptions(content);
   if (!options || kind !== 'success') return emptyResult();
   // 先检查全文，再清理和截断，避免只截掉密钥的一部分。
-  const source = sanitize(text);
+  const source = sanitize(text, language);
   if (source === null) return emptyResult();
 
   const prose = dropCode(source);

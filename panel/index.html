@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Notify Bridge</title>
   <link rel="stylesheet" href="panel.css">
+  <script src="i18n.js" defer></script>
   <script src="panel.js" defer></script>
 </head>
 <body>
@@ -124,7 +125,7 @@
           <p id="resend-confirm-text">服务可能已收到上一次请求，重新发送可能造成重复通知。会原样发送当时的内容，不检测活跃状态。确定发送？</p>
           <div class="actions">
             <button id="resend-accept" type="button">确认重新发送</button>
-            <button id="resend-cancel" type="button">取消</button>
+            <button id="resend-cancel" type="button" data-i18n="取消操作">取消</button>
           </div>
         </div>
       </section>
@@ -171,12 +172,20 @@
             <p class="muted spaced">其他设置不变，待发通知会清空。</p>
             <div class="actions">
               <button id="prefs-apply" class="primary" type="button" disabled>确认导入</button>
-              <button id="prefs-cancel" type="button" disabled>取消</button>
+              <button id="prefs-cancel" type="button" data-i18n="取消操作" disabled>取消</button>
             </div>
           </div>
           <p id="prefs-result" class="status" role="status" tabindex="-1"></p>
         </div>
       </details>
+
+      <div class="card">
+        <label class="row"><span>语言 / Language</span><select id="language" aria-describedby="language-result" disabled>
+          <option value="zh-CN" lang="zh-CN">简体中文</option>
+          <option value="en" lang="en">English</option>
+        </select></label>
+        <p id="language-result" class="status" role="status"></p>
+      </div>
     </div>
 
     <div id="page-rules" role="tabpanel" aria-labelledby="tab-rules" hidden>
@@ -932,7 +941,7 @@
           <p id="auto-retry-confirm-text">仅当接收端会按 <code>Idempotency-Key</code> 请求头去重时才能开启，否则可能收到重复通知。确定接收端支持？</p>
           <div class="actions">
             <button id="auto-retry-accept" type="button">接收端支持，开启</button>
-            <button id="auto-retry-cancel" type="button">取消</button>
+            <button id="auto-retry-cancel" type="button" data-i18n="取消操作">取消</button>
           </div>
         </div>
         <p id="auto-retry-result" class="status" role="status"></p>

@@ -1,6 +1,10 @@
 (() => {
   "use strict";
 
+  // 下面的常量都是中文原文，显示时用 t 取当前语言。见 i18n.js。
+  const i18n = window.NotifyI18n;
+  const { t, msg } = i18n;
+
   const KEYS = ["enabled", "attention", "success", "failure", "cancelled", "neutral"];
   const PRESETS = {
     apprise: "Apprise", feishu: "飞书卡片", discord: "Discord", slack: "Slack", wecom: "企业微信", custom: "自定义 JSON",
@@ -8,7 +12,7 @@
   // 原生服务预设，只发送标题和正文。长度限制与 src/services.mjs 一致。
   const SERVICES = {
     discord: {
-      url: "https://discord.com/api/webhooks/编号/令牌",
+      url: msg`https://discord.com/api/webhooks/${msg("编号")}/${msg("令牌")}`,
       limit: "最多 2000 字符，不会提及任何人",
     },
     slack: {
@@ -21,15 +25,18 @@
     },
   };
   const FIELDS = ["preset", "tag", "url", "headers", "template"];
-  const TAG_ERROR = "路由标签限 100 字，仅支持文字、数字、空格、逗号、点、短横线和下划线。";
+  // 与 worker 的校验一致，按码点计数。
+  const TAG_MAX = 100;
+  const TAG = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ,._-]+$/u;
+  const TAG_ERROR = msg`路由标签限 ${TAG_MAX} 字，仅支持文字、数字、空格、逗号、点、短横线和下划线。`;
   // 保存服务失败的全部说明，键为 src/config-errors.mjs 的代码，前缀即出错的字段。未知代码只显示通用提示。
   const CONFIG_ERRORS = {
     preset: "不支持所选的请求体格式，请重新选择。",
     "url-missing": "请填写目标地址。",
     "url-invalid": "地址无效。请使用规范的 HTTPS 地址，不含空格、片段、用户名或密码。",
-    "url-discord": `地址不是 Discord Webhook。格式为 ${SERVICES.discord.url}，末尾不加 /slack 或 /github。`,
-    "url-slack": `地址不是 Slack Incoming Webhook。格式为 ${SERVICES.slack.url}，不支持工作流 Webhook。`,
-    "url-wecom": `地址不是企业微信群机器人。格式为 ${SERVICES.wecom.url}，key 不能为空。`,
+    "url-discord": msg`地址不是 Discord Webhook。格式为 ${SERVICES.discord.url}，末尾不加 /slack 或 /github。`,
+    "url-slack": msg`地址不是 Slack Incoming Webhook。格式为 ${SERVICES.slack.url}，不支持工作流 Webhook。`,
+    "url-wecom": msg`地址不是企业微信群机器人。格式为 ${SERVICES.wecom.url}，key 不能为空。`,
     "headers-format": "请求头须为 JSON 对象，且值均为字符串。",
     "headers-size": "请求头过长，最多 8192 字节。",
     "headers-name": "请求头名称无效，只能使用英文字母、数字和短横线等符号。",
@@ -53,9 +60,6 @@
     storage: "本机存储写入失败，目标未能确认保存。请核对已保存的服务后重试。",
     stopped: "插件已停止，请重新启用后再保存。",
   };
-  // 与 worker 的校验一致，按码点计数。
-  const TAG_MAX = 100;
-  const TAG = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ,._-]+$/u;
   // 测试通知会在这些变量前加上模拟标记，均不会为空。
   const MARKED_VAR = /\{\{(?:title|body|workspace|session|agent|status|detail)\}\}/;
   const LOCKABLE = [
@@ -78,9 +82,33 @@
     attention: { types: ["attention"], name: "仅需要处理" },
     problems: { types: ["attention", "failure"], name: "仅失败和需要处理" },
   };
-  const RULE_FILTERS = { workspaces: "工作区", agents: "Agent" };
-  const FILTER_MODES = ["off", "include", "exclude"];
   const RULE_ITEMS_MAX = 50;
+  // 两种过滤各用完整的句子，便于翻译。
+  const RULE_FILTERS = {
+    workspaces: {
+      include: "只有列出的工作区会通知，查不到名称时不发送。",
+      exclude: "列出的工作区不通知，查不到名称时照常发送。",
+      brief: {
+        include: (count) => t`只通知 ${count} 个工作区`, exclude: (count) => t`不通知 ${count} 个工作区`,
+      },
+      empty: "请至少填写一个工作区。",
+      many: msg`工作区最多填写 ${RULE_ITEMS_MAX} 项。`,
+      invalid: "工作区列表中有过长或无效的内容。",
+      exists: "该工作区已在列表中。",
+    },
+    agents: {
+      include: "只有列出的 Agent 会通知，查不到名称时不发送。",
+      exclude: "列出的 Agent 不通知，查不到名称时照常发送。",
+      brief: {
+        include: (count) => t`只通知 ${count} 个 Agent`, exclude: (count) => t`不通知 ${count} 个 Agent`,
+      },
+      empty: "请至少填写一个Agent。",
+      many: msg`Agent最多填写 ${RULE_ITEMS_MAX} 项。`,
+      invalid: "Agent列表中有过长或无效的内容。",
+      exists: "该 Agent 已在列表中。",
+    },
+  };
+  const FILTER_MODES = ["off", "include", "exclude"];
   const RULE_ITEM_LENGTH = 512;
   const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
   const DAY_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
@@ -133,7 +161,7 @@
   const TIME_ZONES = ["beijing", "local"];
   const CHARS_MIN = 50;
   const CHARS_MAX = 1000;
-  const CHARS_ERROR = `最多字数请填写 ${CHARS_MIN} 到 ${CHARS_MAX} 的整数。`;
+  const CHARS_ERROR = msg`最多字数请填写 ${CHARS_MIN} 到 ${CHARS_MAX} 的整数。`;
 
   const DEFAULT_PRESET = "status";
   const BUILTIN_STYLES = ["status", "session", "compact", "detail"];
@@ -217,6 +245,7 @@
   const opened = { rules: "", message: "" }; // 各标签当前的二级页面，空为一级
   const scrolls = new Map(); // 各页面离开时的滚动位置
   let snapshot = null;
+  const statuses = new Map(); // 各提示的原文，切换语言时重新翻译
   let busy = false;
   let testing = false; // 测试通知发送中。不占用 busy，期间仍可更换或清除目标来取消
   let subscribed = false;
@@ -317,6 +346,8 @@
       configured: value.configured === true,
       last: text(value.last).trim(),
       idle: parseIdle(value),
+      // 旧 worker 没有此字段时为 null，固定用中文且不能切换。
+      language: i18n.languages.includes(value.language) ? value.language : null,
       policy: {
         mode: value.policy.mode,
         orcaMinutes: value.policy.orcaMinutes,
@@ -361,8 +392,20 @@
     };
   }
 
+  // worker 返回的错误已按当时的语言翻译，原样显示；没有时用面板自己的说明。
+  const reported = (result, fallback) => (text(result?.error) ? { raw: text(result.error) } : fallback);
+
+  // 同上，并统一以句号结尾。
+  const sentence = (result, fallback) => (text(result?.error)
+    ? { raw: text(result.error).replace(/[。.]$/, "") + t("。") } : fallback);
+
+  // 是否含有 worker 已翻译、面板无法再翻译的文字。
+  const hasRaw = (message) => typeof message?.raw === "string" || Boolean(message?.args?.some(hasRaw));
+
+  // message 为中文原文或 msg，不能传入已翻译的文字。
   function showStatus(id, message = "", tone = "") {
-    $(id).textContent = message;
+    statuses.set(id, { message, tone });
+    $(id).textContent = t(message);
     $(id).dataset.tone = tone;
     measure(); // 提示会改变页头或保存栏高度，随后的聚焦需要新值
     if (id !== "message") return;
@@ -372,10 +415,28 @@
 
   // 用户已离开结果所在的页面时，改在页头提示。返回是否已转到页头。
   function relay(id) {
-    const result = $(id);
-    if (!result.closest("[hidden]")) return false;
-    showStatus("message", result.textContent, result.dataset.tone);
+    if (!$(id).closest("[hidden]")) return false;
+    const { message, tone } = statuses.get(id) ?? {};
+    showStatus("message", message, tone);
     return true;
+  }
+
+  // 跟随快照中的语言。只改写文字，不触碰输入框、焦点和展开状态；其余文字由随后的 render 更新。
+  function applyLanguage() {
+    const next = snapshot.language ?? i18n.languages[0];
+    if (next === i18n.language()) return;
+    i18n.set(next);
+    clearPreview();
+    clearDiagnosticsCopy();
+    renewPrefsPreview();
+    for (const [id, { message }] of statuses) {
+      // worker 的错误无法再翻译，清除以免两种语言混在一起。
+      if (hasRaw(message)) showStatus(id);
+      else $(id).textContent = t(message);
+    }
+    if ($("bot-tip").textContent) $("bot-tip").textContent = t(BOT_TIP);
+    renderDiagnostics();
+    measure();
   }
 
   // 保存结束后聚焦结果，已移到别处的焦点不抢回。
@@ -552,21 +613,19 @@
 
   function itemsProblem(name, items) {
     const field = `${name}-items`;
-    if (items.length > RULE_ITEMS_MAX) {
-      return { field, message: `${RULE_FILTERS[name]}最多填写 ${RULE_ITEMS_MAX} 项。` };
-    }
+    if (items.length > RULE_ITEMS_MAX) return { field, message: RULE_FILTERS[name].many };
     return items.some((item) => item.length > RULE_ITEM_LENGTH || /[\u0000-\u001f\u007f]/.test(item))
-      ? { field, message: `${RULE_FILTERS[name]}列表中有过长或无效的内容。` } : null;
+      ? { field, message: RULE_FILTERS[name].invalid } : null;
   }
 
   // 返回首个有误的可见字段，无误时返回 null。关闭的项目在关闭时已恢复有效值。
   function filtersProblem(rules) {
     const quiet = rules.quiet.enabled ? quietProblem(rules.quiet) : null;
     if (quiet) return quiet;
-    for (const [name, label] of Object.entries(RULE_FILTERS)) {
+    for (const [name, { empty }] of Object.entries(RULE_FILTERS)) {
       const { mode, items } = rules[name];
       if (mode === "off") continue;
-      if (!items.length) return { field: `${name}-items`, message: `请至少填写一个${label}。` };
+      if (!items.length) return { field: `${name}-items`, message: empty };
       const problem = itemsProblem(name, items);
       if (problem) return problem;
     }
@@ -585,22 +644,18 @@
     return (days.includes(today) && clock >= start) || (days.includes((today + 6) % 7) && clock < end);
   }
 
-  const quietRange = ({ start, end }) => `${start} 至${end < start ? "次日 " : " "}${end}`;
+  const quietRange = ({ start, end }) => (end < start ? t`${start} 至次日 ${end}` : t`${start} 至 ${end}`);
 
   function quietHint(quiet) {
-    if (!quiet.enabled) return "在固定时段内不发送通知，适合夜间休息。";
-    if (quietProblem(quiet)) return "按电脑本地时间计算。";
-    const days = quiet.days.length === 7 ? "每天"
-      : DAY_ORDER.filter((day) => quiet.days.includes(day)).map((day) => DAY_NAMES[day]).join("、");
-    return `${days} ${quietRange(quiet)} 不发送，按电脑本地时间，到结束时刻恢复，不补发。${
-      quiet.end < quiet.start ? "星期按开始那天计算。" : ""}`;
+    if (!quiet.enabled) return t("在固定时段内不发送通知，适合夜间休息。");
+    if (quietProblem(quiet)) return t("按电脑本地时间计算。");
+    const days = quiet.days.length === 7 ? t("每天")
+      : DAY_ORDER.filter((day) => quiet.days.includes(day)).map((day) => t(DAY_NAMES[day])).join(t("、"));
+    return [
+      t`${days} ${quietRange(quiet)} 不发送，按电脑本地时间，到结束时刻恢复，不补发。`,
+      quiet.end < quiet.start && t("星期按开始那天计算。"),
+    ].filter(Boolean).join(i18n.gap());
   }
-
-  const FILTER_HINTS = {
-    off: () => "不按此项过滤。",
-    include: (label) => `只有列出的${label}会通知，查不到名称时不发送。`,
-    exclude: (label) => `列出的${label}不通知，查不到名称时照常发送。`,
-  };
 
   function renderFilters() {
     const { rules } = snapshot;
@@ -610,23 +665,25 @@
     const dirty = isFiltersDirty();
     $("quiet-fields").hidden = !draft.quiet.enabled;
     $("quiet-hint").textContent = quietHint(draft.quiet);
-    for (const [name, label] of Object.entries(RULE_FILTERS)) {
-      $(`${name}-fields`).hidden = draft[name].mode === "off";
-      $(`${name}-hint`).textContent = FILTER_HINTS[draft[name].mode](label === "Agent" ? " Agent " : label);
+    for (const [name, words] of Object.entries(RULE_FILTERS)) {
+      const { mode } = draft[name];
+      $(`${name}-fields`).hidden = mode === "off";
+      $(`${name}-hint`).textContent = t(mode === "off" ? "不按此项过滤。" : words[mode]);
     }
-    $("filters-state").textContent = !rules ? "版本不支持" : dirty ? "未保存" : rules.damaged ? "需要重新保存" : "已保存";
+    $("filters-state").textContent = t(!rules ? "版本不支持"
+      : dirty ? "未保存" : rules.damaged ? "需要重新保存" : "已保存");
     $("filters-state").dataset.tone = !rules || dirty || rules.damaged ? "warn" : "ok";
     $("filters-discard").hidden = !dirty;
     $("filters-stale-note").hidden = busy || !filtersStale || !dirty;
 
     const parts = rules ? [
-      RULE_PRESETS[rules.preset].name,
-      rules.quiet.enabled && `免打扰 ${quietRange(rules.quiet)}`,
-      ...Object.entries(RULE_FILTERS).map(([name, label]) => rules[name].mode !== "off"
-        && `${rules[name].mode === "include" ? "只通知" : "不通知"} ${rules[name].items.length} 个${label === "Agent" ? " Agent" : label}`),
+      t(RULE_PRESETS[rules.preset].name),
+      rules.quiet.enabled && t`免打扰 ${quietRange(rules.quiet)}`,
+      ...Object.entries(RULE_FILTERS).map(([name, { brief }]) => rules[name].mode !== "off"
+        && brief[rules[name].mode](rules[name].items.length)),
     ].filter(Boolean) : [];
-    $("filters-entry").textContent = !rules ? "当前版本不支持"
-      : rules.damaged ? "读取失败，已暂停发送" : parts.join(" · ") || "未开启";
+    $("filters-entry").textContent = !rules ? t("当前版本不支持")
+      : rules.damaged ? t("读取失败，已暂停发送") : parts.join(" · ") || t("未开启");
     $("filters-entry").dataset.tone = rules?.damaged ? "warn" : "";
     scheduleQuiet();
   }
@@ -667,7 +724,7 @@
 
   // 已选的内置样式字段，时间按实际使用的标准标注。
   const chosenFields = (content) => Object.keys(CONTENT_FIELD_NAMES).filter((key) => content[key])
-    .map((key) => (key === "showTime" && content.timeZone === "local" ? "电脑本地时间" : CONTENT_FIELD_NAMES[key]));
+    .map((key) => t(key === "showTime" && content.timeZone === "local" ? "电脑本地时间" : CONTENT_FIELD_NAMES[key]));
 
   function resetContent() {
     $("content-mode").value = snapshot.content.mode;
@@ -819,21 +876,21 @@
   }
 
   function templateError(value, name, max) {
-    if (value.length > max) return `${name}最多 ${max} 字。`;
+    if (value.length > max) return msg`${name}最多 ${max} 字。`;
     const rest = value.replace(/\{\{([a-zA-Z]+)\}\}/g, (match, key) => (STYLE_VARS.includes(key) ? " " : match));
-    if (/\{\{|\}\}/.test(rest)) return `${name}中有无法识别的变量，请对照样式变量列表。`;
+    if (/\{\{|\}\}/.test(rest)) return msg`${name}中有无法识别的变量，请对照样式变量列表。`;
     if (/[a-z][a-z\d+.-]*:\/\/|\bwww\.|\]\(|javascript:|<[a-z/!]/i.test(rest)) {
-      return `${name}中不能包含脚本或链接。`;
+      return msg`${name}中不能包含脚本或链接。`;
     }
     return "";
   }
 
   // 别名和关键词对内置、自定义样式都生效。返回首个有误的字段，无误时返回 null。
   function labelProblem({ device, keyword }) {
-    const checks = [["style-device", device, "本机别名"], ["style-keyword", keyword, "服务关键词"]];
+    const checks = [["style-device", device, msg("本机别名")], ["style-keyword", keyword, msg("服务关键词")]];
     for (const [field, value, name] of checks) {
       if ([...value].length > LABEL_MAX || (value && !LABEL.test(value))) {
-        return { field, message: `${name}限 ${LABEL_MAX} 字，仅支持文字、数字、空格、短横线和下划线。` };
+        return { field, message: msg`${name}限 ${LABEL_MAX} 字，仅支持文字、数字、空格、短横线和下划线。` };
       }
     }
     return null;
@@ -841,10 +898,12 @@
 
   // 检查标题和正文模板，返回值同上。
   function styleProblem({ preset, title, body }) {
-    const checks = [["style-title", title, "标题", TITLE_MAX], ["style-body", body, "正文", BODY_MAX]];
+    const checks = [
+      ["style-title", title, msg("标题"), TITLE_MAX], ["style-body", body, msg("正文"), BODY_MAX],
+    ];
     for (const [field, value, name, max] of checks) {
       const message = preset === "custom" && !value.trim()
-        ? `请填写${name}模板。`
+        ? msg`请填写${name}模板。`
         : templateError(value, name, max);
       if (message) return { field, message };
     }
@@ -906,7 +965,7 @@
   function queue(sampler, delay) {
     if (!snapshot) return;
     const params = sampler.params();
-    const key = JSON.stringify([params, snapshot.styles]);
+    const key = JSON.stringify([params, snapshot.styles, snapshot.language]); // 示例由 worker 按当前语言生成
     if (sampler.job?.key === key) return;
     const job = { key, params };
     sampler.job = job;
@@ -932,7 +991,7 @@
       const result = await request("notify.sample", params);
       if (sampler.job !== job) return;
       if (result?.ok !== true || typeof result.title !== "string" || typeof result.body !== "string") {
-        showSampleError(sampler, text(result?.error) || "无法生成示例，请检查模板。");
+        showSampleError(sampler, reported(result, "无法生成示例，请检查模板。"));
         return;
       }
       const card = $(sampler.card);
@@ -963,6 +1022,7 @@
     for (const [name, { key }] of Object.entries(BOT_MUTES)) {
       $(`${name}-mute`).disabled = locked || snapshot[key] === null;
     }
+    $("language").disabled = locked || snapshot.language === null;
     $("save").disabled = locked || !isDirty();
     const style = readStyle();
     $("style-position").disabled = locked || !style.device || aliasPlaced(style);
@@ -1009,15 +1069,15 @@
   function renderTest() {
     const { host, preset, template } = snapshot.target;
     const problem = testProblem();
-    $("test-hint").textContent = problem
-      || `点击后立即联网，向 ${host} 发送一条模拟通知。总开关关闭或静音时也会发送。`;
+    $("test-hint").textContent = problem ? t(problem)
+      : t`点击后立即联网，向 ${host} 发送一条模拟通知。总开关关闭或静音时也会发送。`;
     $("test-hint").dataset.tone = problem && snapshot.configured ? "warn" : "";
     const notes = problem ? [] : [
       (isStyleDirty() || isContentDirty()) && "“消息”页有未保存的修改，测试仍使用已保存的设置。",
       preset === "custom" && !MARKED_VAR.test(template)
         && "模板没有使用标题、正文等文字变量，消息中可能看不到“模拟测试”标记。",
     ].filter(Boolean);
-    $("test-note").textContent = notes.join("");
+    $("test-note").textContent = notes.map((note) => t(note)).join("").trim();
     $("test-note").hidden = !notes.length;
     $("test-send").disabled = busy || Boolean(problem);
     // 发送期间保留按钮焦点，只标记为不可用，重复点击由 sendTest 忽略。
@@ -1026,12 +1086,12 @@
 
   // 收起模拟条件时，仍能看到当前选择。
   function sampleSummary(canSimulate) {
-    const label = (id) => $(id).selectedOptions[0].textContent.replace(/（.*$/, "");
-    const reply = canSimulate ? label("style-reply") : "不含回复";
+    const label = (id) => $(id).selectedOptions[0].textContent.replace(/\s*[（(].*$/, "");
+    const reply = canSimulate ? label("style-reply") : t("不含回复");
     return [
       label("style-kind"),
       $("style-kind").value === "success" && reply,
-      $("style-missing").checked && "无标题",
+      $("style-missing").checked && t("无标题"),
     ].filter(Boolean).join(" · ");
   }
 
@@ -1048,10 +1108,10 @@
       service: isDirty(),
     };
     for (const page of Object.keys(PAGE_NAMES)) $(`dirty-${page}`).hidden = !dirty[page];
-    const names = Object.keys(PAGE_NAMES).filter((page) => dirty[page]).map((page) => PAGE_NAMES[page]);
+    const names = Object.keys(PAGE_NAMES).filter((page) => dirty[page]).map((page) => t(PAGE_NAMES[page]));
     $("overview-drafts").hidden = !names.length;
     $("overview-drafts").textContent = names.length
-      ? `${names.join("、")}页有未保存的修改。` : "";
+      ? t`${names.join(t("、"))}页有未保存的修改。` : "";
   }
 
   function renderPolicy() {
@@ -1059,13 +1119,13 @@
     const dirty = isPolicyDirty();
     for (const [key, { field }] of Object.entries(POLICY_TIMERS)) $(`${field}-field`).hidden = key !== mode;
     $("policy-wait-field").hidden = !Object.hasOwn(POLICY_TIMERS, mode);
-    $("policy-wait-hint").textContent = $("policy-wait").checked
+    $("policy-wait-hint").textContent = t($("policy-wait").checked
       ? "未满时等待剩余时间，期间恢复活跃则取消。"
-      : "事件发生时未满时长就跳过，之后不补发。";
+      : "事件发生时未满时长就跳过，之后不补发。");
     const problem = snapshot.idle[mode];
-    $("policy-hint").textContent = POLICY_HINTS[mode]
-      + (problem ? `${IDLE_PROBLEMS[problem]}，选择此策略不会发送。` : "");
-    $("policy-state").textContent = dirty ? "未保存" : "已保存";
+    $("policy-hint").textContent = [t(POLICY_HINTS[mode]),
+      problem && t`${t(IDLE_PROBLEMS[problem])}，选择此策略不会发送。`].filter(Boolean).join(i18n.gap());
+    $("policy-state").textContent = t(dirty ? "未保存" : "已保存");
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
     $("policy-discard").hidden = !dirty;
     $("policy-stale-note").hidden = busy || !policyStale || !dirty;
@@ -1084,13 +1144,13 @@
     $("content-reply-fields").hidden = !content.enabled;
     // 两个开关任一关闭时，提取选项都不会生效。
     $("content-extract-fields").hidden = !readsReply(content);
-    $("content-hint").textContent = contentHint(content);
+    $("content-hint").textContent = t(contentHint(content));
     $("content-hint").hidden = !content.enabled;
     const chosen = chosenFields(content);
-    $("content-fields-list").textContent = chosen.join("、") || "未选择字段";
-    $("content-fields-count").textContent = `已选 ${chosen.length} / ${Object.keys(CONTENT_FIELD_NAMES).length}`;
+    $("content-fields-list").textContent = chosen.join(t("、")) || t("未选择字段");
+    $("content-fields-count").textContent = t`已选 ${chosen.length} / ${Object.keys(CONTENT_FIELD_NAMES).length}`;
     $("content-zone-field").hidden = !content.showTime || !content.timeZone;
-    $("content-state").textContent = dirty ? "未保存" : "已保存";
+    $("content-state").textContent = t(dirty ? "未保存" : "已保存");
     $("content-state").dataset.tone = dirty ? "warn" : "ok";
     $("content-discard").hidden = !dirty;
     $("content-stale-note").hidden = busy || !contentStale || !dirty;
@@ -1099,13 +1159,13 @@
   const isMuted = (control = snapshot?.control) => control?.muteUntil > Date.now();
 
   function localTime(value) {
-    return new Intl.DateTimeFormat(undefined, {
+    return new Intl.DateTimeFormat(i18n.locale(), {
       year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
     }).format(new Date(value));
   }
 
   const muteText = (control = snapshot.control) => (
-    isMuted(control) ? `静音至 ${localTime(control.muteUntil)}（电脑本地时间）` : "当前未静音"
+    isMuted(control) ? t`静音至 ${localTime(control.muteUntil)}（电脑本地时间）` : t("当前未静音")
   );
 
   function scheduleMuteExpiry() {
@@ -1123,37 +1183,42 @@
     $("overview-mute").hidden = !muted;
     $("overview-mute-until").textContent = description;
     $("mute").hidden = !muted;
-    $("mute-state").textContent = muted ? "已静音" : "未静音";
+    $("mute-state").textContent = t(muted ? "已静音" : "未静音");
     $("mute-state").dataset.tone = muted ? "warn" : "ok";
-    $("mute-description").textContent = muted ? `${description}，到时自动恢复。` : description;
+    $("mute-description").textContent = muted ? t`${description}，到时自动恢复。` : description;
     scheduleMuteExpiry();
+  }
+
+  function labelCopy(button) {
+    button.setAttribute("aria-label", t`复制 ${button.previousElementSibling.dataset.command}`);
   }
 
   function renderControl() {
     const control = snapshot.control;
-    const state = !control.known ? "版本不支持"
+    const state = t(!control.known ? "版本不支持"
       : !control.available ? "本机不可用"
         : !control.installed ? (control.error ? "工具不可用" : "未安装")
           : !control.enabled ? "控制已关闭"
-            : control.running ? "已连接" : "待检查";
+            : control.running ? "已连接" : "待检查");
     $("commands-entry").textContent = control.known && control.available && control.installed
-      ? `已安装 · ${state}` : state;
+      ? t`已安装 · ${state}` : state;
     $("control-state").textContent = state;
     $("control-state").dataset.tone = control.running ? "ok"
       : control.error || !control.available ? "warn" : "";
-    $("control-description").textContent = !control.known
+    $("control-description").textContent = t(!control.known
       ? "当前插件版本未提供快捷命令，请更新 Notify Bridge。"
       : !control.available
         ? "快捷命令仅支持 Windows 桌面版，不影响通知。"
         : !control.installed ? "控制工具为可选下载，不安装不影响通知。安装后点击“重新检测”。"
           : !control.enabled ? "开启下方开关后才能使用快捷命令。"
-            : control.running ? "" : "点击“重新检测”检查与 Orca 的连接。";
+            : control.running ? "" : "点击“重新检测”检查与 Orca 的连接。");
     $("control-error").hidden = !control.error;
     $("control-error").textContent = control.error;
     $("control-enabled").checked = control.enabled;
     const directCopy = window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
     for (const button of document.querySelectorAll("[data-copy-command]")) {
-      button.textContent = directCopy ? "复制" : "选中";
+      button.textContent = t(directCopy ? "复制" : "选中");
+      labelCopy(button);
     }
   }
 
@@ -1164,26 +1229,28 @@
   function renderPlatformNotes() {
     const { idle, policy } = snapshot;
     const unsupported = timerUnsupported(snapshot);
-    const problem = unsupported ? `${IDLE_PROBLEMS[idle[policy.mode]]}，已保存的不活跃策略不会发送` : "";
-    const other = policy.mode === "orca" && !idle.system ? "“操作系统不活跃时发送”或" : "";
+    const problem = unsupported ? t(IDLE_PROBLEMS[idle[policy.mode]]) : "";
+    const useSystem = policy.mode === "orca" && !idle.system;
     $("platform-note").hidden = !unsupported;
-    $("platform-text").textContent = problem && `${problem}通知。可改用${other}“永远发送”，保存后生效。`;
-    $("review-platform").textContent = problem && `${problem}。`;
+    $("platform-text").textContent = problem && (useSystem
+      ? t`${problem}，已保存的不活跃策略不会发送通知。可改用“操作系统不活跃时发送”或“永远发送”，保存后生效。`
+      : t`${problem}，已保存的不活跃策略不会发送通知。可改用“永远发送”，保存后生效。`);
+    $("review-platform").textContent = problem && t`${problem}，已保存的不活跃策略不会发送。`;
   }
 
   // 当前设置下不会发送的首要原因，会发送时为空。
   function silence({ config, configured, policy, idle, control, rules }) {
-    if (!configured) return "尚未配置消息服务，不会发送";
-    if (!config.enabled) return "总开关已关闭，不会发送";
-    if (policy.mode === "never") return "策略为永远不发送";
-    if (!KEYS.slice(1).some((key) => config[key])) return "未开启任何通知类型，不会发送";
-    if (timerUnsupported({ idle, policy })) return `${IDLE_PROBLEMS[idle[policy.mode]]}，此策略不会发送`;
-    if (isMuted(control)) return `${muteText(control)}，暂不发送`;
-    if (rules?.damaged) return "免打扰与过滤规则读取失败，已暂停发送";
+    if (!configured) return t("尚未配置消息服务，不会发送");
+    if (!config.enabled) return t("总开关已关闭，不会发送");
+    if (policy.mode === "never") return t("策略为永远不发送");
+    if (!KEYS.slice(1).some((key) => config[key])) return t("未开启任何通知类型，不会发送");
+    if (timerUnsupported({ idle, policy })) return t`${t(IDLE_PROBLEMS[idle[policy.mode]])}，此策略不会发送`;
+    if (isMuted(control)) return t`${muteText(control)}，暂不发送`;
+    if (rules?.damaged) return t("免打扰与过滤规则读取失败，已暂停发送");
     if (!KEYS.slice(1).some((key) => config[key] && presetAllows(rules, key))) {
-      return `规则预设为“${RULE_PRESETS[rules.preset].name}”，对应的通知类型未开启，不会发送`;
+      return t`规则预设为“${t(RULE_PRESETS[rules.preset].name)}”，对应的通知类型未开启，不会发送`;
     }
-    if (rules && inQuiet(rules.quiet)) return `免打扰时段（${quietRange(rules.quiet)}），暂不发送`;
+    if (rules && inQuiet(rules.quiet)) return t`免打扰时段（${quietRange(rules.quiet)}），暂不发送`;
     return "";
   }
 
@@ -1191,36 +1258,36 @@
   function rulesNote({ rules }) {
     const active = rules && (rules.preset !== "all" || rules.quiet.enabled
       || Object.keys(RULE_FILTERS).some((name) => rules[name].mode !== "off"));
-    return active ? "已启用免打扰与过滤规则" : "";
+    return active ? t("已启用免打扰与过滤规则") : "";
   }
 
   function conditionText({ mode, orcaMinutes, systemMinutes }) {
-    if (mode === "orca") return `Orca 不活跃 ${orcaMinutes} 分钟`;
-    if (mode === "system") return `系统不活跃 ${systemMinutes} 分钟`;
-    return mode === "always" ? "永远发送" : "永远不发送";
+    if (mode === "orca") return t`Orca 不活跃 ${orcaMinutes} 分钟`;
+    if (mode === "system") return t`系统不活跃 ${systemMinutes} 分钟`;
+    return t(mode === "always" ? "永远发送" : "永远不发送");
   }
 
   function renderOverview() {
     const { config, configured, last, policy, target } = snapshot;
     const reason = silence(snapshot);
-    const format = PRESETS[target.preset];
-    const state = config.enabled ? "已开启" : "已关闭";
-    const detail = isMuted() ? muteText() : !configured ? "未配置服务"
-      : config.enabled && reason ? "当前不会发送" : format;
+    const format = t(PRESETS[target.preset]);
+    const state = t(config.enabled ? "已开启" : "已关闭");
+    const detail = isMuted() ? muteText() : !configured ? t("未配置服务")
+      : config.enabled && reason ? t("当前不会发送") : format;
     $("summary").textContent = `${state} · ${detail}`;
     $("summary").dataset.state = !config.enabled ? "off" : reason ? "warn" : "on";
 
     $("setup").hidden = configured;
     $("overview-condition").textContent = conditionText(policy);
     $("overview-reason").textContent = reason || [policy.mode === "always" ? ""
-      : policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发", rulesNote(snapshot)].filter(Boolean).join(" · ");
+      : t(policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发"), rulesNote(snapshot)].filter(Boolean).join(" · ");
     $("overview-reason").dataset.tone = reason ? "warn" : "";
     for (const chip of chips) chip.setAttribute("aria-pressed", String(config[chip.dataset.toggle]));
-    $("types-count").textContent = `已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
-    $("current-target").textContent = configured ? format : "尚未配置";
+    $("types-count").textContent = t`已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
+    $("current-target").textContent = configured ? format : t("尚未配置");
     $("current-host").textContent = configured ? target.host : "";
-    $("last").textContent = last || "暂无记录";
-    $("saved-target").textContent = configured ? `已保存：${[format, target.host].filter(Boolean).join(" · ")}` : "";
+    $("last").textContent = last || t("暂无记录"); // worker 已按当前语言给出
+    $("saved-target").textContent = configured ? t`已保存：${[format, target.host].filter(Boolean).join(" · ")}` : "";
   }
 
   // 一级页面的入口摘要，只反映已保存的设置。
@@ -1229,29 +1296,29 @@
     const timed = Object.hasOwn(POLICY_TIMERS, policy.mode);
     const unsupported = timerUnsupported(snapshot);
     $("policy-entry").textContent = [
-      timed ? `${conditionText(policy)}后发送` : conditionText(policy),
-      unsupported ? "当前环境无法检测" : timed && !policy.waitForIdle && "不补发",
+      timed ? t`${conditionText(policy)}后发送` : conditionText(policy),
+      unsupported ? t("当前环境无法检测") : timed && !policy.waitForIdle && t("不补发"),
     ].filter(Boolean).join(" · ");
     $("policy-entry").dataset.tone = unsupported ? "warn" : "";
 
     const mutes = Object.values(BOT_MUTES);
-    const muted = mutes.filter(({ key }) => snapshot[key]).map(({ brief }) => brief);
+    const muted = mutes.filter(({ key }) => snapshot[key]).map(({ brief }) => t(brief));
     // Worker 已静音时，“正常结束”关闭意味着核心 Bot 的回复也收不到。
     const noReply = snapshot.muteBotWorkers && !config.success;
-    let bot = "跟随全局通知设置";
-    if (mutes.every(({ key }) => snapshot[key] === null)) bot = "当前版本不支持";
-    else if (muted.length) bot = `已静音：${muted.join("、")}${noReply ? " · 正常结束已关闭" : ""}`;
+    let bot = t("跟随全局通知设置");
+    if (mutes.every(({ key }) => snapshot[key] === null)) bot = t("当前版本不支持");
+    else if (muted.length) bot = t`已静音：${muted.join(t("、"))}` + (noReply ? t(" · 正常结束已关闭") : "");
     $("bot-entry").textContent = bot;
     $("bot-entry").dataset.tone = noReply || snapshot.muteBotAttention ? "warn" : "";
 
     const reply = readsReply(content)
-      ? `${CONTENT_MODES[content.mode]} · 最多 ${content.maxChars} 字` : "不读取回复";
+      ? t`${t(CONTENT_MODES[content.mode])} · 最多 ${content.maxChars} 字` : t("不读取回复");
     const fields = chosenFields(content);
     $("content-entry").textContent = reply;
     $("bot-content-entry").textContent = `${reply} · ${style.preset === "custom"
-      ? "字段由自定义模板决定" : `字段：${fields.join("、") || "无"}`}`;
-    $("style-entry").textContent = `${STYLE_NAMES[style.preset]} · ${
-      style.device ? `本机别名「${style.device}」` : "未设别名"}`;
+      ? t("字段由自定义模板决定") : t`字段：${fields.join(t("、")) || t("无")}`}`;
+    $("style-entry").textContent = `${t(STYLE_NAMES[style.preset])} · ${
+      style.device ? t`本机别名「${style.device}」` : t("未设别名")}`;
   }
 
   const varsIn = (source) => [...source.matchAll(/\{\{([a-zA-Z]+)\}\}/g)].map((match) => match[1]);
@@ -1312,25 +1379,25 @@
     const hasTopic = style.showTitle && readsReply(content);
     const absent = (name) => (name === "device" && !style.device) || (name === "topic" && !hasTopic);
     const fields = SENT_NAMES.filter(([, names]) => names.some((name) => sent.has(name) && !absent(name)))
-      .map(([label]) => label);
-    $("review-target").textContent = `开启通知后，以下内容会发送到 ${new URL(raw).host}。`;
-    $("review-fields").textContent = `字段：${fields.join("、") || "仅模板中的固定文字"}。`;
-    $("review-session").textContent = !sent.has("session") ? "会话标题：不发送。"
+      .map(([label]) => t(label));
+    $("review-target").textContent = t`开启通知后，以下内容会发送到 ${new URL(raw).host}。`;
+    $("review-fields").textContent = t`字段：${fields.join(t("、")) || t("仅模板中的固定文字")}。`;
+    $("review-session").textContent = t(!sent.has("session") ? "会话标题：不发送。"
       : style.showTitle ? "会话标题：发送，历史标题可能含首条消息的片段。"
-        : "会话标题：不发送，以 Agent 或工作区名代替。";
-    $("review-reply").textContent = !readsReply(content) ? "回复：不读取。"
+        : "会话标题：不发送，以 Agent 或工作区名代替。");
+    $("review-reply").textContent = !readsReply(content) ? t("回复：不读取。")
       : carriesReply(state)
-        ? `回复：${CONTENT_MODES[content.mode]}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
-        : "回复：会在本机读取，当前模板不发送正文。";
+        ? t`回复：${t(CONTENT_MODES[content.mode])}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
+        : t("回复：会在本机读取，当前模板不发送正文。");
     // 旧 worker 没有标签设置，固定发送默认标签。
     const sendsTag = !usesTag() || draftTag() !== "";
-    showReviewLine("review-tag", state.target.preset !== "apprise" ? ""
+    showReviewLine("review-tag", t(state.target.preset !== "apprise" ? ""
       : sendsTag ? "路由标签：发送，由服务端据此选择渠道。"
-        : "路由标签：不发送，由服务端决定渠道，可能改变路由。");
-    const literals = literalSources(state);
-    showReviewLine("review-literal", literals.length ? `固定文字：${literals.join("、")}会原样发送。` : "");
-    $("review-bot").textContent = Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
-      ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。";
+        : "路由标签：不发送，由服务端决定渠道，可能改变路由。"));
+    const literals = literalSources(state).map((source) => t(source));
+    showReviewLine("review-literal", literals.length ? t`固定文字：${literals.join(t("、"))}会原样发送。` : "");
+    $("review-bot").textContent = t(Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
+      ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。");
     $("review-draft").hidden = !isContentDirty() && !isStyleDirty();
     const unsupported = timerUnsupported(snapshot);
     $("review-platform").hidden = !unsupported;
@@ -1346,8 +1413,8 @@
     const reason = silence(snapshot);
     const effect = (id, name, { blocked, closed, muted, normal }) => {
       const saved = snapshot[BOT_MUTES[name].key];
-      const sentence = reason ? blocked : closed || (saved ? muted : normal);
-      $(id).textContent = saved === null ? `${sentence}当前版本不支持单独设置。` : sentence;
+      const sentence = t(reason ? blocked : closed || (saved ? muted : normal));
+      $(id).textContent = saved === null ? t`${sentence}当前版本不支持单独设置。` : sentence;
       $(id).dataset.tone = reason || closed ? "warn" : "";
       $(`${name}-mute`).checked = saved === true;
     };
@@ -1356,7 +1423,7 @@
       closed: !config.success ? "全局“正常结束”已关闭，不通知。"
         : !presetAllows(rules, "success") && "规则预设不含“正常结束”，不通知。",
       muted: "核心 Bot 正常结束时不通知，其他结果仍按全局设置。",
-      normal: `核心 Bot 正常结束时通知，${carriesReply(snapshot) ? "可附回复摘要" : "仅提醒状态"}。`,
+      normal: msg`核心 Bot 正常结束时通知，${t(carriesReply(snapshot) ? "可附回复摘要" : "仅提醒状态")}。`,
     });
     const turnedOn = ["success", "failure", "cancelled", "neutral"].filter((key) => config[key]);
     const ended = turnedOn.filter((key) => presetAllows(rules, key));
@@ -1365,7 +1432,7 @@
       closed: !turnedOn.length ? "全局的结束类通知均已关闭，不通知。"
         : !ended.length && "规则预设不含已开启的结束类通知，不通知。",
       muted: "Worker 结束时不再单独通知，“需要处理”不受影响。",
-      normal: `Worker ${ended.map((key) => TYPE_NAMES[key]).join("、")}时通知。`,
+      normal: msg`Worker ${ended.map((key) => t(TYPE_NAMES[key])).join(t("、"))}时通知。`,
     });
     effect("effect-attention", "attention", {
       blocked: "受全局限制，核心 Bot 和 Worker 均不通知。",
@@ -1375,10 +1442,10 @@
     });
     // 隐藏元素仍会被 aria-describedby 读出，因此关闭时同时清空文字。
     const risky = snapshot.muteBotAttention === true;
-    $("attention-risk").textContent = risky ? ATTENTION_RISK : "";
+    $("attention-risk").textContent = risky ? t(ATTENTION_RISK) : "";
     $("attention-risk").hidden = !risky;
 
-    const note = reason && `${reason}。`;
+    const note = reason && t`${reason}。`;
     // 内容未变时不重写，避免后台推送引起重复播报。
     if ($("effect-note").textContent !== note) $("effect-note").textContent = note;
     $("effect-note").hidden = !note;
@@ -1395,17 +1462,17 @@
     const custom = preset === "custom";
     const dirty = isStyleDirty();
     const placed = aliasPlaced(style);
-    $("style-hint").textContent = STYLE_HINTS[preset];
+    $("style-hint").textContent = t(STYLE_HINTS[preset]);
     $("style-fields").hidden = !custom;
-    $("content-fields-help").textContent = custom
-      ? "当前为自定义样式，字段由模板决定。{{time}} 始终为北京时间，{{localTime}} 为电脑本地时间。" : "";
+    $("content-fields-help").textContent = t(custom
+      ? "当前为自定义样式，字段由模板决定。{{time}} 始终为北京时间，{{localTime}} 为电脑本地时间。" : "");
     $("content-fields-help").hidden = !custom;
     $("style-position-field").hidden = !style.device || placed;
     $("style-placed-note").hidden = !style.device || !placed;
     $("style-copy").hidden = custom;
     $("style-title-count").textContent = `${title.length}/${TITLE_MAX}`;
     $("style-body-count").textContent = `${body.length}/${BODY_MAX}`;
-    $("style-state").textContent = dirty ? "未保存" : "已保存";
+    $("style-state").textContent = t(dirty ? "未保存" : "已保存");
     $("style-state").dataset.tone = dirty ? "warn" : "ok";
     $("style-discard").hidden = !dirty;
     $("style-stale-note").hidden = busy || !styleStale || !dirty;
@@ -1423,17 +1490,17 @@
 
     const service = Object.hasOwn(SERVICES, preset) ? SERVICES[preset] : null;
     $("preset-help").textContent = service
-      ? `地址格式：${service.url}。只发送标题和正文，${service.limit}，超出部分从末尾截断。` : "";
+      ? t`地址格式：${service.url}。只发送标题和正文，${t(service.limit)}，超出部分从末尾截断。` : "";
     $("preset-help").hidden = !service;
 
-    $("url").placeholder = needsUrl() ? "https://…" : "留空沿用已保存的地址";
+    $("url").placeholder = needsUrl() ? "https://…" : t("留空沿用已保存的地址");
     $("url").setAttribute("aria-required", String(needsUrl()));
-    $("headers-help").textContent = service && newUrl ? "此服务无需请求头，请留空。Content-Type 会自动设置。"
+    $("headers-help").textContent = t(service && newUrl ? "此服务无需请求头，请留空。Content-Type 会自动设置。"
       : !configured ? "无需认证可留空。"
       : newUrl ? "更换地址后需重新填写，留空即无认证。"
-        : "留空沿用已保存的请求头，填 {} 可删除。";
+        : "留空沿用已保存的请求头，填 {} 可删除。");
 
-    $("target-state").textContent = dirty ? "未保存" : configured ? "已保存" : "未配置";
+    $("target-state").textContent = t(dirty ? "未保存" : configured ? "已保存" : "未配置");
     $("target-state").dataset.tone = !dirty && configured ? "ok" : "warn";
     $("stale-note").hidden = busy || !stale || !dirty;
     $("draft-note").hidden = !dirty;
@@ -1445,6 +1512,7 @@
   function render() {
     if (snapshot) {
       for (const input of switches) input.checked = snapshot.config[input.dataset.key];
+      $("language").value = i18n.language();
       renderPlatformNotes();
       $("retry").hidden = true;
       renderOverview();
@@ -1476,6 +1544,7 @@
     const keepContent = isContentDirty();
     if (keepContent && !sameContent(next.content, snapshot.content)) contentStale = true;
     snapshot = next;
+    applyLanguage();
     if (!keepFilters && isFiltersDirty()) resetFilters();
     if (!isFiltersDirty()) {
       filtersStale = false;
@@ -1539,13 +1608,13 @@
   function load() {
     return exclusive(async () => {
       showStatus("message");
-      $("summary").textContent = "正在读取设置…";
+      $("summary").textContent = t("正在读取设置…");
       subscribe();
       try {
         applySnapshot(await request("notify.snapshot", {}));
       } catch {
         if (snapshot) return;
-        $("summary").textContent = "设置不可用";
+        $("summary").textContent = t("设置不可用");
         showStatus("message", "无法读取设置，请确认插件已启用且为最新版本。", "error");
         $("retry").hidden = false;
       }
@@ -1685,8 +1754,39 @@
   function showBotTip() {
     if (!botTipPending || $("bot-tip").closest("[hidden]")) return;
     botTipPending = false;
-    $("bot-tip").textContent = BOT_TIP;
+    $("bot-tip").textContent = t(BOT_TIP);
   }
+
+  // 显示语言，即时保存。快照带回新语言后，面板文字和示例随之更新，草稿不变。
+  $("language").addEventListener("change", async () => {
+    const next = $("language").value;
+    if (busy || !snapshot) {
+      render();
+      return;
+    }
+    const failed = "语言未能确认保存，请重试。";
+    await exclusive(async () => {
+      showStatus("language-result", "正在保存…");
+      try {
+        const result = await request("notify.language", { language: next });
+        if (result?.ok !== true) {
+          showStatus("language-result", reported(result, "语言未保存，请重试。"), "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        const saved = snapshot.language === next;
+        showStatus("language-result", saved ? "语言已保存。" : failed, saved ? "ok" : "error");
+      } catch {
+        showStatus("language-result", failed, "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+        } catch {
+          // 无法重新读取时，回到最后一次已知状态。
+        }
+      }
+    });
+    relay("language-result");
+  });
 
   // Orca Bot 专属静音，每次只提交一项。失败时开关回到已保存的值。
   async function setBotMute(name, mute) {
@@ -1702,7 +1802,7 @@
         const result = await (name === "workers"
           ? request("notify.workers", params) : request("notify.bot", { key, ...params }));
         if (result?.ok !== true) {
-          showStatus(status, text(result?.error) || failed, "error");
+          showStatus(status, reported(result, failed), "error");
           return;
         }
         applySnapshot(result.snapshot);
@@ -1795,7 +1895,7 @@
     const wrong = Object.values(POLICY_TIMERS).find(({ key }) => Number.isNaN(policy[key]));
     if (wrong) {
       $(wrong.field).setAttribute("aria-invalid", "true");
-      showStatus("policy-result", `请填写 1 到 ${MINUTES_MAX} 的整数分钟。`, "error");
+      showStatus("policy-result", msg`请填写 1 到 ${MINUTES_MAX} 的整数分钟。`, "error");
       $(wrong.field).focus();
       return;
     }
@@ -1805,7 +1905,7 @@
         const result = await request("notify.policy", { policy, basePolicy });
         if (result?.ok !== true) {
           if (result?.snapshot) applySnapshot(result.snapshot);
-          showStatus("policy-result", text(result?.error) || "策略未保存，请检查后重试。", "error");
+          showStatus("policy-result", reported(result, "策略未保存，请检查后重试。"), "error");
           return;
         }
         applySnapshot(result.snapshot);
@@ -1852,7 +1952,7 @@
     filtersChanged();
   });
 
-  for (const [name, label] of Object.entries(RULE_FILTERS)) {
+  for (const [name, words] of Object.entries(RULE_FILTERS)) {
     $(`${name}-mode`).addEventListener("change", () => {
       if (snapshot?.rules && $(`${name}-mode`).value === "off" && itemsProblem(name, readItems(name))) resetItems(name);
       showStatus(`${name}-result`);
@@ -1871,7 +1971,7 @@
         $(`${name}-items`).value = [...items, value].join("\n");
         filtersChanged();
       }
-      showStatus(`${name}-result`, exists ? `该${label === "Agent" ? " Agent " : label}已在列表中。` : "已添加，保存后生效。");
+      showStatus(`${name}-result`, exists ? words.exists : "已添加，保存后生效。");
     });
   }
 
@@ -1881,24 +1981,24 @@
     if (busy || loadingWorkspaces || !snapshot?.rules) return;
     loadingWorkspaces = true;
     showStatus("workspaces-result", "正在读取工作区…");
-    const failed = "暂时无法读取工作区，可手动填写名称或 ID";
+    const failed = "暂时无法读取工作区，可手动填写名称或 ID。";
     try {
       const result = await request("notify.rules", { action: "options" });
       const rows = result?.ok === true && Array.isArray(result.workspaces) ? result.workspaces
         .filter((row) => typeof row?.id === "string" && typeof row.name === "string") : null;
       if (!rows) {
-        showStatus("workspaces-result", `${text(result?.error) || failed}。`, "error");
+        showStatus("workspaces-result", sentence(result, failed), "error");
         return;
       }
       const names = rows.map(({ name }) => name);
       $("workspaces-options").replaceChildren(...rows.map(({ id, name }) => {
         const unique = names.indexOf(name) === names.lastIndexOf(name);
-        return new Option(unique ? name : `${name}（${id}）`, unique ? name : id);
+        return new Option(unique ? name : t`${name}（${id}）`, unique ? name : id);
       }));
       $("workspaces-picker").hidden = !rows.length;
       showStatus("workspaces-result", rows.length ? "选择工作区后点击“添加”。" : "Orca 中没有可选的工作区。");
     } catch {
-      showStatus("workspaces-result", `${failed}。`, "error");
+      showStatus("workspaces-result", failed, "error");
     } finally {
       loadingWorkspaces = false;
     }
@@ -1931,7 +2031,7 @@
         const result = await request("notify.rules", { rules, baseRules });
         if (result?.ok !== true) {
           if (result?.snapshot) applySnapshot(result.snapshot);
-          showStatus("filters-result", text(result?.error) || "规则未保存，请检查后重试。", "error");
+          showStatus("filters-result", reported(result, "规则未保存，请检查后重试。"), "error");
           return;
         }
         applySnapshot(result.snapshot);
@@ -2003,7 +2103,7 @@
       try {
         const result = await request("notify.content", { content });
         if (result?.ok !== true) {
-          showStatus("content-result", text(result?.error) || "内容设置未保存，请检查后重试。", "error");
+          showStatus("content-result", reported(result, "内容设置未保存，请检查后重试。"), "error");
           return;
         }
         applySnapshot(result.snapshot);
@@ -2087,16 +2187,24 @@
   $("style-title").addEventListener("input", () => styleChanged());
   $("style-body").addEventListener("input", () => styleChanged());
 
+  // 内置样式的基础模板，固定文字按当前语言给出。只用于新复制的模板，不改动已有的自定义内容。
+  const localTemplates = ({ title, body }) => ({
+    title: title.replace("｜", t("｜")),
+    body: body.replace("会话：", t("会话：")).replace("Agent：", t("Agent："))
+      .replace("北京时间 {{time}}", t("北京时间 {{time}}")),
+  });
+
   function copyStyle() {
-    const source = snapshot.styles[$("style-preset").value];
-    if (!source) return;
+    const preset = snapshot.styles[$("style-preset").value];
+    if (!preset) return;
+    const source = localTemplates(preset);
     $("style-title").value = source.title;
     const content = readContent();
     const fields = readsReply(content) ? (content.mode === "excerpt"
       ? ["{{reply}}"] : ["{{question}}", "{{summary}}"]) : [];
     // 标注和变量一起替换，之后切换时间标准也不会让模板标注错误。
     const body = content.timeZone === "local"
-      ? source.body.replace("北京时间 {{time}}", "电脑本地时间 {{localTime}}") : source.body;
+      ? source.body.replace(t("北京时间 {{time}}"), t("电脑本地时间 {{localTime}}")) : source.body;
     $("style-body").value = [...fields, body].join("\n");
     $("style-preset").value = "custom";
     styleChanged(0);
@@ -2108,7 +2216,8 @@
     if (busy || !snapshot) return;
     const draft = readStyle();
     const replaceable = (!draft.title.trim() && !draft.body.trim())
-      || Object.values(snapshot.styles).some((item) => sameTemplates(item, draft));
+      || Object.values(snapshot.styles).some((item) => (
+        sameTemplates(item, draft) || sameTemplates(localTemplates(item), draft)));
     if (replaceable) {
       copyStyle();
       return;
@@ -2156,7 +2265,7 @@
       // 选择内置样式时模板输入框是隐藏的，别名和关键词始终可见。
       const visible = Boolean(wrongLabel) || style.preset === "custom";
       if (visible) $(problem.field).setAttribute("aria-invalid", "true");
-      showStatus("style-result", visible ? problem.message : `自定义草稿有误，${problem.message}`, "error");
+      showStatus("style-result", visible ? problem.message : msg`自定义草稿有误，${problem.message}`, "error");
       $(visible ? problem.field : "style-preset").focus();
       return;
     }
@@ -2165,7 +2274,7 @@
       try {
         const result = await request("notify.style", { style });
         if (result?.ok !== true) {
-          showStatus("style-result", text(result?.error) || "样式未保存，请检查后重试。", "error");
+          showStatus("style-result", reported(result, "样式未保存，请检查后重试。"), "error");
           return;
         }
         applySnapshot(result.snapshot);
@@ -2288,7 +2397,7 @@
           $("preview-body").hidden = false;
           showStatus("preview-result", "预览已生成。", "ok");
         } else {
-          showStatus("preview-result", text(result?.error) || "无法生成预览，请检查模板。", "error");
+          showStatus("preview-result", reported(result, "无法生成预览，请检查模板。"), "error");
         }
       } catch {
         showStatus("preview-result", "预览失败，请重试。", "error");
@@ -2302,13 +2411,14 @@
     const { host, id } = snapshot.target;
     testing = true;
     updateControls();
-    showStatus("test-result", `正在向 ${host} 发送…`);
+    showStatus("test-result", msg`正在向 ${host} 发送…`);
     try {
       const result = await request("notify.test", { id });
       if (result?.ok === true) {
-        showStatus("test-result", `${host} 已接收请求，但不代表手机已收到，请在手机上确认。`, "ok");
+        showStatus("test-result", msg`${host} 已接收请求，但不代表手机已收到，请在手机上确认。`, "ok");
       } else {
-        showStatus("test-result", `${text(result?.error) || "测试未能完成，请稍后重试"}。`, "error");
+        const error = text(result?.error);
+        showStatus("test-result", error ? { raw: error + t("。") } : "测试未能完成，请稍后重试。", "error");
       }
     } catch {
       showStatus("test-result", "未能确认测试结果，请先查看手机，再决定是否重试。", "error");
@@ -2365,7 +2475,7 @@
     $("resend").hidden = !failure;
     if (focusLost) $("tab-overview").focus({ preventScroll: true });
     $("resend-info").textContent = failure
-      ? `${TYPE_NAMES[failure.kind]} · ${failure.reason} · ${localTime(failure.expiresAt)}前可重新发送` : "";
+      ? t`${t(TYPE_NAMES[failure.kind])} · ${t(failure.reason)} · ${localTime(failure.expiresAt)}前可重新发送` : "";
     $("resend-open").disabled = busy || sending;
     $("resend-accept").disabled = busy || sending;
 
@@ -2380,10 +2490,10 @@
     $("auto-retry").checked = delivery.autoRetry;
     $("auto-retry").disabled = busy || !(delivery.autoRetry || canEnable);
     $("auto-retry-accept").disabled = busy;
-    $("auto-retry-hint").textContent = !configured ? "请先保存消息服务。"
+    $("auto-retry-hint").textContent = t(!configured ? "请先保存消息服务。"
       : !delivery.supported ? "当前服务不支持幂等键，不能自动重试。"
         : isDirty() && !delivery.autoRetry ? "服务有未保存的修改，请先保存或放弃。"
-          : "默认关闭。仅在超时、连接中断或 HTTP 408、502、503、504 时，约 5 秒后重试一次，两次使用同一个幂等键。更换服务后自动关闭。";
+          : "默认关闭。仅在超时、连接中断或 HTTP 408、502、503、504 时，约 5 秒后重试一次，两次使用同一个幂等键。更换服务后自动关闭。");
   }
 
   $("resend-open").addEventListener("click", () => {
@@ -2414,7 +2524,7 @@
       const result = await request("notify.delivery", { action: "resend", id, confirmed: true });
       if (result?.snapshot) applySnapshot(result.snapshot);
       if (result?.ok !== true) {
-        message = `重新发送未成功：${text(result?.error) || "请稍后再试"}。`;
+        message = msg`重新发送未成功：${sentence(result, msg("请稍后再试。"))}`;
         tone = "error";
       }
     } catch {
@@ -2436,7 +2546,7 @@
           ? { action: "retry", enabled, confirmed: true, target: id } : { action: "retry", enabled });
         if (result?.snapshot) applySnapshot(result.snapshot);
         if (result?.ok !== true || snapshot.delivery?.autoRetry !== enabled) {
-          showStatus("auto-retry-result", text(result?.error) || failed, "error");
+          showStatus("auto-retry-result", reported(result, failed), "error");
           return;
         }
         showStatus("auto-retry-result", enabled ? "已开启自动重试。" : "已关闭自动重试。", "ok");
@@ -2488,7 +2598,7 @@
         const result = await request("notify.control", { action });
         if (result?.snapshot) applySnapshot(result.snapshot);
         if (result?.ok !== true) {
-          showStatus(statusId, text(result?.error) || "操作失败，请检查后重试。", "error");
+          showStatus(statusId, reported(result, "操作失败，请检查后重试。"), "error");
           return;
         }
         if (!result.snapshot) {
@@ -2545,13 +2655,13 @@
 
   for (const button of document.querySelectorAll("[data-copy-command]")) {
     const command = button.previousElementSibling;
-    button.setAttribute("aria-label", `复制 ${command.dataset.command}`);
+    labelCopy(button);
     button.addEventListener("click", async () => {
       const value = command.dataset.command;
       if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
         try {
           await navigator.clipboard.writeText(value);
-          showStatus("control-copy-result", `已复制：${value}`, "ok");
+          showStatus("control-copy-result", msg`已复制：${value}`, "ok");
           return;
         } catch {
           // 宿主或系统可能拒绝剪贴板；继续提供手动复制退路。
@@ -2624,6 +2734,7 @@
   let diagnostics = null; // 最近一次有效数据，读取失败时为空
   let diagJob = null; // 最近一次请求，其他响应一律丢弃
   let diagTimer = 0;
+  let diagError = ""; // 最近一次读取失败的说明
   let diagShown = ""; // 列表已显示的记录，未变时不重绘
 
   function parseDiagnostics(value) {
@@ -2651,40 +2762,47 @@
         time: DIAG_TIME.format(new Date(at)),
         kind: TYPE_NAMES[kind],
         result,
-        reason: (Object.hasOwn(DIAG_REASONS, reason) ? DIAG_REASONS[reason] : "其他原因")
-          + (count > 1 ? `（共 ${count} 次）` : ""),
+        reason: Object.hasOwn(DIAG_REASONS, reason) ? DIAG_REASONS[reason] : "其他原因",
+        count,
       })),
     };
   }
 
-  const pendingText = ({ pending, sending }) => `${pending} 条${sending ? `，另有 ${sending} 条发送中` : ""}`;
+  // 解析后的记录保留中文原文，显示和复制时再翻译。
+  const recordText = ({ time, kind, result, reason, count }) => ({
+    time, kind: t(kind), label: t(DIAG_RESULTS[result].label), tone: DIAG_RESULTS[result].tone,
+    reason: t(reason) + (count > 1 ? t`（共 ${count} 次）` : ""),
+  });
+
+  const pendingText = ({ pending, sending }) => (
+    t`${pending} 条` + (sending ? t`，另有 ${sending} 条发送中` : ""));
 
   function diagnosticsText(data) {
     const { policy, records } = data;
     const timed = Object.hasOwn(POLICY_TIMERS, policy.mode);
     return [
-      "Notify Bridge 诊断信息",
-      `版本：${data.version}`,
-      `平台：${data.platform}`,
-      `总开关：${data.enabled ? "开" : "关"}`,
-      `策略：${conditionText(policy)}${timed ? ` · ${policy.waitForIdle ? "到时补发" : "不补发"}` : ""}`,
-      `临时静音：${data.muted ? "是" : "否"}`,
-      `活动监测：${DIAG_MONITORS[data.monitor].label}`,
-      `待发通知：${pendingText(data)}`,
-      `最近记录：${records.length ? "" : "无"}`,
-      ...records.map(({ time, kind, result, reason }) => (
-        `- ${time} · ${kind} · ${DIAG_RESULTS[result].label} · ${reason}`)),
+      t("Notify Bridge 诊断信息"),
+      t`版本：${t(data.version)}`,
+      t`平台：${t(data.platform)}`,
+      t`总开关：${t(data.enabled ? "开" : "关")}`,
+      t`策略：${conditionText(policy) + (timed ? ` · ${t(policy.waitForIdle ? "到时补发" : "不补发")}` : "")}`,
+      t`临时静音：${t(data.muted ? "是" : "否")}`,
+      t`活动监测：${t(DIAG_MONITORS[data.monitor].label)}`,
+      t`待发通知：${pendingText(data)}`,
+      t`最近记录：${records.length ? "" : t("无")}`.trimEnd(),
+      ...records.map(recordText).map(({ time, kind, label, reason }) => (
+        `- ${time} · ${kind} · ${label} · ${reason}`)),
     ].join("\n");
   }
 
-  function diagnosticsItem({ time, kind, result, reason }) {
+  function diagnosticsItem(record) {
+    const { time, kind, label, tone, reason } = recordText(record);
     const make = (tag, className, content = "") => {
       const node = document.createElement(tag);
       node.className = className;
       node.textContent = content;
       return node;
     };
-    const { label, tone } = DIAG_RESULTS[result];
     const outcome = make("span", "", label);
     outcome.dataset.tone = tone;
     const title = make("span", "");
@@ -2696,19 +2814,19 @@
     return item;
   }
 
-  function renderDiagnostics(error = "") {
+  function renderDiagnostics() {
     const monitor = diagnostics && DIAG_MONITORS[diagnostics.monitor];
     $("diag-pending").textContent = diagnostics ? pendingText(diagnostics) : "—";
-    $("diag-monitor").textContent = monitor ? monitor.label : "—";
+    $("diag-monitor").textContent = monitor ? t(monitor.label) : "—";
     $("diag-monitor").dataset.tone = monitor ? monitor.tone : "";
     $("diag-monitor-help").hidden = diagnostics?.monitor !== "unavailable";
     $("diag-copy").disabled = !diagnostics;
     // 内容未变时不重写，避免定时读取引起重复播报或打断选择。
-    if ($("diag-status").textContent !== error) showStatus("diag-status", error, error ? "error" : "");
+    if ($("diag-status").textContent !== t(diagError)) showStatus("diag-status", diagError, diagError ? "error" : "");
     const records = diagnostics ? diagnostics.records : [];
     $("diag-empty").hidden = !diagnostics || records.length > 0;
     $("diag-list").hidden = !records.length;
-    const shown = JSON.stringify(records);
+    const shown = JSON.stringify([i18n.language(), records]);
     if (shown === diagShown) return;
     diagShown = shown;
     $("diag-list").replaceChildren(...records.map(diagnosticsItem));
@@ -2728,7 +2846,8 @@
     }
     if (diagJob !== job) return;
     diagnostics = next;
-    renderDiagnostics(error);
+    diagError = error;
+    renderDiagnostics();
     diagTimer = setTimeout(loadDiagnostics, DIAG_INTERVAL);
   }
 
@@ -2766,13 +2885,12 @@
   });
 
   // ---- 导出与导入偏好 ----
-  // 白名单、校验和差异文字都由 worker 决定，面板只显示。确认时只提交预览标识，不再提交文本。
+  // 白名单、校验和差异文字都由 worker 按当时的语言给出，面板只显示。确认时只提交预览标识，不再提交文本。
 
   const PREFS_MAX = 4096; // 与 worker 一致
   let prefsToken = ""; // 当前预览的标识
 
   const prefsShown = () => page === "overview" && $("prefs").open;
-  const prefsError = (result, fallback) => `${(text(result?.error) || fallback).replace(/。$/, "")}。`;
 
   function closePrefsPreview() {
     prefsToken = "";
@@ -2781,16 +2899,25 @@
     $("prefs-notes").textContent = "";
   }
 
+  // 切换语言后，已列出的差异仍是旧语言，须重新预览。粘贴的文本保留。
+  function renewPrefsPreview() {
+    if (!prefsToken) return;
+    const focused = $("prefs-preview").contains(document.activeElement);
+    closePrefsPreview();
+    showStatus("prefs-result", "语言已更改，请重新预览。", "warn");
+    if (focused) $("prefs-text").focus();
+  }
+
   function openPrefsPreview({ token, changes, notes }) {
     prefsToken = token;
     $("prefs-changes").replaceChildren(...changes.map(({ label, from, to }) => {
       const item = document.createElement("li");
-      item.textContent = `${text(label)}：${text(from)} → ${text(to)}`;
+      item.textContent = t`${text(label)}：${text(from)} → ${text(to)}`;
       return item;
     }));
     const hints = [...notes.map(text), (isPolicyDirty() || isContentDirty() || isStyleDirty())
-      && "未保存的草稿会保留，之后保存草稿可能覆盖导入的设置。"].filter(Boolean);
-    $("prefs-notes").textContent = hints.join("");
+      && t("未保存的草稿会保留，之后保存草稿可能覆盖导入的设置。")].filter(Boolean);
+    $("prefs-notes").textContent = hints.join(i18n.gap());
     $("prefs-notes").hidden = !hints.length;
     $("prefs-preview").hidden = false;
     $("prefs-cancel").focus();
@@ -2805,7 +2932,7 @@
       try {
         const result = await request("notify.preferences", { action: "export" });
         if (result?.ok === true) value = text(result.text);
-        if (!value) showStatus("prefs-export-result", text(result?.error) || "导出失败，请重试。", "error");
+        if (!value) showStatus("prefs-export-result", reported(result, "导出失败，请重试。"), "error");
       } catch {
         showStatus("prefs-export-result", "导出失败，请确认插件已更新并仍在运行。", "error");
       }
@@ -2842,7 +2969,7 @@
     closePrefsPreview();
     const value = $("prefs-text").value;
     if (!value.trim() || value.length > PREFS_MAX) {
-      showStatus("prefs-result", value.trim() ? `偏好数据过长，最多 ${PREFS_MAX} 个字符。` : "请先粘贴偏好 JSON。", "error");
+      showStatus("prefs-result", value.trim() ? msg`偏好数据过长，最多 ${PREFS_MAX} 个字符。` : "请先粘贴偏好 JSON。", "error");
       $("prefs-text").focus();
       return;
     }
@@ -2852,9 +2979,10 @@
       try {
         const result = await request("notify.preferences", { action: "preview", text: value });
         if (result?.ok !== true) {
-          showStatus("prefs-result", prefsError(result, "无法预览，请检查后重试"), "error");
+          showStatus("prefs-result", sentence(result, "无法预览，请检查后重试。"), "error");
         } else if (!result.changes.length) {
-          showStatus("prefs-result", `${result.notes.map(text).join("")}没有需要导入的更改。`, "ok");
+          const notes = result.notes.map((note) => text(note) + i18n.gap()).join("");
+          showStatus("prefs-result", notes ? msg`${{ raw: notes }}没有需要导入的更改。` : "没有需要导入的更改。", "ok");
         } else {
           ready = result;
           showStatus("prefs-result");
@@ -2884,7 +3012,7 @@
           $("prefs-text").value = "";
           showStatus("prefs-result", "偏好已导入，总开关和消息服务未改变。", "ok");
         } else {
-          showStatus("prefs-result", prefsError(result, "导入失败，请重新预览"), "error");
+          showStatus("prefs-result", sentence(result, "导入失败，请重新预览。"), "error");
         }
       } catch {
         showStatus("prefs-result", "未能确认导入结果，请重新预览核对。", "error");
