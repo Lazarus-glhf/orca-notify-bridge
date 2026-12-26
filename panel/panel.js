@@ -18,10 +18,10 @@
   ];
 
   const POLICY_HINTS = {
-    orca: "仅 Windows。Orca 在前台但无人操作，或切到其他软件，都会计时。切回 Orca 时重新计时。",
-    system: "仅 Windows。整机没有键盘和鼠标输入时计时。在任何应用中操作都会重新计时。",
-    always: "不检测活跃状态，直接发送，不限平台。",
-    never: "不检测，也不发送任何通知。",
+    orca: "仅 Windows。无人操作 Orca 或切到其他软件时计时，切回后重新计时。",
+    system: "仅 Windows。整机没有键鼠输入时计时，在任何应用中操作都会重新计时。",
+    always: "不检测活跃状态，直接发送。",
+    never: "停止发送所有通知。",
   };
   // 需要计时的策略：输入框 id 与快照字段。
   const POLICY_TIMERS = {
@@ -87,13 +87,27 @@
   const STYLE_NAMES = {
     status: "状态/待办优先", session: "会话优先", compact: "极简两行", detail: "字段明细", custom: "自定义",
   };
-  const REPLY_VAR = /\{\{(?:reply|summary|question|conclusion)\}\}/;
+  const TYPE_NAMES = {
+    attention: "需要处理", success: "正常结束", failure: "执行失败", cancelled: "取消", neutral: "结果未确认",
+  };
+  // Orca Bot 专属静音：快照字段、入口摘要与保存提示。开关为 <名称>-mute，结果为 <名称>-result。
+  const BOT_MUTES = {
+    replies: { key: "muteBotReplies", brief: "核心回复",
+      on: "已静音核心 Bot 正常回复。", off: "已取消核心 Bot 回复静音，按全局设置提醒。" },
+    workers: { key: "muteBotWorkers", brief: "Worker 结束",
+      on: "已静音 Worker 结束通知。", off: "已恢复 Worker 结束通知。" },
+    attention: { key: "muteBotAttention", brief: "提问与授权",
+      on: "已静音 Bot 的提问与授权请求。", off: "已取消 Bot 提问与授权静音，按全局设置提醒。" },
+  };
+  const ATTENTION_RISK = "任务可能一直等你处理，建议保持关闭。";
+  const BOT_TIP = "本机查询可能返回其他工作区的正文，详情见右上角“帮助”。";  const REPLY_VAR = /\{\{(?:reply|summary|question|conclusion)\}\}/;
 
   const $ = (id) => document.getElementById(id);
   const switches = [...document.querySelectorAll("[data-key]")];
   const chips = [...document.querySelectorAll("[data-toggle]")]; // 与规则页开关共用 config
   const tabs = [...document.querySelectorAll('[role="tab"]')];
   const savebars = [...document.querySelectorAll(".savebar")];
+  const helps = [...document.querySelectorAll("[data-help]")]; // 各页的“帮助”按钮
 
   let page = "overview";
   const opened = { rules: "", message: "" }; // 各标签当前的二级页面，空为一级
@@ -108,6 +122,7 @@
   let policyBase = null; // 策略开始编辑时的原值，用于阻止旧草稿覆盖新值
   let messageTimer = 0;
   let muteTimer = 0;
+  let botTipPending = false; // worker 已确认首次开启，提示尚未显示
   // 两处示例互相独立。job 为最近一次请求，其他响应一律丢弃。
   const draftSample = { card: "style-sample", params: draftSampleParams, job: null, timer: 0 };
   const savedSample = { card: "overview-sample", params: savedSampleParams, job: null, timer: 0 };
@@ -189,7 +204,8 @@
       },
       styles: Object.fromEntries(BUILTIN_STYLES.map((key) => [key, parseTemplates(value.styles[key])])),
       // 旧 worker 没有此字段时为 null，开关不可用。
-      muteBotWorkers: typeof value.muteBotWorkers === "boolean" ? value.muteBotWorkers : null,
+      ...Object.fromEntries(Object.values(BOT_MUTES).map(({ key }) => (
+        [key, typeof value[key] === "boolean" ? value[key] : null]))),
       // 旧 worker 没有 control 字段时仍可使用原有面板，只把快捷命令标为不可用。
       control: missingControl ? {
         enabled: false, available: false, running: false, installed: false, error: "", muteUntil: 0,
@@ -243,6 +259,7 @@
     if (place() !== from) {
       // 离开页面时收起待确认的操作，避免回来后误点。
       for (const id of Object.keys(CONFIRMS)) $(id).hidden = true;
+      $("bot-tip").textContent = "";
     }
     for (const tab of tabs) {
       const selected = tab.dataset.page === page;
@@ -252,6 +269,7 @@
     }
     for (const [name, owner] of Object.entries(VIEWS)) $(`view-${name}`).hidden = opened[owner] !== name;
     for (const [name, current] of Object.entries(opened)) $(`home-${name}`).hidden = current !== "";
+    showBotTip();
     measure();
     window.scrollTo(0, fresh ? 0 : scrolls.get(place()) ?? 0);
     // 参数未变时不会重复请求，只补上失败的示例。
@@ -272,6 +290,12 @@
     const entry = $(`open-${name}`);
     entry.focus({ preventScroll: true });
     entry.scrollIntoView({ block: "nearest" });
+  }
+
+  // 展开或收起帮助只改变显示，焦点留在按钮上。
+  function setHelp(button, open) {
+    button.setAttribute("aria-expanded", String(open));
+    $(button.getAttribute("aria-controls")).hidden = !open;
   }
 
   // ---- 策略草稿，与其他草稿互不影响 ----
@@ -624,7 +648,9 @@
     const locked = busy || !snapshot;
     for (const control of [...switches, ...chips]) control.disabled = locked;
     for (const id of LOCKABLE) $(id).disabled = locked;
-    $("workers-mute").disabled = locked || snapshot.muteBotWorkers === null;
+    for (const [name, { key }] of Object.entries(BOT_MUTES)) {
+      $(`${name}-mute`).disabled = locked || snapshot[key] === null;
+    }
     $("save").disabled = locked || !isDirty();
     const style = readStyle();
     $("style-position").disabled = locked || !style.device || aliasPlaced(style);
@@ -670,6 +696,7 @@
   function renderDrafts() {
     const views = { policy: isPolicyDirty(), content: isContentDirty(), style: isStyleDirty() };
     for (const [name, value] of Object.entries(views)) $(`draft-${name}`).hidden = !value;
+    $("bot-content-draft").hidden = !views.content;
     const dirty = {
       rules: views.policy,
       message: views.content || views.style,
@@ -679,7 +706,7 @@
     const names = Object.keys(PAGE_NAMES).filter((page) => dirty[page]).map((page) => PAGE_NAMES[page]);
     $("overview-drafts").hidden = !names.length;
     $("overview-drafts").textContent = names.length
-      ? `${names.join("、")}页有未保存的修改，概览只反映已保存的设置。` : "";
+      ? `${names.join("、")}页有未保存的修改。` : "";
   }
 
   function renderPolicy() {
@@ -688,8 +715,8 @@
     for (const [key, { field }] of Object.entries(POLICY_TIMERS)) $(`${field}-field`).hidden = key !== mode;
     $("policy-wait-field").hidden = !Object.hasOwn(POLICY_TIMERS, mode);
     $("policy-wait-hint").textContent = $("policy-wait").checked
-      ? "未满时只等剩余时间。期间恢复活跃或提醒过时就取消。"
-      : "仅发送事件发生时已满时长的通知，未满则跳过，之后不补发。";
+      ? "未满时等待剩余时间，期间恢复活跃则取消。"
+      : "事件发生时未满时长就跳过，之后不补发。";
     $("policy-hint").textContent = POLICY_HINTS[mode];
     $("policy-state").textContent = dirty ? "未保存" : "已保存";
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
@@ -698,8 +725,8 @@
   }
 
   function contentHint(content) {
-    if (!content.enabled) return "当前选择：不读取回复。";
-    if (!content.showSummary) return "“显示回复与待处理内容”已关闭，因此不会读取回复。";
+    if (!content.enabled) return "";
+    if (!content.showSummary) return "“显示回复与待处理内容”已关闭，不会读取回复。";
     return CONTENT_HINTS[content.mode];
   }
 
@@ -710,6 +737,7 @@
     // 两个开关任一关闭时，提取选项都不会生效。
     $("content-extract-fields").hidden = !readsReply(content);
     $("content-hint").textContent = contentHint(content);
+    $("content-hint").hidden = !content.enabled;
     const fields = Object.keys(CONTENT_FIELD_NAMES);
     const chosen = fields.filter((key) => content[key]).map((key) => CONTENT_FIELD_NAMES[key]);
     $("content-fields-list").textContent = chosen.join("、") || "未选择字段";
@@ -749,7 +777,7 @@
     $("mute").hidden = !muted;
     $("mute-state").textContent = muted ? "已静音" : "未静音";
     $("mute-state").dataset.tone = muted ? "warn" : "ok";
-    $("mute-description").textContent = muted ? `${description}。到时自动恢复；也可现在取消。` : description;
+    $("mute-description").textContent = muted ? `${description}，到时自动恢复。` : description;
     scheduleMuteExpiry();
   }
 
@@ -769,9 +797,9 @@
       ? "当前插件版本未提供快捷命令，请更新 Notify Bridge。"
       : !control.available
         ? "快捷命令仅支持 Windows 桌面版，本机设置不会改变。"
-        : control.installed
-          ? `${control.enabled ? "已允许" : "未允许"}本机当前用户进程控制；${control.running ? "连接正常。" : "可检查与 Orca 的连接。"}`
-          : "尚未安装命令行工具。安装后需重启 Orca，再开启本机控制。";
+        : !control.installed ? "安装后需重启 Orca，再开启本机控制。"
+          : !control.enabled ? "开启下方开关后才能使用快捷命令。"
+            : control.running ? "" : "请检查与 Orca 的连接。";
     $("control-error").hidden = !control.error;
     $("control-error").textContent = control.error;
     $("control-enabled").checked = control.enabled;
@@ -789,7 +817,7 @@
   );
 
   // 当前设置下不会发送的首要原因，会发送时为空。
-  function silentReason({ config, configured, policy, platform, control }) {
+  function silence({ config, configured, policy, platform, control }) {
     if (!configured) return "尚未配置消息服务，不会发送";
     if (!config.enabled) return "总开关已关闭，不会发送";
     if (policy.mode === "never") return "策略为永远不发送";
@@ -807,7 +835,7 @@
 
   function renderOverview() {
     const { config, configured, last, policy, target } = snapshot;
-    const reason = silentReason(snapshot);
+    const reason = silence(snapshot);
     const format = PRESETS[target.preset];
     const state = config.enabled ? "已开启" : "已关闭";
     const detail = isMuted() ? muteText() : !configured ? "未配置服务"
@@ -817,21 +845,20 @@
 
     $("setup").hidden = configured;
     $("overview-condition").textContent = conditionText(policy);
-    $("overview-reason").textContent = reason || (policy.mode === "always"
-      ? "直接发送已开启的通知类型"
-      : policy.waitForIdle ? "达到条件后，发送已开启的通知类型" : "事件发生时未满时长就跳过，不补发");
+    $("overview-reason").textContent = reason || (policy.mode === "always" ? ""
+      : policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发");
     $("overview-reason").dataset.tone = reason ? "warn" : "";
     for (const chip of chips) chip.setAttribute("aria-pressed", String(config[chip.dataset.toggle]));
     $("types-count").textContent = `已开 ${chips.filter((chip) => config[chip.dataset.toggle]).length} / ${chips.length}`;
     $("current-target").textContent = configured ? format : "尚未配置";
-    $("current-host").textContent = configured ? target.host : "填写服务地址";
+    $("current-host").textContent = configured ? target.host : "";
     $("last").textContent = last || "暂无记录";
     $("saved-target").textContent = configured ? `已保存：${[format, target.host].filter(Boolean).join(" · ")}` : "";
   }
 
   // 一级页面的入口摘要，只反映已保存的设置。
   function renderEntries() {
-    const { policy, content, style, config, muteBotWorkers } = snapshot;
+    const { policy, content, style, config } = snapshot;
     const timed = Object.hasOwn(POLICY_TIMERS, policy.mode);
     const unsupported = timerUnsupported(snapshot);
     $("policy-entry").textContent = [
@@ -840,14 +867,22 @@
     ].filter(Boolean).join(" · ");
     $("policy-entry").dataset.tone = unsupported ? "warn" : "";
 
-    let bot = "Worker 结束时也会通知";
-    if (muteBotWorkers === null) bot = "当前版本不支持";
-    else if (muteBotWorkers) bot = config.success ? "优先接收核心 Bot 回复" : "Worker 已静音 · 正常结束已关闭";
+    const mutes = Object.values(BOT_MUTES);
+    const muted = mutes.filter(({ key }) => snapshot[key]).map(({ brief }) => brief);
+    // Worker 已静音时，“正常结束”关闭意味着核心 Bot 的回复也收不到。
+    const noReply = snapshot.muteBotWorkers && !config.success;
+    let bot = "跟随全局通知设置";
+    if (mutes.every(({ key }) => snapshot[key] === null)) bot = "当前版本不支持";
+    else if (muted.length) bot = `已静音：${muted.join("、")}${noReply ? " · 正常结束已关闭" : ""}`;
     $("bot-entry").textContent = bot;
-    $("bot-entry").dataset.tone = muteBotWorkers && !config.success ? "warn" : "";
+    $("bot-entry").dataset.tone = noReply || snapshot.muteBotAttention ? "warn" : "";
 
-    $("content-entry").textContent = readsReply(content)
+    const reply = readsReply(content)
       ? `${CONTENT_MODES[content.mode]} · 最多 ${content.maxChars} 字` : "不读取回复";
+    const fields = Object.keys(CONTENT_FIELD_NAMES).filter((key) => content[key]).map((key) => CONTENT_FIELD_NAMES[key]);
+    $("content-entry").textContent = reply;
+    $("bot-content-entry").textContent = `${reply} · ${style.preset === "custom"
+      ? "字段由自定义模板决定" : `字段：${fields.join("、") || "无"}`}`;
     $("style-entry").textContent = `${STYLE_NAMES[style.preset]} · ${
       style.device ? `本机别名「${style.device}」` : "未设别名"}`;
   }
@@ -864,24 +899,43 @@
       || (inBody && target.template.includes("{{body}}"));
   }
 
-  // Orca Bot 页的实际效果，由全部已保存的设置共同决定。
+  // Orca Bot 页每项只用一句话说明实际效果，由全部已保存的设置共同决定。
+  // 依次为全局拦截、对应类型已关闭、Bot 专属静音和正常通知。全局拦截的原因只在页首说明一次。
   function renderBot() {
-    const { config, muteBotWorkers } = snapshot;
-    const reason = silentReason(snapshot);
-    const effect = (id, on, message, tone = "") => {
-      const [label, state] = reason ? ["不会发送", "warn"] : on ? [message, tone] : ["类型已关闭", "off"];
-      $(id).textContent = label;
-      $(id).dataset.tone = state;
+    const { config } = snapshot;
+    const reason = silence(snapshot);
+    const effect = (id, name, { blocked, closed, muted, normal }) => {
+      const saved = snapshot[BOT_MUTES[name].key];
+      const sentence = reason ? blocked : closed || (saved ? muted : normal);
+      $(id).textContent = saved === null ? `${sentence}当前版本不支持单独设置。` : sentence;
+      $(id).dataset.tone = reason || closed ? "warn" : "";
+      $(`${name}-mute`).checked = saved === true;
     };
-    effect("effect-reply", config.success, carriesReply(snapshot) ? "可附摘要" : "仅提醒状态");
-    effect("effect-worker", ["success", "failure", "cancelled", "neutral"].some((key) => config[key]),
-      muteBotWorkers ? "已静音" : "按类型提醒", muteBotWorkers ? "off" : "");
-    effect("effect-attention", config.attention, "保留提醒");
+    effect("effect-reply", "replies", {
+      blocked: "受全局限制，当前不通知。",
+      closed: !config.success && "全局“正常结束”已关闭，不通知。",
+      muted: "核心 Bot 正常结束时不通知，其他结果仍按全局设置。",
+      normal: `核心 Bot 正常结束时通知，${carriesReply(snapshot) ? "可附回复摘要" : "仅提醒状态"}。`,
+    });
+    const ended = ["success", "failure", "cancelled", "neutral"].filter((key) => config[key]);
+    effect("effect-worker", "workers", {
+      blocked: "受全局限制，当前不通知。",
+      closed: !ended.length && "全局的结束类通知均已关闭，不通知。",
+      muted: "Worker 结束时不再单独通知，“需要处理”不受影响。",
+      normal: `Worker ${ended.map((key) => TYPE_NAMES[key]).join("、")}时通知。`,
+    });
+    effect("effect-attention", "attention", {
+      blocked: "受全局限制，核心 Bot 和 Worker 均不通知。",
+      closed: !config.attention && "全局“需要处理”已关闭，核心 Bot 和 Worker 均不通知。",
+      muted: "核心 Bot 和 Worker 提问或请求授权时不通知。",
+      normal: "核心 Bot 和 Worker 提问或请求授权时通知。",
+    });
+    // 隐藏元素仍会被 aria-describedby 读出，因此关闭时同时清空文字。
+    const risky = snapshot.muteBotAttention === true;
+    $("attention-risk").textContent = risky ? ATTENTION_RISK : "";
+    $("attention-risk").hidden = !risky;
 
-    const note = [
-      reason,
-      !config.success && "“正常结束”已关闭，不会收到核心 Bot 的正常回复，可在规则页的“通知类型”中开启",
-    ].filter(Boolean).map((line) => `${line}。`).join("");
+    const note = reason && `${reason}。`;
     // 内容未变时不重写，避免后台推送引起重复播报。
     if ($("effect-note").textContent !== note) $("effect-note").textContent = note;
     $("effect-note").hidden = !note;
@@ -900,6 +954,8 @@
     const placed = aliasPlaced(style);
     $("style-hint").textContent = STYLE_HINTS[preset];
     $("style-fields").hidden = !custom;
+    $("content-fields-help").textContent = custom ? "当前为自定义样式，字段由模板决定。" : "";
+    $("content-fields-help").hidden = !custom;
     $("style-position-field").hidden = !style.device || placed;
     $("style-placed-note").hidden = !style.device || !placed;
     $("style-copy").hidden = custom;
@@ -922,15 +978,14 @@
 
     $("url").placeholder = needsUrl() ? "https://…" : "留空沿用已保存的地址";
     $("url").setAttribute("aria-required", String(needsUrl()));
-    $("url-help").textContent = "仅发送至此服务，保存后仅显示主机名。";
-    $("headers-help").textContent = newUrl
-      ? "填写新地址时请重新填写认证头，留空即无认证。"
-      : "留空沿用已保存的请求头，输入 {} 可删除。不回显。";
+    $("headers-help").textContent = !configured ? "无需认证可留空。"
+      : newUrl ? "更换地址后需重新填写，留空即无认证。"
+        : "留空沿用已保存的请求头，填 {} 可删除。";
 
     $("target-state").textContent = dirty ? "未保存" : configured ? "已保存" : "未配置";
     $("target-state").dataset.tone = !dirty && configured ? "ok" : "warn";
     $("stale-note").hidden = busy || !stale || !dirty;
-    $("draft-note").hidden = !dirty || !configured || !$("stale-note").hidden;
+    $("draft-note").hidden = !dirty;
     $("discard").hidden = !dirty;
     $("clear").hidden = !configured;
     if (!configured) $("confirm").hidden = true;
@@ -939,7 +994,6 @@
   function render() {
     if (snapshot) {
       for (const input of switches) input.checked = snapshot.config[input.dataset.key];
-      $("workers-mute").checked = snapshot.muteBotWorkers === true;
       $("platform-note").hidden = !timerUnsupported(snapshot);
       $("retry").hidden = true;
       renderOverview();
@@ -1094,15 +1148,24 @@
   }
   for (const button of document.querySelectorAll("[data-back]")) button.addEventListener("click", closeView);
 
-  // Esc 先收起待确认的操作，再返回一级页面。输入法组字时不处理。
+  for (const button of helps) {
+    button.addEventListener("click", () => setHelp(button, button.getAttribute("aria-expanded") !== "true"));
+  }
+
+  // Esc 依次收起待确认的操作、收起帮助、返回一级页面。输入法组字时不处理。
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const pending = Object.keys(CONFIRMS).find((id) => !$(id).hidden);
-    if (!pending && !opened[page]) return;
+    const help = helps.find((button) => (
+      button.getAttribute("aria-expanded") === "true" && !button.closest("[hidden]")));
+    if (!pending && !help && !opened[page]) return;
     event.preventDefault();
     if (pending) $(CONFIRMS[pending]).click();
-    else closeView();
+    else if (help) {
+      setHelp(help, false);
+      help.focus();
+    } else closeView();
   });
 
   // 浏览器聚焦多行输入框时只露出光标所在行，这里保证整个输入框可见。
@@ -1147,26 +1210,43 @@
     });
   }
 
-  $("workers-mute").addEventListener("change", async (event) => {
-    if (busy || !snapshot) {
-      render();
-      return;
-    }
-    const mute = event.target.checked;
+  // 首次开启任一 Bot 静音后提示一次，离开页面即收起。保存时已离开则回到该页再显示。
+  // 是否首次由 worker 判断，面板运行在 opaque origin 中，没有可用的浏览器存储。
+  function showBotTip() {
+    if (!botTipPending || $("bot-tip").closest("[hidden]")) return;
+    botTipPending = false;
+    $("bot-tip").textContent = BOT_TIP;
+  }
+
+  // Orca Bot 专属静音，每次只提交一项。失败时开关回到已保存的值。
+  async function setBotMute(name, mute) {
+    const { key, on, off } = BOT_MUTES[name];
+    const status = `${name}-result`;
     const failed = "Orca Bot 设置未能确认保存，请检查开关后重试。";
     await exclusive(async () => {
-      showStatus("workers-result", "正在保存…");
+      for (const other of Object.keys(BOT_MUTES)) showStatus(`${other}-result`);
+      showStatus(status, "正在保存…");
       try {
-        const result = await request("notify.workers", { mute });
+        // Worker 静音沿用原有接口。开启时询问是否首次，以决定是否提示。
+        const params = mute ? { mute, firstTip: true } : { mute };
+        const result = await (name === "workers"
+          ? request("notify.workers", params) : request("notify.bot", { key, ...params }));
         if (result?.ok !== true) {
-          showStatus("workers-result", text(result?.error) || failed, "error");
+          showStatus(status, text(result?.error) || failed, "error");
           return;
         }
         applySnapshot(result.snapshot);
-        if (snapshot.muteBotWorkers !== mute) showStatus("workers-result", failed, "error");
-        else showStatus("workers-result", mute ? "已静音 Worker 结束通知。" : "已恢复 Worker 结束通知。", "ok");
+        if (snapshot[key] !== mute) {
+          showStatus(status, failed, "error");
+          return;
+        }
+        // 开关旁已有效果说明，只有转到页头提示时才需要写明是哪一项。
+        const away = $(status).closest("[hidden]");
+        showStatus(status, !away ? "已保存。" : mute ? on : off, "ok");
+        if (result.firstTip === true) botTipPending = true;
+        showBotTip();
       } catch {
-        showStatus("workers-result", failed, "error");
+        showStatus(status, failed, "error");
         try {
           applySnapshot(await request("notify.snapshot", {}));
         } catch {
@@ -1174,8 +1254,15 @@
         }
       }
     });
-    relay("workers-result");
-  });
+    relay(status);
+  }
+
+  for (const input of document.querySelectorAll("[data-bot]")) {
+    input.addEventListener("change", () => {
+      if (busy || !snapshot) render();
+      else setBotMute(input.dataset.bot, input.checked);
+    });
+  }
 
   function policyChanged() {
     if (!snapshot) return;

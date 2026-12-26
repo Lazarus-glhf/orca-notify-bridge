@@ -21,6 +21,12 @@ const STYLE_KEY = 'style';
 const POLICY_KEY = 'policy';
 const CONTENT_KEY = 'content';
 const BOT_WORKERS_KEY = 'muteBotWorkers';
+const BOT_REPLIES_KEY = 'muteBotReplies';
+const BOT_ATTENTION_KEY = 'muteBotAttention';
+/** Bot 专属静音，各占一个存储键；全部关闭时跟随全局，也不查询归属。 */
+const DEFAULT_BOT = Object.freeze({
+  [BOT_WORKERS_KEY]: false, [BOT_REPLIES_KEY]: false, [BOT_ATTENTION_KEY]: false,
+});
 const MAX_CLAIMED_ROUNDS = 5000;
 /** 读取回复的兜底时限，超时按无回复发送，不让通知一直卡住。 */
 const REPLY_TIMEOUT_MS = 10_000;
@@ -90,7 +96,8 @@ export function createWorker(orca, {
   let style = DEFAULT_STYLE;
   let policy = { ...DEFAULT_POLICY };
   let content = { ...DEFAULT_CONTENT, enabled: false };
-  let muteBotWorkers = false; // 关闭时不查询归属
+  let bot = { ...DEFAULT_BOT };
+  let botConfigured = false; // 任一项静音曾保存过 true 或 false，只用于首次提示
   let monitor = null; // 仅启用、有目标且策略需要检测时存在
   let latest = null; // 当前监视器最近一次有效采样
   let salt;
@@ -129,7 +136,7 @@ export function createWorker(orca, {
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '' },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
-      policy: { ...policy }, content: { ...content }, muteBotWorkers, control: control.snapshot(),
+      policy: { ...policy }, content: { ...content }, ...bot, control: control.snapshot(),
     };
   }
 
@@ -276,6 +283,18 @@ export function createWorker(orca, {
     return {};
   }
 
+  /** 只有可能被 Bot 专属设置静音的通知才需要查归属。 */
+  const needsBotCheck = (kind) => (kind === 'attention' ? bot.muteBotAttention
+    : bot.muteBotWorkers || (kind === 'success' && bot.muteBotReplies));
+
+  /** 确认归属后的静音原因，应照常发送时为空。 */
+  function botMuteReason(kind, verdict) {
+    if (verdict !== 'core' && verdict !== 'worker') return '';
+    if (kind === 'attention') return bot.muteBotAttention ? '已静音 Bot 的需要处理' : '';
+    if (verdict === 'worker') return bot.muteBotWorkers ? '已静音 Bot Worker' : '';
+    return kind === 'success' && bot.muteBotReplies ? '已静音核心 Bot 回复' : '';
+  }
+
   async function deliver(job, { kind, seconds, sessionId }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
@@ -288,11 +307,14 @@ export function createWorker(orca, {
     if (job.screened) {
       const verdict = await readBounded(readBotWorker, payload, signal);
       if (signal.aborted) return;
-      if (verdict === 'worker') {
-        drop(job, '已静音 Bot Worker');
+      const reason = botMuteReason(kind, verdict);
+      if (reason) {
+        drop(job, reason);
         return;
       }
-      if (verdict !== 'other') note = '：未能确认是否为 Bot Worker';
+      if (!['core', 'worker', 'other'].includes(verdict)) {
+        note = `：未能确认是否为 Bot ${kind !== 'attention' && bot.muteBotWorkers ? 'Worker' : '会话'}`;
+      }
     }
 
     // 满足条件后才查询标题和内容，各一次；查询是异步的，之后须用当时的采样再确认一次。
@@ -384,10 +406,11 @@ export function createWorker(orca, {
     const at = now(); // 固定为收到事件的本地时间，与采样同一时钟
     const limit = idleLimit(policy);
     const timeout = limit === null ? Infinity : (policy.waitForIdle ? limit : 0) + GRACE_MS;
-    const screened = muteBotWorkers && output.kind !== 'attention'; // 等待用户处理的一律保留
+    const screened = needsBotCheck(output.kind);
     const job = {
-      round: output.id, session, kind: output.kind, at, limit,
-      screened, keep: screened && limit === null,
+      round: output.id, session, kind: output.kind, at, limit, screened,
+      // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
+      keep: screened && limit === null && output.kind !== 'attention',
       deadline: at + timeout,
       sending: false, controller: new AbortController(), timer: undefined, wake: null,
     };
@@ -594,24 +617,38 @@ export function createWorker(orca, {
     return { ok: true, snapshot: snapshot() };
   }
 
-  /** 独立保存「静音 Bot Worker」，不改动其他设置。 */
-  async function saveBotWorkers(params) {
+  /**
+   * 独立保存一项 Bot 专属静音，写入成功后才生效，不改动其他设置。
+   * 仅当面板以 firstTip 请求且这是首次开启时，返回值才带 firstTip。
+   */
+  async function saveBotMute(key, next, name, wantsTip) {
     if (stopped() || editing) return { ok: false, error: '请稍后重试' };
-    const next = params?.mute;
-    if (typeof next !== 'boolean') return { ok: false, error: 'Bot Worker 设置无效' };
+    if (typeof next !== 'boolean') return { ok: false, error: `${name}设置无效` };
     editing++;
     cancelJobs();
     try {
-      await orca.storage.set(BOT_WORKERS_KEY, next);
+      await orca.storage.set(key, next);
     } catch {
-      return { ok: false, error: '保存 Bot Worker 设置失败' };
+      return { ok: false, error: `保存 ${name}设置失败` };
     } finally {
       editing--;
     }
     if (stopped()) return { ok: false, error: '插件已停止' };
-    muteBotWorkers = next;
+    const firstTip = wantsTip === true && next && !botConfigured;
+    botConfigured = true;
+    bot = { ...bot, [key]: next };
     postSnapshot();
-    return { ok: true, snapshot: snapshot() };
+    return { ok: true, snapshot: snapshot(), ...(firstTip && { firstTip }) };
+  }
+
+  /** 旧面板也使用此接口，不带 firstTip 时返回值不变。 */
+  const saveBotWorkers = (params) => (
+    saveBotMute(BOT_WORKERS_KEY, params?.mute, 'Bot Worker ', params?.firstTip));
+
+  async function saveBot(params) {
+    const key = params?.key;
+    if (key !== BOT_REPLIES_KEY && key !== BOT_ATTENTION_KEY) return { ok: false, error: 'Bot 通知设置无效' };
+    return saveBotMute(key, params.mute, 'Bot 通知', params.firstTip);
   }
 
   // ---- 生命周期 ----
@@ -633,11 +670,16 @@ export function createWorker(orca, {
       content = { ...DEFAULT_CONTENT, enabled: false };
       last = '回复摘要设置读取失败，已关闭摘要';
     }
-    try {
-      // 默认关闭。归属查询会读到其他工作区的内容，未明确开启时一律不查。
-      muteBotWorkers = await orca.storage.get(BOT_WORKERS_KEY) === true;
-    } catch {
-      last = 'Bot Worker 设置读取失败，已关闭静音';
+    // 默认关闭。归属查询会读到其他工作区的内容，未明确开启时一律不查。
+    for (const key of Object.keys(DEFAULT_BOT)) {
+      try {
+        const saved = await orca.storage.get(key);
+        bot[key] = saved === true;
+        if (typeof saved === 'boolean') botConfigured = true;
+      } catch {
+        botConfigured = true; // 无法确认是否保存过，宁可不提示也不重复
+        last = `${key === BOT_WORKERS_KEY ? 'Bot Worker ' : 'Bot 通知'}设置读取失败，已关闭静音`;
+      }
     }
     try {
       policy = restorePolicy(await orca.storage.get(POLICY_KEY));
@@ -693,6 +735,7 @@ export function createWorker(orca, {
       disposables.push(orca.panels.handle('notify.policy', savePolicy));
       disposables.push(orca.panels.handle('notify.content', saveContent));
       disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
+      disposables.push(orca.panels.handle('notify.bot', saveBot));
       disposables.push(orca.panels.handle('notify.preview', preview));
       disposables.push(orca.panels.handle('notify.sample', sample));
       disposables.push(orca.panels.handle('notify.style', saveStyle));

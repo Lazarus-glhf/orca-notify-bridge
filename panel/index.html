@@ -26,8 +26,6 @@
     <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M7 9l3 3-3 3m6 0h4"/></symbol>
     <symbol id="i-reply" viewBox="0 0 24 24"><path d="M5 4h14q2 0 2 2v10q0 2-2 2H9l-5 3V6q0-2 1-2M8 9h9m-9 4h6"/></symbol>
     <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18c4 0-1-5 3-5h2a5 5 0 0 0 5-5c0-5-5-8-10-8M7 12h.1M10 8h.1m5 0h.1m3 4h.1"/></symbol>
-    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5L12 2M8.5 12l2.5 2.5 5-5"/></symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12Q12-3 22 12 12 27 2 12"/><circle cx="12" cy="12" r="3"/></symbol>
   </svg>
 
   <main id="panel" aria-busy="true">
@@ -91,7 +89,10 @@
 
       <section class="card" aria-labelledby="overview-sample-heading">
         <div class="section-head">
-          <h2 id="overview-sample-heading">消息示例</h2>
+          <div class="title-line">
+            <h2 id="overview-sample-heading">消息示例</h2>
+            <span class="pill">模拟 · 已保存</span>
+          </div>
           <button id="go-message" class="link" type="button" data-go="message" data-focus="message-title">编辑消息</button>
         </div>
         <div id="overview-sample" class="sample" role="group" aria-label="通知示例" tabindex="-1" hidden>
@@ -100,7 +101,6 @@
         </div>
         <p id="overview-sample-result" class="status" role="status"></p>
         <button id="overview-sample-retry" class="spaced" type="button" hidden>重试示例</button>
-        <p class="muted spaced">模拟数据，按已保存的内容和样式生成。</p>
       </section>
 
       <div class="pair">
@@ -178,6 +178,12 @@
         <div class="view-head">
           <button class="back" type="button" data-back aria-label="返回规则"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>规则</button>
           <h2 id="policy-title" tabindex="-1">发送策略</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="policy-help" aria-label="发送策略帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="policy-help" class="help" role="group" aria-label="发送策略帮助" hidden>
+          <p>总开关、通知类型和临时静音始终有效，任何策略都不会绕过它们。</p>
+          <p>两种不活跃策略仅支持 Windows 桌面版，各自记住时长。“永远发送”不限平台。</p>
+          <p>更改设置、关闭或重启插件会清空待发通知。切换策略后不补发之前跳过的通知。</p>
         </div>
         <p id="platform-note" class="notice" hidden>当前不是 Windows 桌面版，已保存的不活跃策略不会发送通知。可改用“永远发送”。</p>
         <div class="card rows">
@@ -208,10 +214,7 @@
           <label class="option"><input id="policy-wait" type="checkbox" aria-describedby="policy-wait-hint" checked disabled><span>达到不活跃时长后补发</span></label>
           <p id="policy-wait-hint" class="muted"></p>
         </div>
-        <div class="hints">
-          <p id="policy-hint" class="muted"></p>
-          <p class="muted">总开关和通知类型仍然有效。</p>
-        </div>
+        <p id="policy-hint" class="muted hints"></p>
 
         <div class="savebar" role="group" aria-label="保存发送策略">
           <p id="policy-stale-note" class="notice" hidden>已保存的策略已在别处更改。草稿仍保留；为避免覆盖，该草稿不能直接保存，请放弃后重新编辑。</p>
@@ -228,52 +231,75 @@
         <div class="view-head">
           <button class="back" type="button" data-back aria-label="返回规则"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>规则</button>
           <h2 id="bot-title" tabindex="-1">Orca Bot</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="bot-help" aria-label="Orca Bot 帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
         </div>
-        <div class="card">
-          <label class="row lead"><span>静音 Worker 结束通知</span><input id="workers-mute" class="switch" type="checkbox" role="switch" aria-describedby="workers-help workers-scope workers-privacy workers-result" disabled></label>
-          <p id="workers-help" class="muted">默认关闭。开启后，核心 Bot 的回复照常提醒，Worker 完成、失败、取消或结果未确认时不再单独通知。所有“需要处理”都会保留。</p>
-          <p id="workers-result" class="status" role="status"></p>
-          <div class="card-foot">
-            <span class="muted">适用于所有 Orca Bot</span>
+        <div id="bot-help" class="help" role="group" aria-label="Orca Bot 帮助" hidden>
+          <h3>静音范围</h3>
+          <p id="workers-scope">三项默认关闭，此时跟随全局设置。静音只会减少通知，对所有 Orca Bot 生效，不影响独立 Chat 和终端。无法确认归属时照常发送。</p>
+          <p>静音核心 Bot 正常回复后，失败、取消和结果未确认仍按全局设置通知。提问与授权无法可靠区分，只能一起静音。</p>
+          <h3>归属判断</h3>
+          <ul class="rules-list">
+            <li>Bot 名下的非 Home 工作区：全部会话按 Worker 处理，包括你手动打开的会话。</li>
+            <li>Bot Home：没有父会话的按核心 Bot 处理，由其他会话派发的按 Worker 处理。</li>
+            <li>其他工作区：父会话唯一、在同一主机且属于 Bot 时按 Worker 处理。</li>
+          </ul>
+          <h3>隐私</h3>
+          <p id="workers-privacy">开启任一静音后，仅在对应类型的通知发送前，在本机运行 <code>orca worktree ps</code>。它会向本插件返回各工作区的提示词、回复和工具参数等内容，即使已关闭回复摘要也一样。插件只使用归属、主机、状态和时间字段，其余内容不保存、不外发。三项都关闭时不查询。</p>
+        </div>
+        <p id="effect-note" class="notice" role="status" hidden></p>
+
+        <section class="group" aria-labelledby="bot-settings-title">
+          <div class="group-title">
+            <h3 id="bot-settings-title">对所有 Bot 生效</h3>
             <span class="pill">即时保存</span>
           </div>
-        </div>
-
-        <section class="group" aria-labelledby="effect-title">
-          <div class="group-title">
-            <h2 id="effect-title">当前通知效果</h2>
-            <span class="muted">按已保存的设置</span>
-          </div>
           <div class="card rows lines">
-            <p class="row static"><span>核心 Bot 正常回复</span><strong id="effect-reply" class="effect">—</strong></p>
-            <p class="row static"><span>Worker 结束通知</span><strong id="effect-worker" class="effect">—</strong></p>
-            <p class="row static"><span>需要回答问题或授权</span><strong id="effect-attention" class="effect">—</strong></p>
+            <div class="setting">
+              <label class="row lead"><span>静音核心 Bot 正常回复</span><input id="replies-mute" class="switch" type="checkbox" role="switch" data-bot="replies" aria-describedby="effect-reply replies-result" disabled></label>
+              <p id="effect-reply" class="muted"></p>
+              <p id="replies-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>静音 Worker 结束通知</span><input id="workers-mute" class="switch" type="checkbox" role="switch" data-bot="workers" aria-describedby="effect-worker workers-result" disabled></label>
+              <p id="effect-worker" class="muted"></p>
+              <p id="workers-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>静音提问与授权请求</span><input id="attention-mute" class="switch" type="checkbox" role="switch" data-bot="attention" aria-describedby="effect-attention attention-risk attention-result" disabled></label>
+              <p id="effect-attention" class="muted"></p>
+              <p id="attention-risk" class="notice" hidden></p>
+              <p id="attention-result" class="status" role="status"></p>
+            </div>
           </div>
-          <p id="effect-note" class="notice" role="status" hidden></p>
+          <p id="bot-tip" class="tip" role="status"></p>
         </section>
 
-        <p id="workers-scope" class="muted hints">静音范围包括 Bot 名下非 Home 工作区中的全部会话，也包括你在其中手动打开的会话。无法确认归属时照常发送。</p>
-
-        <div class="card soft">
-          <h3><svg class="icon wide" aria-hidden="true"><use href="#i-shield"/></svg>本机查询与隐私</h3>
-          <p id="workers-privacy" class="muted">开启后，结束类通知发送前会在本机运行 <code>orca worktree ps</code>。它会向本插件返回各工作区的提示词、回复和工具参数等内容，即使已关闭回复摘要也一样。插件只使用归属、状态和时间字段，其余内容不保存、不外发，也不会因此读取会话正文。</p>
-        </div>
-
-        <details class="disclosure plain">
-          <summary><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg>查看归属判断规则</summary>
-          <ul class="rules-list muted">
-            <li>Bot 名下的非 Home 工作区：全部会话按 Worker 处理。</li>
-            <li>Bot Home：由其他会话派发的按 Worker 处理，核心会话照常通知。</li>
-            <li>其他工作区：父会话唯一、在同一主机且属于 Bot 时按 Worker 处理。</li>
-            <li>独立 Chat、终端和与 Bot 无关的任务编排照常通知。</li>
-          </ul>
-        </details>
+        <section class="group" aria-labelledby="bot-content-title">
+          <div class="group-title">
+            <h3 id="bot-content-title">消息内容</h3>
+            <span class="muted">全局设置</span>
+          </div>
+          <button id="bot-content" class="entry" type="button" data-go="message" data-view="content" data-focus="content-title">
+            <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg></span>
+            <span class="entry-text">
+              <span class="entry-title">回复与字段<span id="bot-content-draft" class="tag" hidden>未保存</span></span>
+              <span id="bot-content-entry" class="muted num">—</span>
+            </span>
+            <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+          </button>
+        </section>
       </section>
 
       <section id="view-commands" class="view" aria-labelledby="control-title" hidden>
         <div class="view-head">
           <button class="back" type="button" data-back aria-label="返回规则"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>规则</button>
           <h2 id="control-title" tabindex="-1">快捷命令</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="commands-help" aria-label="快捷命令帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="commands-help" class="help" role="group" aria-label="快捷命令帮助" hidden>
+          <p id="control-install-help">安装到 <code>%LOCALAPPDATA%\OrcaNotifyBridge</code> 并加入当前用户 PATH。安装或更新后需重启 Orca。</p>
+          <p>开启本机控制后，当前 Windows 用户运行的其他程序也能修改通知设置。关闭后，快捷命令不能修改设置。</p>
+          <p>卸载会关闭本机控制，不影响当前静音。已在 Orca 中添加的快捷命令需自行删除。</p>
         </div>
         <div class="card">
           <div class="section-head">
@@ -283,8 +309,7 @@
           <p id="control-description" class="muted">正在读取本机控制状态…</p>
           <p id="control-error" class="notice" hidden></p>
 
-          <label class="row spaced"><span>允许本机当前用户进程控制</span><input id="control-enabled" class="switch" type="checkbox" role="switch" aria-describedby="control-enabled-help" disabled></label>
-          <p id="control-enabled-help" class="muted">关闭时，快捷命令不能修改通知设置。</p>
+          <label class="row spaced"><span>允许本机当前用户进程控制</span><input id="control-enabled" class="switch" type="checkbox" role="switch" aria-describedby="control-description" disabled></label>
 
           <div class="actions">
             <button id="control-install" class="primary" type="button" disabled>安装</button>
@@ -299,12 +324,11 @@
             </div>
           </div>
           <p id="control-result" class="status" role="status"></p>
-          <p id="control-install-help" class="muted spaced">安装到 <code>%LOCALAPPDATA%\OrcaNotifyBridge</code> 并加入当前用户 PATH。安装或更新后需重启 Orca。</p>
         </div>
 
-        <section class="group" aria-labelledby="control-guide-title">
-          <h2 id="control-guide-title" class="group-title">在 Orca 中手工添加</h2>
-          <div class="card">
+        <details id="control-manual" class="card rows disclosure">
+          <summary><h3>手动添加到 Orca</h3><span class="muted">8 条模板</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
+          <div class="disclosure-body">
             <p id="control-guide" class="muted">打开 Windows 本机 Git 工作区，依次选择“更多 → 快捷命令 → 新建快捷命令”。逐条选择“终端命令”，设为“全局”，并开启“追加 Enter”。</p>
             <ul class="command-list" aria-label="快捷命令模板">
               <li><code tabindex="-1" data-command="orca-notify status">orca-notify status</code><button type="button" data-copy-command>复制</button></li>
@@ -318,7 +342,7 @@
             </ul>
             <p id="control-copy-result" class="status" role="status"></p>
           </div>
-        </section>
+        </details>
       </section>
     </div>
 
@@ -327,7 +351,7 @@
         <section class="card" aria-labelledby="message-title">
           <div class="section-head">
             <h2 id="message-title" tabindex="-1">消息预览</h2>
-            <span class="pill">模拟数据</span>
+            <span class="pill">模拟 · 当前草稿</span>
           </div>
           <div id="style-sample" class="sample framed" role="group" aria-label="草稿通知示例" tabindex="-1" hidden>
             <p id="style-sample-title" class="sample-title"></p>
@@ -356,14 +380,14 @@
               <option value="missing">未取得回复</option>
               <option value="sensitive">含敏感信息</option>
             </select>
-            <p id="style-reply-hint" class="muted">需在“回复与字段”开启“读取本轮回复”和“显示回复与待处理内容”，并选择“正常结束”事件。</p>
+            <p id="style-reply-hint" class="muted">选择“正常结束”，并在“回复与字段”开启读取和显示后可用。</p>
           </details>
         </section>
 
         <section class="group" aria-labelledby="message-settings-title">
           <div class="group-title">
             <h2 id="message-settings-title">消息设置</h2>
-            <span class="muted">已保存的配置</span>
+            <span class="muted">已保存</span>
           </div>
           <button id="open-content" class="entry" type="button" data-open="content">
             <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg></span>
@@ -382,26 +406,24 @@
             <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
           </button>
         </section>
-
-        <div class="card soft">
-          <h3><svg class="icon wide" aria-hidden="true"><use href="#i-eye"/></svg>预览使用当前草稿</h3>
-          <p class="muted">仅使用模拟数据在本地生成，不读取真实会话，不发送通知。</p>
-        </div>
       </div>
 
       <section id="view-content" class="view" aria-labelledby="content-title" hidden>
         <div class="view-head">
           <button class="back" type="button" data-back aria-label="返回消息"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>消息</button>
           <h2 id="content-title" tabindex="-1">回复与字段</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="content-help" aria-label="回复与字段帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="content-help" class="help" role="group" aria-label="回复与字段帮助" hidden>
+          <p>这些设置对所有会话生效。读取默认关闭，“读取本轮回复”和“显示回复与待处理内容”都开启后才会读取。</p>
+          <p>插件用本机 Orca CLI 列出工作区会话，其中含其他窗格的末条消息，再核对目标会话的最后一条助手回复。</p>
+          <p>“需要处理”通知会读取原生 Chat 和 Bot 最近的条目，查找待回答的问题或授权标题。无法确认属于本轮时，只发送状态。</p>
+          <p>内置样式按所选字段显示，自定义样式由模板决定。</p>
         </div>
         <div class="card">
           <label class="row lead"><span>读取本轮回复</span><input id="content-enabled" class="switch" type="checkbox" role="switch" aria-describedby="content-privacy content-hint" disabled></label>
-          <p id="content-privacy" class="muted">默认关闭。开启后会读取工作区会话列表，其中含其他窗格的末条消息。匹配的回复片段、待回答的问题和授权标题会随通知发给已配置的服务。过滤可能遗漏敏感信息。</p>
-          <p id="content-hint" class="muted spaced"></p>
-          <details class="disclosure plain">
-            <summary><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg>查看读取范围</summary>
-            <p class="muted">本机 Orca CLI 列出工作区会话后，插件核对目标会话的最后一条助手回复。“需要处理”通知会读取原生 Chat 和 Bot 最近的条目，查找待回答的问题或授权标题。从旧版升级会沿用此开关，已开启时问题和授权标题也会发送。</p>
-          </details>
+          <p id="content-privacy" class="muted">开启后，回复片段、问题和授权标题会发给已配置的服务，过滤可能遗漏敏感信息。</p>
+          <p id="content-hint" class="muted spaced" hidden></p>
         </div>
 
         <div id="content-reply-fields" class="card rows lines" hidden>
@@ -432,7 +454,7 @@
               <label class="row"><span>电脑本地时间</span><input id="content-time" class="switch" type="checkbox" role="switch" disabled></label>
             </div>
           </details>
-          <p id="content-fields-help" class="muted hints">展开可调整显示字段。自定义样式由模板决定。</p>
+          <p id="content-fields-help" class="muted hints" hidden></p>
         </section>
 
         <div class="savebar" role="group" aria-label="保存回复与字段">
@@ -450,6 +472,15 @@
         <div class="view-head">
           <button class="back" type="button" data-back aria-label="返回消息"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>消息</button>
           <h2 id="style-heading" tabindex="-1">通知样式</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="style-help" aria-label="通知样式帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="style-help" class="help" role="group" aria-label="通知样式帮助" hidden>
+          <h3>本机别名</h3>
+          <p>每台设备分别填写，留空不显示。插件不会读取系统设备名。自定义模板可用 <code>{{device}}</code> 安排位置，此时不再自动添加。</p>
+          <h3>服务关键词</h3>
+          <p>默认在正文末尾追加「· Notify」，留空不追加。服务校验关键词时，缺少它可能收不到通知。别名和关键词各限 24 字，仅支持文字、数字、空格、短横线和下划线。</p>
+          <h3>会话标题</h3>
+          <p>优先使用 Orca 历史标题，缺失时依次使用任务标题、窗格或终端名、Agent 或工作区。关闭后不查询历史，也不发送任务标题、窗格名和主题。回复正文由“回复与字段”控制，其中仍可能提到标题。</p>
         </div>
         <div class="card">
           <label class="field-label first" for="style-preset">样式预设</label>
@@ -473,7 +504,7 @@
               <span id="style-body-count" class="muted"></span>
             </div>
             <textarea id="style-body" rows="5" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="style-fields-help style-result" disabled></textarea>
-            <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。使用 <code>{{device}}</code> 可自行安排别名位置，插件不会重复添加。</p>
+            <p id="style-fields-help" class="muted">支持文字和变量，不支持脚本或链接。</p>
             <details class="disclosure plain">
               <summary><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg>样式变量</summary>
               <ul class="vars">
@@ -516,8 +547,7 @@
 
         <div class="card">
           <label class="field-label first" for="style-device">本机别名（可选）</label>
-          <input id="style-device" type="text" maxlength="24" placeholder="例如 家里台式机、公司笔记本" autocomplete="off" spellcheck="false" aria-describedby="style-device-help style-result" disabled>
-          <p id="style-device-help" class="muted">每台设备分别填写，留空不显示。插件不会自动读取系统设备名。</p>
+          <input id="style-device" type="text" maxlength="24" placeholder="例如 家里台式机、公司笔记本" autocomplete="off" spellcheck="false" aria-describedby="style-result" disabled>
           <div id="style-position-field" hidden>
             <label class="field-label" for="style-position">别名位置</label>
             <select id="style-position" disabled>
@@ -528,14 +558,13 @@
           <p id="style-placed-note" class="muted spaced" hidden>模板已使用 <code>{{device}}</code>，别名位置由模板决定。</p>
           <label class="field-label" for="style-keyword">服务关键词</label>
           <input id="style-keyword" type="text" maxlength="24" autocomplete="off" spellcheck="false" placeholder="留空不追加" aria-describedby="style-keyword-help style-result" disabled>
-          <p id="style-keyword-help" class="muted">默认在正文末尾追加「· Notify」。服务有关键词校验时请保留，否则可能收不到通知。本机别名和服务关键词各限 24 字，仅支持文字、数字、空格、短横线和下划线。请勿填写密钥。</p>
+          <p id="style-keyword-help" class="muted">有关键词校验时请保留。请勿填写密钥。</p>
         </div>
 
         <div class="card">
           <label class="row lead"><span>显示会话标题</span><input id="style-show-title" class="switch" type="checkbox" role="switch" aria-describedby="style-show-title-help" disabled></label>
-          <p id="style-show-title-help" class="muted">优先读取 Orca 历史标题，可能是首条消息的片段。缺失时依次使用已派发任务的标题、窗格或终端名、Agent 或工作区。关闭后不查询历史，不发送任务标题和窗格名，也不展示主题。此开关不影响回复正文、问题和授权标题，它们由“回复与字段”单独控制，其中仍可能提到标题或主题。</p>
+          <p id="style-show-title-help" class="muted">标题可能包含首条消息的片段。</p>
         </div>
-        <p class="muted hints">返回“消息”可预览当前草稿，未保存的修改会保留。</p>
 
         <div class="savebar" role="group" aria-label="保存通知样式">
           <p id="style-stale-note" class="notice" hidden>已保存的样式已在别处更改。草稿仍保留，保存会覆盖该更改。</p>
@@ -552,8 +581,16 @@
     <div id="page-service" role="tabpanel" aria-labelledby="tab-service" hidden>
       <section id="target" class="card" aria-labelledby="target-title">
         <div class="section-head">
-          <h2 id="target-title" tabindex="-1">消息服务</h2>
-          <span id="target-state" class="badge">—</span>
+          <div class="title-line">
+            <h2 id="target-title" tabindex="-1">消息服务</h2>
+            <span id="target-state" class="badge">—</span>
+          </div>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="service-help" aria-label="消息服务帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="service-help" class="help" role="group" aria-label="消息服务帮助" hidden>
+          <p>通知只发送到这里填写的服务。地址和请求头保存后不再显示，只显示主机名。</p>
+          <p>更换地址或格式时，已保存的请求头不会沿用，需要认证时请重新填写。每次保存都会关闭总开关，核对后请手动开启。</p>
+          <p>请求体预览使用当前草稿和“消息”页的模拟条件离线生成，不含地址和请求头，不发送也不保存。</p>
         </div>
         <p id="saved-target" class="muted"></p>
 
@@ -565,8 +602,7 @@
         </select>
 
         <label class="field-label" for="url">服务 HTTPS 地址</label>
-        <input id="url" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="url-help target-result" disabled>
-        <p id="url-help" class="muted"></p>
+        <input id="url" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" aria-describedby="target-result" disabled>
 
         <div id="headers-field">
           <label class="field-label" for="headers">请求头 JSON</label>
@@ -610,14 +646,12 @@
         </div>
 
         <p id="stale-note" class="notice" hidden>已保存的目标已在别处更改。草稿仍保留，保存前请重新填写地址和请求头。</p>
-        <p id="draft-note" class="notice" hidden>有未保存的修改，已保存的目标尚未改变。</p>
+        <p id="draft-note" class="notice" hidden>保存后总开关会关闭，核对后请手动开启。</p>
         <div class="actions">
           <button id="save" class="primary" type="button" disabled>保存目标</button>
           <button id="discard" type="button" hidden>放弃修改</button>
           <button id="clear" type="button" hidden>清除</button>
-        </div>
-        <p class="muted spaced">保存后总开关会自动关闭，核对后请手动开启。</p>
-        <div id="confirm" class="confirm" role="group" aria-labelledby="confirm-text" hidden>
+        </div>        <div id="confirm" class="confirm" role="group" aria-labelledby="confirm-text" hidden>
           <p id="confirm-text">确定清除已保存的地址和请求头？通知将关闭，未保存的目标修改也会丢弃。</p>
           <div class="actions">
             <button id="confirm-clear" class="danger" type="button">确认清除</button>
@@ -628,8 +662,10 @@
       </section>
 
       <section class="card" aria-labelledby="preview-title">
-        <h2 id="preview-title">完整请求体预览</h2>
-        <p class="muted">用当前回复与字段、样式和目标草稿离线生成，沿用“消息”页的模拟条件。不含地址和请求头，不发送也不保存。</p>
+        <div class="section-head">
+          <h2 id="preview-title">请求体预览</h2>
+          <span class="pill">模拟 · 当前草稿</span>
+        </div>
         <div class="preview-bar">
           <select id="preview-kind" aria-label="预览事件" disabled>
             <option value="attention">需要处理</option>

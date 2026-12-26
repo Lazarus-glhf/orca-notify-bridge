@@ -37,6 +37,20 @@ const CONTROL = {
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style'];
 const PAGES = ['overview', 'rules', 'message', 'service'];
 const VIEWS = { policy: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
+// Orca Bot 页每个开关下的一句话说明，按 CONFIG 中已开启的类型。
+const EFFECTS = {
+  reply: '核心 Bot 正常结束时通知，仅提醒状态。',
+  replySummary: '核心 Bot 正常结束时通知，可附回复摘要。',
+  replyMuted: '核心 Bot 正常结束时不通知，其他结果仍按全局设置。',
+  replyClosed: '全局“正常结束”已关闭，不通知。',
+  worker: 'Worker 正常结束、执行失败时通知。',
+  workerMuted: 'Worker 结束时不再单独通知，“需要处理”不受影响。',
+  attention: '核心 Bot 和 Worker 提问或请求授权时通知。',
+  attentionMuted: '核心 Bot 和 Worker 提问或请求授权时不通知。',
+  attentionClosed: '全局“需要处理”已关闭，核心 Bot 和 Worker 均不通知。',
+  blocked: '受全局限制，当前不通知。',
+  attentionBlocked: '受全局限制，核心 Bot 和 Worker 均不通知。',
+};
 
 let browser;
 after(() => browser?.close());
@@ -80,6 +94,7 @@ function fakeOrca({ config, policy, content, target }) {
 async function openPanel({
   config = CONFIG, policy = POLICY, content, target = TARGET, platform = 'win32',
   control = CONTROL, width = 360, height = 720, colorScheme = 'light', hooks = {},
+  omit = [], // 从快照中去掉的字段，模拟旧 worker
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -89,7 +104,7 @@ async function openPanel({
   let installed = control?.installed ?? false;
   let command;
   if (control) await orca.storage.set('quickControl', { enabled: control.enabled, muteUntil: control.muteUntil });
-  const worker = createWorker(orca, {
+  const create = () => createWorker(orca, {
     bridge: {
       available: control?.available ?? false,
       installed: async () => installed,
@@ -105,6 +120,7 @@ async function openPanel({
     readBotWorker: async () => 'unknown',
     fetch: async () => { throw new Error('测试不应联网'); },
   });
+  let worker = create();
   await worker.start();
 
   const problems = [];
@@ -131,8 +147,9 @@ async function openPanel({
   });
 
   const adapt = (value) => {
-    const snapshot = ({ control: state, ...next }) => ({ ...next, platform,
-      ...(control && { control: state }) });
+    const snapshot = ({ control: state, ...next }) => ({
+      ...Object.fromEntries(Object.entries(next).filter(([key]) => !omit.includes(key))),
+      platform, ...(control && { control: state }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
   };
@@ -143,6 +160,12 @@ async function openPanel({
     return adapt(await orca.handlers.get(method)(params));
   });
   await page.addInitScript(() => {
+    // Orca 的插件 iframe 是 opaque origin，访问浏览器存储会抛错。
+    for (const name of ['localStorage', 'sessionStorage']) {
+      Object.defineProperty(window, name, {
+        get() { throw new DOMException('denied', 'SecurityError'); },
+      });
+    }
     window.orca = {
       plugin: {
         request: (method, params) => window.testRequest(method, params),
@@ -175,6 +198,13 @@ async function openPanel({
       assert.equal(await $(`#view-${name}`).isVisible(), true);
     },
     scrollY: () => page.evaluate(() => window.scrollY),
+    /** 用同一份存储重启 worker，再重新打开面板。 */
+    restart: async () => {
+      worker.stop();
+      worker = create();
+      await worker.start();
+      await page.reload();
+    },
     ready: () => eventually(async () => {
       assert.equal(await $('#enabled').isEnabled(), true);
       assert.equal(await $('#overview-sample').isVisible(), true);
@@ -407,11 +437,9 @@ panelTest('静音 Worker 结束通知默认关闭，即时保存，不影响策�
   await p.open('bot');
   const toggle = p.$('#workers-mute');
   assert.equal(await toggle.isChecked(), false);
-  for (const id of ['workers-privacy', 'workers-scope']) assert.equal(await p.$(`#${id}`).isVisible(), true);
 
   await toggle.click();
-  await p.expectText('#workers-result', '已静音 Worker 结束通知。');
-  for (const id of ['workers-privacy', 'workers-scope']) assert.equal(await p.$(`#${id}`).isVisible(), true);
+  await p.expectText('#workers-result', '已保存。');
   assert.equal((await p.snapshot()).muteBotWorkers, true);
   assert.deepEqual((await p.snapshot()).config, CONFIG);
   assert.equal(await p.$('#policy-orca').inputValue(), '42');
@@ -424,11 +452,312 @@ panelTest('静音 Worker 结束通知默认关闭，即时保存，不影响策�
   delete p.hooks['notify.workers'];
 
   await toggle.click();
-  await p.expectText('#workers-result', '已恢复 Worker 结束通知。');
+  await p.expectText('#workers-result', '已保存。');
   assert.equal((await p.snapshot()).muteBotWorkers, false);
   await p.handle('notify.workers', { mute: true }); // 其他窗口修改
   await eventually(async () => assert.equal(await toggle.isChecked(), true));
   assert.deepEqual(p.writes(), []);
+});
+
+panelTest('核心回复和需要处理可单独静音，支持键盘，即时保存，不改全局类型和草稿', {}, async (p) => {
+  await p.ready();
+  await p.open('policy');
+  await p.$('#policy-orca').fill('42');
+  await p.open('content');
+  await p.$('#content-enabled').click();
+  await p.open('bot');
+  for (const name of ['replies', 'workers', 'attention']) {
+    assert.equal(await p.$(`#${name}-mute`).isChecked(), false);
+  }
+  assert.equal(await p.text('#effect-reply'), EFFECTS.reply);
+  assert.equal(await p.text('#effect-worker'), EFFECTS.worker);
+  assert.equal(await p.text('#effect-attention'), EFFECTS.attention);
+
+  await p.$('#replies-mute').click();
+  await p.expectText('#replies-result', '已保存。');
+  await p.expectText('#effect-reply', EFFECTS.replyMuted);
+  await p.$('#attention-mute').focus();
+  await p.page.keyboard.press('Space');
+  await p.expectText('#attention-result', '已保存。');
+  await p.expectText('#effect-attention', EFFECTS.attentionMuted);
+  await eventually(async () => assert.equal(await p.focused(), 'attention-mute'));
+  assert.equal(await p.text('#replies-result'), ''); // 只保留最近一次结果
+
+  const saved = await p.snapshot();
+  assert.deepEqual([saved.muteBotReplies, saved.muteBotWorkers, saved.muteBotAttention], [true, false, true]);
+  assert.deepEqual(saved.config, CONFIG);
+  assert.equal(await p.text('#bot-entry'), '已静音：核心回复、提问与授权');
+  assert.equal(await p.$('#policy-orca').inputValue(), '42');
+  assert.equal(await p.$('#content-enabled').isChecked(), true);
+  assert.deepEqual(p.calls.filter(({ method }) => method === 'notify.bot').map(({ params }) => params),
+    [{ key: 'muteBotReplies', mute: true, firstTip: true },
+      { key: 'muteBotAttention', mute: true, firstTip: true }]);
+
+  // 重新打开面板后仍保留。
+  await p.page.reload();
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await p.$('#replies-mute').isChecked(), true);
+  assert.equal(await p.$('#attention-mute').isChecked(), true);
+  assert.deepEqual(p.writes(), []);
+});
+
+for (const width of [240, 360]) {
+  panelTest(`${width}px 各页帮助默认收起，点击和键盘可切换，Esc 先收起帮助，不写设置`, { width }, async (p) => {
+    await p.ready();
+    const before = await p.snapshot();
+    for (const name of [...Object.keys(VIEWS), 'service']) {
+      if (VIEWS[name]) await p.open(name);
+      else await p.tab(name);
+      const button = p.$(`[aria-controls="${name}-help"]`);
+      const expectOpen = async (expected) => {
+        assert.equal(await button.getAttribute('aria-expanded'), String(expected), name);
+        assert.equal(await p.$(`#${name}-help`).isVisible(), expected, name);
+        const transform = await button.locator('.chevron').evaluate((node) => getComputedStyle(node).transform);
+        assert.equal(transform !== 'none', expected, name);
+      };
+      const focused = () => button.evaluate((node) => node === document.activeElement);
+      await expectOpen(false);
+      // 按钮在页头右侧，且只占一行。
+      const layout = await button.evaluate((node) => {
+        const box = node.getBoundingClientRect();
+        return { height: box.height, left: box.left, right: innerWidth - box.right };
+      });
+      assert.ok(layout.height < 36, `${name} 帮助按钮高 ${layout.height}px`);
+      assert.ok(layout.right < layout.left, `${name} 帮助按钮应靠右`);
+
+      await button.click();
+      await expectOpen(true);
+      const overflow = await p.page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+      assert.ok(overflow <= 0, `${name} 横向溢出 ${overflow}px`);
+      await button.click();
+      await expectOpen(false);
+
+      await button.focus();
+      await p.page.keyboard.press('Enter');
+      await expectOpen(true);
+      await p.page.keyboard.press('Space');
+      await expectOpen(false);
+      assert.equal(await focused(), true);
+
+      await p.page.keyboard.press('Space');
+      await p.page.keyboard.press('Tab'); // 焦点移到别处后，Esc 仍能收起并回到按钮
+      await p.page.keyboard.press('Escape');
+      await expectOpen(false);
+      assert.equal(await focused(), true);
+      assert.equal(await button.isVisible(), true, `${name} 不应离开当前页面`);
+    }
+    assert.deepEqual(p.calls.filter(({ method }) => !['notify.snapshot', 'notify.sample'].includes(method)), []);
+    assert.deepEqual(await p.snapshot(), before);
+  });
+}
+
+panelTest('切换三项静音不改变帮助的展开状态，切换标签后仍保留', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  for (const open of [false, true]) {
+    if (open) await p.$('[aria-controls="bot-help"]').click();
+    for (const name of ['replies', 'workers', 'attention']) {
+      const toggle = p.$(`#${name}-mute`);
+      await toggle.click();
+      await p.expectText(`#${name}-result`, '已保存。');
+      await eventually(async () => assert.equal(await toggle.isEnabled(), true));
+      assert.equal(await toggle.isChecked(), !open);
+      assert.equal(await p.$('#workers-privacy').isVisible(), open, name);
+    }
+  }
+  await p.tab('service');
+  await p.tab('rules');
+  assert.equal(await p.$('#bot-help').isVisible(), true);
+});
+
+panelTest('首次手动开启 Bot 静音成功时提示一次，不打断操作，重新打开后不再出现', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  const tip = () => p.text('#bot-tip');
+  // 保存失败不提示，也不算已配置。
+  p.hooks['notify.bot'] = () => ({ ok: false, error: '保存失败' });
+  await p.$('#replies-mute').click();
+  await p.expectText('#replies-result', '保存失败');
+  assert.equal(await tip(), '');
+  delete p.hooks['notify.bot'];
+
+  await p.$('#replies-mute').focus();
+  await p.page.keyboard.press('Space');
+  await p.expectText('#bot-tip', /本机查询可能返回其他工作区的正文.*帮助/);
+  await eventually(async () => assert.equal(await p.focused(), 'replies-mute'));
+  assert.deepEqual(p.calls.filter(({ method }) => method === 'notify.bot').at(-1).params,
+    { key: 'muteBotReplies', mute: true, firstTip: true });
+  assert.deepEqual(p.writes(), []);
+
+  // 离开后收起，再次开启其他项也不再提示。
+  await p.page.keyboard.press('Escape');
+  await p.open('bot');
+  assert.equal(await tip(), '');
+  await p.$('#attention-mute').click();
+  await p.expectText('#attention-result', '已保存。');
+  assert.equal(await tip(), '');
+
+  await p.page.reload();
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await tip(), '');
+  await p.$('#workers-mute').click();
+  await p.expectText('#workers-result', '已保存。');
+  assert.equal(await tip(), '');
+});
+
+panelTest('浏览器存储不可用时只提示一次，全部关闭并重启 worker 后也不重复', {}, async (p) => {
+  await p.ready();
+  assert.deepEqual(await p.page.evaluate(() => ['localStorage', 'sessionStorage'].map((name) => {
+    try {
+      return Boolean(window[name]);
+    } catch (error) {
+      return error.name;
+    }
+  })), ['SecurityError', 'SecurityError']);
+  await p.open('bot');
+  await p.$('#replies-mute').click();
+  await p.expectText('#bot-tip', /本机查询/);
+  await p.page.keyboard.press('Escape');
+  await p.open('bot');
+  await p.$('#workers-mute').click();
+  await p.expectText('#workers-result', '已保存。');
+  assert.equal(await p.text('#bot-tip'), '');
+
+  for (const name of ['replies', 'workers']) {
+    await eventually(async () => assert.equal(await p.$(`#${name}-mute`).isEnabled(), true));
+    await p.$(`#${name}-mute`).click();
+    await p.expectText(`#${name}-result`, '已保存。');
+  }
+  const off = await p.snapshot();
+  assert.deepEqual([off.muteBotReplies, off.muteBotWorkers, off.muteBotAttention], [false, false, false]);
+
+  await p.restart();
+  await p.ready();
+  await p.open('bot');
+  for (const name of ['attention', 'replies']) {
+    assert.equal(await p.$(`#${name}-mute`).isChecked(), false);
+    await p.$(`#${name}-mute`).click();
+    await p.expectText(`#${name}-result`, '已保存。');
+    assert.equal(await p.text('#bot-tip'), '');
+    await eventually(async () => assert.equal(await p.$(`#${name}-mute`).isEnabled(), true));
+  }
+});
+
+panelTest('其他窗口或旧面板已设置过静音时，关闭和再次开启都不提示', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  const toggle = p.$('#workers-mute');
+  await p.handle('notify.workers', { mute: true });
+  await eventually(async () => assert.equal(await toggle.isChecked(), true));
+  assert.equal(await p.text('#bot-tip'), '');
+  for (const expected of [false, true]) {
+    await toggle.click();
+    await p.expectText('#workers-result', '已保存。');
+    await eventually(async () => assert.equal(await toggle.isEnabled(), true));
+    assert.equal(await toggle.isChecked(), expected);
+    assert.equal(await p.text('#bot-tip'), '');
+  }
+});
+
+panelTest('等待风险只在静音提问与授权时出现，关闭后读屏也不会读到', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  const risk = p.$('#attention-risk');
+  assert.equal(await risk.isVisible(), false);
+  assert.equal(await p.text('#attention-risk'), '');
+  await p.$('#workers-mute').click();
+  await p.expectText('#workers-result', '已保存。');
+  assert.equal(await risk.isVisible(), false);
+  await p.$('#attention-mute').click();
+  await p.expectText('#attention-risk', /任务可能一直等你处理/);
+  assert.equal(await risk.isVisible(), true);
+  await p.$('#attention-mute').click();
+  await p.expectText('#attention-risk', '');
+  assert.equal(await risk.isVisible(), false);
+});
+
+for (const colorScheme of ['light', 'dark']) {
+  panelTest(`360x720 的 Orca Bot 页一屏显示，三项全开和首次提示时也不滚动：${colorScheme}`, { colorScheme }, async (p) => {
+    await p.ready();
+    await p.open('bot');
+    const fits = async (state) => {
+      const extra = await p.page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+      assert.ok(extra <= 0, `${state}超出 ${extra}px`);
+      assert.equal(await p.$('#bot-content').isVisible(), true);
+    };
+    await fits('默认');
+    for (const name of ['replies', 'workers', 'attention']) {
+      await p.$(`#${name}-mute`).click();
+      await p.expectText(`#${name}-result`, '已保存。');
+    }
+    assert.notEqual(await p.text('#bot-tip'), '');
+    await fits('三项全开');
+  });
+}
+
+panelTest('Bot 专属设置保存失败时开关回到原值，不显示底层错误，可以重试', {}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  const toggle = p.$('#attention-mute');
+  p.hooks['notify.bot'] = () => ({ ok: false, error: '保存 Bot 通知设置失败' });
+  await toggle.click();
+  await p.expectText('#attention-result', '保存 Bot 通知设置失败');
+  await eventually(async () => assert.equal(await toggle.isChecked(), false));
+  p.hooks['notify.bot'] = () => { throw new Error('private-detail'); };
+  await toggle.click();
+  await p.expectText('#attention-result', /未能确认保存/);
+  await eventually(async () => assert.equal(await toggle.isChecked(), false));
+  assert.equal((await p.page.content()).includes('private-detail'), false);
+  assert.equal(await p.text('#effect-attention'), EFFECTS.attention);
+  delete p.hooks['notify.bot'];
+  await eventually(async () => assert.equal(await toggle.isEnabled(), true));
+  await toggle.click();
+  await p.expectText('#effect-attention', EFFECTS.attentionMuted);
+});
+
+panelTest('Orca Bot 页显示全局的回复与字段摘要，点击直达并保留所在页面', {
+  content: { ...DEFAULT_CONTENT, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await p.text('#bot-content-entry'),
+    '本地规则提取 · 最多 300 字 · 字段：工作区、Agent、会话短码、电脑本地时间');
+  await p.$('#bot-content').click();
+  assert.deepEqual(await p.visiblePages(), ['message']);
+  assert.equal(await p.$('#view-content').isVisible(), true);
+  assert.equal(await p.focused(), 'content-title');
+  await p.$('#content-max').fill('500');
+  await p.tab('rules');
+  assert.equal(await p.$('#view-bot').isVisible(), true);
+  assert.equal(await p.$('#bot-content-draft').isVisible(), true);
+  assert.match(await p.text('#bot-content-entry'), /最多 300 字/); // 摘要只反映已保存的设置
+  await p.handle('notify.style', { style: { ...DEFAULT_STYLE, preset: 'custom', title: '{{status}}', body: '{{agent}}' } });
+  await p.expectText('#bot-content-entry', /字段由自定义模板决定$/);
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('旧 worker 没有新增字段时，只停用两项新设置，Worker 静音仍可用', {
+  omit: ['muteBotReplies', 'muteBotAttention'],
+}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  for (const [name, effect] of [['replies', 'reply'], ['attention', 'attention']]) {
+    assert.equal(await p.$(`#${name}-mute`).isDisabled(), true);
+    assert.equal(await p.text(`#effect-${effect}`), `${EFFECTS[effect]}当前版本不支持单独设置。`);
+  }
+  await p.$('#workers-mute').click();
+  await p.expectText('#workers-result', '已保存。');
+});
+
+panelTest('旧 worker 没有任何 Bot 字段时，入口说明版本不支持', {
+  omit: ['muteBotWorkers', 'muteBotReplies', 'muteBotAttention'],
+}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await p.text('#bot-entry'), '当前版本不支持');
+  assert.equal(await p.$('#workers-mute').isDisabled(), true);
 });
 
 panelTest('类型保存失败时回到已保存状态，可以重试', {}, async (p) => {
@@ -627,6 +956,21 @@ panelTest('预览不含凭据，保存服务关闭总开关，清除需二次确
   assert.equal((await p.snapshot()).configured, false);
 });
 
+panelTest('服务页只在有修改时说明保存会关闭总开关，请求头说明随草稿变化', {}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  const note = p.$('#draft-note');
+  assert.equal(await note.isVisible(), false);
+  assert.match(await p.text('#headers-help'), /沿用已保存的请求头/);
+  await p.$('#url').fill('https://new.example.test/path');
+  assert.equal(await note.isVisible(), true);
+  assert.match(await p.text('#draft-note'), /保存后总开关会关闭.*手动开启/);
+  assert.match(await p.text('#headers-help'), /更换地址后需重新填写/);
+  await p.$('#discard').click();
+  assert.equal(await note.isVisible(), false);
+  assert.deepEqual(p.writes(), []);
+});
+
 panelTest('未配置时引导到服务，拒绝开启', { target: null, config: { ...CONFIG, enabled: false } }, async (p) => {
   await p.ready();
   assert.match(await p.text('#overview-reason'), /尚未配置/);
@@ -685,7 +1029,13 @@ panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八
   assert.match(await p.text('#control-install-help'), /%LOCALAPPDATA%\\OrcaNotifyBridge.*重启 Orca/);
   assert.match(await p.text('#control-guide'), /更多 → 快捷命令 → 新建快捷命令.*终端命令.*全局.*追加 Enter/);
 
+  // 教程和模板默认收起，键盘可展开。
   const firstCopy = p.$('[data-copy-command]').first();
+  assert.equal(await p.$('#control-guide').isVisible(), false);
+  assert.equal(await firstCopy.isVisible(), false);
+  await p.$('#control-manual > summary').focus();
+  await p.page.keyboard.press('Enter');
+  assert.equal(await p.$('#control-guide').isVisible(), true);
   assert.equal(await firstCopy.textContent(), '选中');
   await firstCopy.click();
   await p.expectText('#control-copy-result', /已选中命令.*Ctrl\+C/);
@@ -848,6 +1198,7 @@ panelTest('返回和切换标签时恢复滚动位置，切换标签保留二级
   assert.ok(home > 0);
   await p.$('#open-commands').click();
   assert.equal(await p.scrollY(), 0);
+  await p.$('#control-manual > summary').click();
   await p.page.evaluate(() => window.scrollTo(0, 120));
   const inner = await p.scrollY();
   assert.ok(inner > 0);
@@ -864,6 +1215,7 @@ panelTest('返回和切换标签时恢复滚动位置，切换标签保留二级
 panelTest('聚焦固定页头中的控件不会滚动页面', { height: 480 }, async (p) => {
   await p.ready();
   await p.open('commands');
+  await p.$('#control-manual > summary').click();
   for (const id of ['tab-rules', 'enabled']) {
     const [before, after] = await p.page.evaluate((name) => {
       document.activeElement?.blur();
@@ -920,7 +1272,7 @@ panelTest('入口摘要只反映已保存设置，并标出对应草稿', {
   await p.ready();
   await p.tab('rules');
   assert.equal(await p.text('#policy-entry'), 'Orca 不活跃 3 分钟后发送');
-  assert.equal(await p.text('#bot-entry'), 'Worker 结束时也会通知');
+  assert.equal(await p.text('#bot-entry'), '跟随全局通知设置');
   assert.equal(await p.text('#commands-entry'), '未安装');
   await p.open('policy');
   await p.$('#policy-orca').fill('8');
@@ -1052,42 +1404,43 @@ panelTest('Orca Bot 的通知效果随已保存设置变化', {}, async (p) => {
     await p.text('#effect-reply'), await p.text('#effect-worker'), await p.text('#effect-attention'),
   ];
   const expect = (expected) => eventually(async () => assert.deepEqual(await effects(), expected));
-  await expect(['仅提醒状态', '按类型提醒', '保留提醒']);
+  const { reply, replySummary, workerMuted, attention } = EFFECTS;
+  await expect([reply, EFFECTS.worker, attention]);
   assert.equal(await p.$('#effect-note').isVisible(), false);
 
   await p.$('#workers-mute').click();
-  await expect(['仅提醒状态', '已静音', '保留提醒']);
-  await p.expectText('#bot-entry', '优先接收核心 Bot 回复');
+  await expect([reply, workerMuted, attention]);
+  await p.expectText('#bot-entry', '已静音：Worker 结束');
 
   // 草稿不影响效果，保存后才生效；关闭摘要后不再附带。
   await p.open('content');
   await p.$('#content-enabled').click();
-  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await expect([reply, workerMuted, attention]);
   await p.$('#content-save').click();
-  await expect(['可附摘要', '已静音', '保留提醒']);
+  await expect([replySummary, workerMuted, attention]);
   await p.handle('notify.content', { content: { ...DEFAULT_CONTENT, enabled: true, showSummary: false } });
-  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await expect([reply, workerMuted, attention]);
   await p.handle('notify.content', { content: { ...DEFAULT_CONTENT, enabled: true } });
-  await expect(['可附摘要', '已静音', '保留提醒']);
+  await expect([replySummary, workerMuted, attention]);
   // 自定义模板没有使用回复变量时，不会附带摘要。
   const custom = { ...DEFAULT_STYLE, preset: 'custom', title: '{{status}}', body: '{{agent}}' };
   await p.handle('notify.style', { style: custom });
-  await expect(['仅提醒状态', '已静音', '保留提醒']);
+  await expect([reply, workerMuted, attention]);
   await p.handle('notify.style', { style: { ...custom, body: '{{status}} {{summary}}' } });
-  await expect(['可附摘要', '已静音', '保留提醒']);
+  await expect([replySummary, workerMuted, attention]);
 
   await p.handle('notify.configure', { config: { ...CONFIG, success: false } });
-  await expect(['类型已关闭', '已静音', '保留提醒']);
+  await expect([EFFECTS.replyClosed, workerMuted, attention]);
   await p.open('bot');
-  assert.equal(await p.$('#effect-note').isVisible(), true);
-  assert.match(await p.text('#effect-note'), /“正常结束”已关闭.*核心 Bot/);
+  // 单个类型关闭只影响对应开关，不属于全局拦截。
+  assert.equal(await p.$('#effect-note').isVisible(), false);
   assert.match(await p.text('#bot-entry'), /正常结束已关闭/);
   await p.handle('notify.configure', { config: { ...CONFIG, attention: false } });
-  await expect(['可附摘要', '已静音', '类型已关闭']);
-  await eventually(async () => assert.equal(await p.$('#effect-note').isVisible(), false));
+  await expect([replySummary, workerMuted, EFFECTS.attentionClosed]);
 
   await p.handle('notify.policy', { policy: { ...POLICY, mode: 'never', waitForIdle: true } });
-  await expect(['不会发送', '不会发送', '不会发送']);
+  await expect([EFFECTS.blocked, EFFECTS.blocked, EFFECTS.attentionBlocked]);
+  assert.equal(await p.$('#effect-note').isVisible(), true);
   assert.match(await p.text('#effect-note'), /永远不发送/);
 });
 
@@ -1100,9 +1453,14 @@ for (const [name, options, reason] of [
   panelTest(`Orca Bot 的通知效果说明拦截原因：${name}`, options, async (p) => {
     await p.ready();
     await p.open('bot');
-    for (const id of ['effect-reply', 'effect-worker', 'effect-attention']) {
-      assert.equal(await p.text(`#${id}`), '不会发送');
-    }
+    assert.equal(await p.text('#effect-reply'), EFFECTS.blocked);
+    assert.equal(await p.text('#effect-worker'), EFFECTS.blocked);
+    assert.equal(await p.text('#effect-attention'), EFFECTS.attentionBlocked);
+    assert.equal(await p.$('#effect-note').isVisible(), true);
+    // 全局拦截时仍可预先设置，但不会改变实际效果。
+    await p.$('#replies-mute').click();
+    await p.expectText('#replies-result', '已保存。');
+    assert.equal(await p.text('#effect-reply'), EFFECTS.blocked);
     assert.match(await p.text('#effect-note'), reason);
   });
 }
@@ -1119,6 +1477,12 @@ panelTest('即时保存期间返回上一级，结果在页头提示', {}, async
   release();
   await p.expectText('#message', '已静音 Worker 结束通知。');
   assert.equal(await p.focused(), 'open-bot');
+  // 首次提示留到回到该页时显示，只显示一次。
+  await p.open('bot');
+  await p.expectText('#bot-tip', /本机查询/);
+  await p.page.keyboard.press('Escape');
+  await p.open('bot');
+  assert.equal(await p.text('#bot-tip'), '');
 });
 
 panelTest('保存栏停在底部，矮屏随内容滚动', {}, async (p) => {
@@ -1150,6 +1514,7 @@ for (const width of [240, 320, 360, 560]) {
     await p.$('#preset').selectOption('custom');
     await p.page.evaluate(() => {
       for (const node of document.querySelectorAll('details')) node.open = true;
+      for (const node of document.querySelectorAll('[data-help]')) node.click();
     });
     for (const name of [...PAGES, ...Object.keys(VIEWS)]) {
       if (VIEWS[name]) await p.open(name);
