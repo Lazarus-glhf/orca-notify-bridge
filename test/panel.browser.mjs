@@ -37,7 +37,7 @@ const CONTROL = {
 };
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style'];
 const PAGES = ['overview', 'rules', 'message', 'service'];
-const VIEWS = { policy: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
+const VIEWS = { policy: 'rules', filters: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
 // Orca Bot 页每个开关下的一句话说明，按 CONFIG 中已开启的类型。
 const EFFECTS = {
   reply: '核心 Bot 正常结束时通知，仅提醒状态。',
@@ -1404,7 +1404,7 @@ panelTest('兼容没有 control 字段的旧快照', { control: null }, async (p
 panelTest('二级页面进入后聚焦标题，返回按钮和 Esc 回到入口', {}, async (p) => {
   await p.ready();
   for (const [name, title, back] of [
-    ['policy', 'policy-title', '规则'], ['bot', 'bot-title', '规则'], ['commands', 'control-title', '规则'],
+    ['policy', 'policy-title', '规则'], ['filters', 'filters-title', '规则'], ['bot', 'bot-title', '规则'], ['commands', 'control-title', '规则'],
     ['content', 'content-title', '消息'], ['style', 'style-heading', '消息'],
   ]) {
     const owner = VIEWS[name];
@@ -1727,7 +1727,7 @@ panelTest('保存栏停在底部，矮屏随内容滚动', {}, async (p) => {
     position: getComputedStyle(node).position,
     gap: Math.abs(window.innerHeight - node.getBoundingClientRect().bottom),
   }));
-  for (const view of ['policy', 'content', 'style']) {
+  for (const view of ['policy', 'filters', 'content', 'style']) {
     await p.open(view);
     const { position, gap } = await bar(view);
     assert.equal(position, 'sticky');

@@ -27,7 +27,7 @@ const ALWAYS = { mode: 'always', orcaMinutes: 3, systemMinutes: 5, waitForIdle: 
 const ORCA = { ...ALWAYS, mode: 'orca' };
 const PRIVATE = /hidden|notify\.example|机密|secret-|Authorization/;
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style', 'notify.control',
-  'notify.bot', 'notify.workers'];
+  'notify.bot', 'notify.workers', 'notify.rules'];
 
 let browser;
 after(() => browser?.close());

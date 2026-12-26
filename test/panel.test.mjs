@@ -29,12 +29,12 @@ test('四个标签与页面一一对应，默认只显示概览', () => {
   assert.deepEqual(pages.map((tag) => / hidden/.test(tag)), [false, true, true, true]);
 });
 
-test('二级页面只有五个，默认收起，各有入口、返回按钮和可聚焦的标题', () => {
+test('二级页面只有六个，默认收起，各有入口、返回按钮和可聚焦的标题', () => {
   const views = [...html.matchAll(/<section id="view-(\w+)" class="view" aria-labelledby="([\w-]+)"( hidden)?>/g)];
-  assert.deepEqual(views.map((match) => match[1]), ['policy', 'bot', 'commands', 'content', 'style']);
-  assert.deepEqual(views.map((match) => match[3]), Array(5).fill(' hidden'));
-  assert.deepEqual(all(html, /\sdata-open="([^"]+)"/g), ['policy', 'bot', 'commands', 'content', 'style']);
-  assert.equal(html.match(/\sdata-back /g).length, 5);
+  assert.deepEqual(views.map((match) => match[1]), ['policy', 'filters', 'bot', 'commands', 'content', 'style']);
+  assert.deepEqual(views.map((match) => match[3]), Array(6).fill(' hidden'));
+  assert.deepEqual(all(html, /\sdata-open="([^"]+)"/g), ['policy', 'filters', 'bot', 'commands', 'content', 'style']);
+  assert.equal(html.match(/\sdata-back /g).length, 6);
   for (const [, name, title] of views) {
     assert.match(html, new RegExp(`id="open-${name}"[^>]*data-open="${name}"`));
     assert.match(html, new RegExp(`<h2 id="${title}" tabindex="-1">`));
@@ -126,7 +126,7 @@ test('帮助按钮默认收起，位于所属页头，且不被其他控件引�
   const buttons = html.match(/<button[^>]*\sdata-help[^>]*>/g);
   const targets = buttons.map((tag) => /aria-controls="([^"]+)"/.exec(tag)[1]);
   assert.deepEqual(targets,
-    ['policy-help', 'bot-help', 'commands-help', 'content-help', 'style-help', 'service-help']);
+    ['policy-help', 'filters-help', 'bot-help', 'commands-help', 'content-help', 'style-help', 'service-help']);
   for (const [index, id] of targets.entries()) {
     assert.match(buttons[index], /type="button"/);
     assert.match(buttons[index], /aria-expanded="false"/);

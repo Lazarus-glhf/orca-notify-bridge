@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { DEFAULT_CONTENT } from '../src/content.mjs';
 import { DEFAULT_STYLE, STYLES } from '../src/style.mjs';
 import { createTracker } from '../src/events.mjs';
+import { DEFAULT_RULES } from '../src/rules.mjs';
 import { normalizeTarget, sendCard } from '../src/transport.mjs';
 import activate, { createWorker, deactivate } from '../src/worker.mjs';
 
@@ -336,7 +337,7 @@ test('默认配置、快照与状态栏', async () => {
     target: { preset: 'apprise', host: '', template: '', tag: 'mobile', id: '' }, example: snapshot.example,
     style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
     config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform, idle,
-    muteBotWorkers: false, muteBotReplies: false, muteBotAttention: false,
+    muteBotWorkers: false, muteBotReplies: false, muteBotAttention: false, rules: DEFAULT_RULES,
     control: { enabled: false, available: true, running: false,
       installed: false, error: '', muteUntil: 0 },
   });
@@ -696,13 +697,13 @@ const REGISTERED = [
   'agent.status.changed', 'toggle',
   'notify.snapshot', 'notify.diagnostics', 'notify.control', 'notify.configure', 'notify.policy',
   'notify.content', 'notify.workers', 'notify.bot', 'notify.preview', 'notify.test', 'notify.sample',
-  'notify.style', 'notify.preferences',
+  'notify.style', 'notify.preferences', 'notify.rules',
 ].sort();
 const registered = (orca) => [...orca.handlers.keys()].sort();
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 15);
+  assert.equal(orca.handlers.size, 16);
   assert.deepEqual(registered(orca), REGISTERED);
   for (const name of ['notify.test', 'notify.diagnostics']) assert.equal(orca.handlers.has(name), true, name);
   assert.equal(orca.handlers.has('notify.check'), false);
@@ -713,10 +714,33 @@ test('停止后释放全部注册和监视器', async () => {
   assert.deepEqual(monitor.active(), []);
 });
 
+test('导入偏好不改动通知规则，导入前开始编辑的规则草稿仍可保存', async () => {
+  const { orca, worker } = await setup();
+  const rules = { ...DEFAULT_RULES, preset: 'problems' };
+  assert.equal((await orca.request('notify.rules', { rules })).ok, true);
+
+  const preferences = (action, params) => orca.request('notify.preferences', { action, ...params });
+  const data = JSON.parse((await preferences('export')).text);
+  assert.equal('rules' in data, false);
+  data.types.neutral = false;
+  const { token } = await preferences('preview', { text: JSON.stringify(data) });
+  const applied = await preferences('apply', { token });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.snapshot.config.neutral, false);
+  assert.deepEqual(applied.snapshot.rules, rules);
+  assert.deepEqual(orca.stored.get('rules'), rules);
+
+  const draft = { ...DEFAULT_RULES, preset: 'attention' };
+  assert.equal((await orca.request('notify.rules', { rules: draft, baseRules: rules })).ok, true);
+  assert.deepEqual(orca.stored.get('rules'), draft);
+  assert.equal(orca.stored.get('config').neutral, false);
+  worker.stop();
+});
+
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 15);
+  assert.equal(orca.handlers.size, 16);
   assert.deepEqual(registered(orca), REGISTERED);
   await deactivate();
   assert.deepEqual(registered(orca), []);
