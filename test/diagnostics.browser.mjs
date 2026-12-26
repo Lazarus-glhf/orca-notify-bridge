@@ -231,8 +231,11 @@ panelTest('显示待发数量和监测状态，采样中断后不再显示正常
   p.report({ idleMs: 60_000, at: Date.now() });
   await p.expectText('#diag-monitor', '正常');
   await p.expectText('#diag-monitor', '采样已过期');
+  assert.equal(await p.$('#diag-monitor-help').isVisible(), false);
   p.report(null);
   await p.expectText('#diag-monitor', '不可用');
+  assert.equal(await p.$('#diag-monitor-help').isVisible(), true);
+  assert.match(await p.text('#diag-monitor-help'), /不会发送.*永远发送/);
   assert.equal(await p.text('#diag-pending'), '1 条');
 });
 

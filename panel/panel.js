@@ -72,10 +72,19 @@
   ];
 
   const POLICY_HINTS = {
-    orca: "仅 Windows。无人操作 Orca 或切到其他软件时计时，切回后重新计时。",
-    system: "仅 Windows。整机没有键鼠输入时计时，在任何应用中操作都会重新计时。",
+    orca: "无人操作 Orca 或切到其他软件时计时，切回后重新计时。",
+    system: "整机没有键鼠输入时计时，在任何应用中操作都会重新计时。",
     always: "不检测活跃状态，直接发送。",
     never: "停止发送所有通知。",
+  };
+  // worker 给出的检测支持代码。legacy 用于没有此字段的旧 worker，它只支持 Windows。
+  const IDLE_PROBLEMS = {
+    legacy: "当前不是 Windows 桌面版",
+    platform: "当前系统不支持不活跃检测",
+    session: "无法确认当前是本机 X11 或 GNOME 会话",
+    wayland: "当前 Wayland 会话无法可靠检测",
+    host: "无法确认 Orca 的安装位置",
+    tool: "缺少检测所需的系统工具",
   };
   // 需要计时的策略：输入框 id 与快照字段。
   const POLICY_TIMERS = {
@@ -216,6 +225,17 @@
     body: text(value.body),
   });
 
+  // 各计时策略无法检测的原因代码，可以检测时为空。未知代码按不支持处理。
+  function parseIdle({ platform, idle }) {
+    const code = (mode) => {
+      if (!text(platform) || /^win/i.test(platform)) return "";
+      if (idle === undefined) return "legacy";
+      if (idle?.[mode] === "ok") return "";
+      return Object.hasOwn(IDLE_PROBLEMS, idle?.[mode]) ? idle[mode] : "platform";
+    };
+    return Object.fromEntries(Object.keys(POLICY_TIMERS).map((mode) => [mode, code(mode)]));
+  }
+
   const validMinutes = (value) => Number.isInteger(value) && value >= 1 && value <= MINUTES_MAX;
   const validChars = (value) => Number.isInteger(value) && value >= CHARS_MIN && value <= CHARS_MAX;
 
@@ -248,7 +268,7 @@
       config: Object.fromEntries(KEYS.map((key) => [key, value.config[key]])),
       configured: value.configured === true,
       last: text(value.last).trim(),
-      platform: text(value.platform),
+      idle: parseIdle(value),
       policy: {
         mode: value.policy.mode,
         orcaMinutes: value.policy.orcaMinutes,
@@ -841,7 +861,9 @@
     $("policy-wait-hint").textContent = $("policy-wait").checked
       ? "未满时等待剩余时间，期间恢复活跃则取消。"
       : "事件发生时未满时长就跳过，之后不补发。";
-    $("policy-hint").textContent = POLICY_HINTS[mode];
+    const problem = snapshot.idle[mode];
+    $("policy-hint").textContent = POLICY_HINTS[mode]
+      + (problem ? `${IDLE_PROBLEMS[problem]}，选择此策略不会发送。` : "");
     $("policy-state").textContent = dirty ? "未保存" : "已保存";
     $("policy-state").dataset.tone = dirty ? "warn" : "ok";
     $("policy-discard").hidden = !dirty;
@@ -935,17 +957,26 @@
   }
 
   // 页头和概览只反映已保存的设置，不受草稿影响。
-  const timerUnsupported = ({ platform, policy }) => (
-    platform !== "" && !/^win/i.test(platform) && Object.hasOwn(POLICY_TIMERS, policy.mode)
-  );
+  const timerUnsupported = ({ idle, policy }) => Boolean(idle[policy.mode]);
+
+  // 已保存的策略无法检测时的说明，只推荐当前环境确实可用的替代策略。
+  function renderPlatformNotes() {
+    const { idle, policy } = snapshot;
+    const unsupported = timerUnsupported(snapshot);
+    const problem = unsupported ? `${IDLE_PROBLEMS[idle[policy.mode]]}，已保存的不活跃策略不会发送` : "";
+    const other = policy.mode === "orca" && !idle.system ? "“操作系统不活跃时发送”或" : "";
+    $("platform-note").hidden = !unsupported;
+    $("platform-text").textContent = problem && `${problem}通知。可改用${other}“永远发送”，保存后生效。`;
+    $("review-platform").textContent = problem && `${problem}。`;
+  }
 
   // 当前设置下不会发送的首要原因，会发送时为空。
-  function silence({ config, configured, policy, platform, control }) {
+  function silence({ config, configured, policy, idle, control }) {
     if (!configured) return "尚未配置消息服务，不会发送";
     if (!config.enabled) return "总开关已关闭，不会发送";
     if (policy.mode === "never") return "策略为永远不发送";
     if (!KEYS.slice(1).some((key) => config[key])) return "未开启任何通知类型，不会发送";
-    if (timerUnsupported({ platform, policy })) return "当前不是 Windows 桌面版，此策略不会发送";
+    if (timerUnsupported({ idle, policy })) return `${IDLE_PROBLEMS[idle[policy.mode]]}，此策略不会发送`;
     if (isMuted(control)) return `${muteText(control)}，暂不发送`;
     return "";
   }
@@ -986,7 +1017,7 @@
     const unsupported = timerUnsupported(snapshot);
     $("policy-entry").textContent = [
       timed ? `${conditionText(policy)}后发送` : conditionText(policy),
-      unsupported ? "当前平台不支持" : timed && !policy.waitForIdle && "不补发",
+      unsupported ? "当前环境无法检测" : timed && !policy.waitForIdle && "不补发",
     ].filter(Boolean).join(" · ");
     $("policy-entry").dataset.tone = unsupported ? "warn" : "";
 
@@ -1198,7 +1229,7 @@
   function render() {
     if (snapshot) {
       for (const input of switches) input.checked = snapshot.config[input.dataset.key];
-      $("platform-note").hidden = !timerUnsupported(snapshot);
+      renderPlatformNotes();
       $("retry").hidden = true;
       renderOverview();
       renderEntries();
@@ -2149,6 +2180,7 @@
     $("diag-pending").textContent = diagnostics ? pendingText(diagnostics) : "—";
     $("diag-monitor").textContent = monitor ? monitor.label : "—";
     $("diag-monitor").dataset.tone = monitor ? monitor.tone : "";
+    $("diag-monitor-help").hidden = diagnostics?.monitor !== "unavailable";
     $("diag-copy").disabled = !diagnostics;
     // 内容未变时不重写，避免定时读取引起重复播报或打断选择。
     if ($("diag-status").textContent !== error) showStatus("diag-status", error, error ? "error" : "");

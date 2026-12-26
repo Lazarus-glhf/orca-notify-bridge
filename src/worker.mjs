@@ -6,6 +6,7 @@ import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
 import { configErrorCode } from './config-errors.mjs';
 import { createControl, localTime } from './control.mjs';
 import { VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
+import { idleSupport as defaultIdleSupport } from './desktop-idle.mjs';
 import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
@@ -95,6 +96,7 @@ function requireConfig(input) {
 export function createWorker(orca, {
   fetch = globalThis.fetch,
   startMonitor = defaultStartMonitor,
+  idleSupport = defaultIdleSupport,
   renderCard = defaultRenderCard,
   readReply = defaultReadReply,
   readPrompt = defaultReadPrompt,
@@ -149,6 +151,7 @@ export function createWorker(orca, {
   function snapshot() {
     return {
       config: { ...config }, configured: Boolean(target), last, platform: process.platform,
+      idle: idleSupport(), // 两种不活跃策略在当前环境能否检测，只含固定代码
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,

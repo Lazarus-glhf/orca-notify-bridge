@@ -1,6 +1,8 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import path from 'node:path';
 
+import { startDesktopIdle } from './desktop-idle.mjs';
+
 const MODE_ENV = 'ORCA_NOTIFY_MODE';
 const PARENT_ENV = 'ORCA_NOTIFY_PARENT_PID';
 const ELECTRON_ENV = 'ORCA_NOTIFY_ELECTRON';
@@ -191,6 +193,7 @@ let stopActive = null; // 同一模块内最多一个监听
  * mode：'orca' 为距最近一次操作 Orca 的时间，'system' 为距整机最后输入的时间。
  * onSample：约每秒收到 { idleMs, at }；状态不可用时收到 null。不会在本函数返回前调用。
  * 再次调用会先停止上一个监听。options 仅供测试注入。
+ * Windows 使用下方的常驻脚本，其他系统见 desktop-idle.mjs。
  */
 export function startMonitor(mode, onSample, {
   platform = process.platform,
@@ -201,6 +204,7 @@ export function startMonitor(mode, onSample, {
   now = Date.now,
   setTimeout = globalThis.setTimeout,
   clearTimeout = globalThis.clearTimeout,
+  ...desktopOptions
 } = {}) {
   if (mode !== 'orca' && mode !== 'system') throw new TypeError('监听模式无效');
   if (typeof onSample !== 'function') throw new TypeError('缺少采样回调');
@@ -208,6 +212,7 @@ export function startMonitor(mode, onSample, {
 
   let stopped = false;
   let child = null;
+  let stopDesktop = null; // 仅非 Windows
   let timer = null; // 看门狗与重试共用，两者不会同时存在
   let failures = 0;
 
@@ -319,12 +324,18 @@ export function startMonitor(mode, onSample, {
     if (stopped) return;
     stopped = true;
     if (stopActive === stop) stopActive = null;
+    stopDesktop?.();
     release();
   }
 
   stopActive = stop;
   const powershell = platform === 'win32' ? powershellPath(env.SystemRoot) : null;
+  if (platform !== 'win32') {
+    stopDesktop = startDesktopIdle(mode, emit, {
+      ...desktopOptions, platform, env, spawn, electron, now, setTimeout, clearTimeout,
+    });
+  }
   if (powershell) schedule(launch, 0);
-  else queueMicrotask(() => emit(null)); // 环境不支持，重试没有意义
+  else if (!stopDesktop) queueMicrotask(() => emit(null)); // 环境不支持，重试没有意义
   return stop;
 }

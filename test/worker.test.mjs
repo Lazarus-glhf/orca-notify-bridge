@@ -325,14 +325,17 @@ test('休眠越过静音结束时间后恢复检测，管道断开可从面板�
 });
 
 test('默认配置、快照与状态栏', async () => {
-  const { orca, monitor } = await setup({ config: null, target: null, policy: null });
+  const idle = { orca: 'wayland', system: 'ok' };
+  const { orca, monitor } = await setup({
+    config: null, target: null, policy: null, idleSupport: () => ({ ...idle }),
+  });
   assert.equal(monitor.runs.length, 0);
   const snapshot = await orca.request('notify.snapshot');
   assert.ok(snapshot.example.includes('{{body}}'));
   assert.deepEqual(snapshot, {
     target: { preset: 'apprise', host: '', template: '', tag: 'mobile', id: '' }, example: snapshot.example,
     style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
-    config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform,
+    config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform, idle,
     muteBotWorkers: false, muteBotReplies: false, muteBotAttention: false,
     control: { enabled: false, available: true, running: false,
       installed: false, error: '', muteUntil: 0 },
