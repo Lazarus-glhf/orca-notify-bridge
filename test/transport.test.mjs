@@ -77,6 +77,35 @@ test('仅 custom 保留模板原文', () => {
   }
 });
 
+// ---- tag ----
+
+test('仅 apprise 带标签：未设置时不补写，空值保留，未提供时沿用旧值', () => {
+  const apprise = (extra, previous) => normalizeTarget({ preset: 'apprise', ...extra }, previous);
+  assert.equal(Object.hasOwn(apprise({ url: URL_A }), 'tag'), false);
+  assert.equal(apprise({ url: URL_A, tag: ' ops, a_b-c.d 家里 ' }).tag, 'ops, a_b-c.d 家里');
+  assert.equal(apprise({ url: URL_A, tag: '  ' }).tag, '');
+
+  const previous = apprise({ url: URL_A, tag: '', headers: '{"X-Key":"1"}' });
+  assert.deepEqual(apprise({}, previous), previous);
+  assert.deepEqual(apprise({ tag: 'ops' }, previous), { ...previous, tag: 'ops' });
+  assert.deepEqual(apprise({ url: URL_B }, previous),
+    { preset: 'apprise', template: '', url: URL_B, headers: {}, tag: '' });
+  for (const preset of ['feishu', 'custom']) {
+    assert.equal(Object.hasOwn(normalizeTarget({ preset, template: '', url: URL_A, tag: 'ops' }, previous), 'tag'), false);
+  }
+});
+
+test('拒绝无效标签，错误不含输入', () => {
+  for (const tag of [null, 1, {}, ['a'], ',', ' - ', 'a\nb', 'a\tb', '<b>', `${SECRET}/x`, 'x'.repeat(101)]) {
+    assert.throws(() => normalizeTarget({ preset: 'apprise', url: URL_A, tag }), (error) => {
+      assert.match(error.message, /^路由标签限 100 字/);
+      assert.equal(error.message.includes('SECRET'), false);
+      return true;
+    });
+  }
+  assert.equal(normalizeTarget({ preset: 'apprise', url: URL_A, tag: 'x'.repeat(100) }).tag.length, 100);
+});
+
 // ---- url ----
 
 test('接受规范的 HTTPS 地址', () => {

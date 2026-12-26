@@ -152,6 +152,18 @@ test('常驻说明保持简短，详细规则在帮助中，快捷命令教程�
   assert.equal(body.match(/\sdata-copy-command/g).length, 8);
 });
 
+test('服务页分开离线预览与联网测试，说明标签的路由作用，测试请求只带目标标识', () => {
+  const service = html.slice(html.indexOf('id="page-service"'));
+  assert.ok(service.indexOf('id="preview"') < service.indexOf('id="test-send"'));
+  assert.match(service, /模拟 · 会联网/);
+  assert.match(service, /id="test-send"[^>]*aria-describedby="test-hint test-note"/);
+  assert.match(service, /id="tag-help"[^>]*>[^<]*留空时不发送 tag/);
+  assert.match(help('service-help'), /离线生成[\s\S]*真正联网[^<]*不读取会话[^<]*不重试/);
+  assert.equal(js.match(/request\("notify\.test"/g).length, 1);
+  assert.match(js, /request\("notify\.test", \{ id \}\)/);
+  assert.match(js, /不代表手机已收到/);
+});
+
 test('面板说明使用电脑本地时间，并兼容缺少 control 的快照', () => {
   assert.doesNotMatch(html, /北京时间/);
   assert.match(html, /电脑本地时间/);
