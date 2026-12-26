@@ -1,4 +1,5 @@
 import { REPLY_FIELDS } from './reply-fields.mjs';
+import { SERVICE_PRESETS, renderService } from './services.mjs';
 
 const MAX_TEMPLATE_BYTES = 16 * 1024;
 const MAX_RESULT_BYTES = 28 * 1024;
@@ -200,6 +201,7 @@ export function renderPayload(options, vars) {
   if (preset === 'apprise') result = renderApprise(values, tag);
   else if (preset === 'feishu') result = renderFeishu(values);
   else if (preset === 'custom') result = renderCustom(template, values);
+  else if (SERVICE_PRESETS.includes(preset)) result = renderService(preset, values.get('title'), values.get('body'));
   else fail('未知预设');
   if (Buffer.byteLength(JSON.stringify(result)) > MAX_RESULT_BYTES) fail('结果过长');
   return result;

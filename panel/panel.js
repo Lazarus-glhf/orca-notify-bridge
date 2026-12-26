@@ -2,8 +2,57 @@
   "use strict";
 
   const KEYS = ["enabled", "attention", "success", "failure", "cancelled", "neutral"];
-  const PRESETS = { apprise: "Apprise", feishu: "飞书卡片", custom: "自定义 JSON" };
+  const PRESETS = {
+    apprise: "Apprise", feishu: "飞书卡片", discord: "Discord", slack: "Slack", wecom: "企业微信", custom: "自定义 JSON",
+  };
+  // 原生服务预设，只发送标题和正文。长度限制与 src/services.mjs 一致。
+  const SERVICES = {
+    discord: {
+      url: "https://discord.com/api/webhooks/编号/令牌",
+      limit: "最多 2000 字符，不会提及任何人",
+    },
+    slack: {
+      url: "https://hooks.slack.com/services/T…/B…/…",
+      limit: "以纯文本发送，转义后最多 4000 字符，不会触发提及",
+    },
+    wecom: {
+      url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=…",
+      limit: "以 text 消息发送，最多 2048 字节（约 680 个汉字），不会提及成员",
+    },
+  };
   const FIELDS = ["preset", "tag", "url", "headers", "template"];
+  const TAG_ERROR = "路由标签限 100 字，仅支持文字、数字、空格、逗号、点、短横线和下划线。";
+  // 保存服务失败的全部说明，键为 src/config-errors.mjs 的代码，前缀即出错的字段。未知代码只显示通用提示。
+  const CONFIG_ERRORS = {
+    preset: "不支持所选的请求体格式，请重新选择。",
+    "url-missing": "请填写目标地址。",
+    "url-invalid": "地址无效。请使用规范的 HTTPS 地址，不含空格、片段、用户名或密码。",
+    "url-discord": `地址不是 Discord Webhook。格式为 ${SERVICES.discord.url}，末尾不加 /slack 或 /github。`,
+    "url-slack": `地址不是 Slack Incoming Webhook。格式为 ${SERVICES.slack.url}，不支持工作流 Webhook。`,
+    "url-wecom": `地址不是企业微信群机器人。格式为 ${SERVICES.wecom.url}，key 不能为空。`,
+    "headers-format": "请求头须为 JSON 对象，且值均为字符串。",
+    "headers-size": "请求头过长，最多 8192 字节。",
+    "headers-name": "请求头名称无效，只能使用英文字母、数字和短横线等符号。",
+    "headers-forbidden": "请求头包含不能自行设置的名称，如 Host、Content-Type、Content-Length 或 Proxy- 开头的名称。",
+    "headers-value": "请求头的值只能使用英文、数字和半角符号，不能换行。",
+    "headers-duplicate": "请求头名称重复，不区分大小写。",
+    tag: TAG_ERROR,
+    "template-json": "模板不是有效的 JSON，请检查引号、逗号和括号。",
+    "template-object": "模板最外层必须是 JSON 对象，即以 { 开头、以 } 结尾。",
+    "template-size": "模板过长，最多 16 KiB。",
+    "template-depth": "模板嵌套过深，最多 16 层。",
+    "template-forbidden": "模板使用了禁止的键名，如 constructor 或 prototype。",
+    "template-number": "模板中的数字超出范围。",
+    "template-syntax": "模板变量格式有误，请写成 {{title}}，括号内不留空格。",
+    "template-unknown": "模板中有未知变量，请对照“可用变量”列表。",
+    "template-place": "模板变量的位置有误。变量须放在引号内，或单独作为一个值。",
+    "template-key": "模板的键名中不能使用变量。",
+    "template-result": "生成的请求体超过 28 KiB，请精简模板或减少重复变量。",
+    stale: "设置已在别处更改，请核对后重新保存。",
+    busy: "设置正在更新，请稍后重试。",
+    storage: "本机存储写入失败，目标未能确认保存。请核对已保存的服务后重试。",
+    stopped: "插件已停止，请重新启用后再保存。",
+  };
   // 与 worker 的校验一致，按码点计数。
   const TAG_MAX = 100;
   const TAG = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N} ,._-]+$/u;
@@ -481,16 +530,18 @@
     return "";
   }
 
-  function validHeaders(raw) {
+  // 返回 CONFIG_ERRORS 的代码，无误时为空。禁用名称、重复和长度由 worker 检查。
+  function headersError(raw) {
+    let value;
     try {
-      const value = JSON.parse(raw);
-      if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-      if (Object.values(value).some((item) => typeof item !== "string")) return false;
-      new Headers(value); // 借浏览器校验名称和值
-      return true;
+      value = JSON.parse(raw);
     } catch {
-      return false;
+      return "headers-format";
     }
+    if (!value || typeof value !== "object" || Array.isArray(value)
+      || Object.values(value).some((item) => typeof item !== "string")) return "headers-format";
+    if (Object.keys(value).some((name) => !/^[!#$%&'*+.^_`|~0-9a-z-]+$/i.test(name))) return "headers-name";
+    return Object.values(value).some((item) => !/^[\x20-\x7e]*$/.test(item)) ? "headers-value" : "";
   }
 
   function readTarget() {
@@ -503,7 +554,7 @@
     if (usesTag()) {
       const tag = draftTag();
       if ([...tag].length > TAG_MAX || (tag && !TAG.test(tag))) {
-        return invalid("tag", `路由标签限 ${TAG_MAX} 字，仅支持文字、数字、空格、逗号、点、短横线和下划线。`);
+        return invalid("tag", TAG_ERROR);
       }
       target.tag = tag;
     }
@@ -516,9 +567,8 @@
       return invalid("url", "请填写目标地址。");
     }
 
-    if (headers && !validHeaders(headers)) {
-      return invalid("headers", "请求头须为 JSON 对象，名称有效且值均为字符串。");
-    }
+    const headersCode = headers && headersError(headers);
+    if (headersCode) return invalid("headers", CONFIG_ERRORS[headersCode]);
     if (headers || url) target.headers = headers || "{}";
 
     if (preset === "custom" && !target.template.trim()) {
@@ -970,6 +1020,7 @@
       : BUILTIN_VARS[style.preset].map((names) => names.filter(sendsBuiltin)
         .map((name) => (name === "time" && content.timeZone === "local" ? "localTime" : name)));
     if (style.device && !aliasPlaced(style)) (style.devicePosition === "footer" ? body : title).push("device");
+    if (Object.hasOwn(SERVICES, target.preset)) return new Set([...title, ...body]);
     if (target.preset !== "custom") return new Set(["type", ...title, ...body]); // 类型或颜色始终附带
     const names = varsIn(target.template);
     return new Set([...names, ...(names.includes("title") ? title : []), ...(names.includes("body") ? body : [])]);
@@ -1123,9 +1174,15 @@
     $("template-field").hidden = preset !== "custom";
     $("use-example").hidden = $("template").value.trim() !== "" || !snapshot.example;
 
+    const service = Object.hasOwn(SERVICES, preset) ? SERVICES[preset] : null;
+    $("preset-help").textContent = service
+      ? `地址格式：${service.url}。只发送标题和正文，${service.limit}，超出部分从末尾截断。` : "";
+    $("preset-help").hidden = !service;
+
     $("url").placeholder = needsUrl() ? "https://…" : "留空沿用已保存的地址";
     $("url").setAttribute("aria-required", String(needsUrl()));
-    $("headers-help").textContent = !configured ? "无需认证可留空。"
+    $("headers-help").textContent = service && newUrl ? "此服务无需请求头，请留空。Content-Type 会自动设置。"
+      : !configured ? "无需认证可留空。"
       : newUrl ? "更换地址后需重新填写，留空即无认证。"
         : "留空沿用已保存的请求头，填 {} 可删除。";
 
@@ -1240,16 +1297,20 @@
     });
   }
 
-  // 不展示或记录底层错误，防止其中夹带地址或凭据。
-  async function configure(params, statusId, failureText) {
+  // 不展示或记录底层错误，防止其中夹带地址或凭据。worker 给出已知代码时改用固定说明，并交给 onRefused。
+  async function configure(params, statusId, failureText, onRefused = () => {}) {
     showStatus(statusId, "正在保存…");
     const guarded = params?.config && !Object.hasOwn(params, "baseConfig")
       ? { ...params, baseConfig: { ...snapshot.config } } : params;
+    let code = "";
     try {
-      applySnapshot(await request("notify.configure", guarded));
+      const result = await request("notify.configure", guarded);
+      if (result?.ok === false && Object.hasOwn(CONFIG_ERRORS, result.code)) code = result.code;
+      applySnapshot(result); // 失败结果不是快照，同样进入下方处理
       return true;
     } catch {
-      showStatus(statusId, failureText, "error");
+      showStatus(statusId, code ? CONFIG_ERRORS[code] : failureText, "error");
+      if (code) onRefused(code);
       try {
         applySnapshot(await request("notify.snapshot", {}));
       } catch {
@@ -1766,11 +1827,13 @@
     if (!target) return;
     $("confirm").hidden = true;
     showStatus("message"); // 清掉“请先保存目标”之类的旧提示
+    let field; // worker 指出的出错字段
     await exclusive(async () => {
       const saved = await configure(
-        { config: { ...snapshot.config, enabled: false }, target },
+        { config: { ...snapshot.config, enabled: false }, target, report: true },
         "target-result",
         "目标未能确认保存，请检查地址、请求头和模板后重试。",
+        (code) => { field = FIELDS.find((name) => code.split("-")[0] === name); },
       );
       if (!saved) return;
       if (!snapshot.configured || snapshot.config.enabled || snapshot.target.preset !== target.preset) {
@@ -1780,7 +1843,10 @@
       resetForm();
       showStatus("target-result", "目标已保存，总开关已关闭。请核对后手动开启。", "ok");
     });
-    settle("target-result", "save");
+    if (field && !$(field).closest("[hidden]")) {
+      $(field).setAttribute("aria-invalid", "true");
+      if ([null, document.body, $("save")].includes(document.activeElement)) $(field).focus();
+    } else settle("target-result", "save");
   });
 
   $("clear").addEventListener("click", () => {

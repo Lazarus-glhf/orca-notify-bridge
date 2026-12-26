@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createBotWorkerLookup } from './bot-worker.mjs';
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
+import { configErrorCode } from './config-errors.mjs';
 import { createControl, localTime } from './control.mjs';
 import { VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
 import { localBridge } from './local-bridge.mjs';
@@ -564,6 +565,16 @@ export function createWorker(orca, {
     return snapshot();
   }
 
+  /** 以 report 请求时，失败返回 {ok: false, code}，code 只取固定白名单；其他调用仍抛错。 */
+  async function configureOrReport(params) {
+    try {
+      return await configure(params);
+    } catch (error) {
+      if (params?.report !== true) throw error;
+      return { ok: false, code: configErrorCode(error) };
+    }
+  }
+
   async function toggle() {
     if (editing) return;
     try {
@@ -837,7 +848,7 @@ export function createWorker(orca, {
         const error = await control.manage(params?.action);
         return { ok: !error, error, snapshot: snapshot() };
       }));
-      disposables.push(orca.panels.handle('notify.configure', configure));
+      disposables.push(orca.panels.handle('notify.configure', configureOrReport));
       disposables.push(orca.panels.handle('notify.policy', savePolicy));
       disposables.push(orca.panels.handle('notify.content', saveContent));
       disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
