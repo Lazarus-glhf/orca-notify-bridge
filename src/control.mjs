@@ -3,6 +3,15 @@ import { describePolicy } from './policy.mjs';
 const KEY = 'quickControl';
 const DAY = 86_400_000;
 const fail = (message) => ({ ok: false, message });
+const UNSUPPORTED = '快捷命令仅支持 Windows 本机，不影响通知。';
+// Why the separately installed tool cannot be used. Notifications never depend on it.
+const TOOL_PROBLEMS = {
+  missing: '未检测到控制工具，不影响通知。需要快捷命令时，请按“安装、更新或卸载工具”操作。',
+  invalid: '已安装的控制工具未通过校验，插件不会运行它，不影响通知。请用下载的原版工具重新安装。',
+  unregistered: '控制工具的安装记录或用户 PATH 异常，或工具无法运行，不影响通知。请用下载的原版工具重新安装。',
+  unsupported: UNSUPPORTED,
+};
+const ACTIONS = ['enable', 'disable', 'check', 'unmute'];
 export function muteEnd(value, now) {
   if (value === 'tomorrow-08:00') {
     const date = new Date(now);
@@ -108,6 +117,15 @@ export function createControl({ bridge, storage, now, timers, stopped, busy,
     } catch { return fail('保存设置失败，请核对当前状态。'); }
     finally { writing = false; }
   }
+  // While control is off this only reads and hashes the file, without running it.
+  // A tool that was never installed is a normal state, not an error, unless needed.
+  async function detect(full = enabled) {
+    const state = await (full ? bridge.verify() : bridge.inspect());
+    installed = state === 'ready';
+    const problem = installed ? '' : TOOL_PROBLEMS[state] ?? TOOL_PROBLEMS.invalid;
+    error = enabled || state !== 'missing' ? problem : '';
+    return problem;
+  }
   async function connect() {
     if (stopped() || !enabled || !installed || !bridge.available) return;
     await bridge.start(execute, (message) => { error = message; publish(); });
@@ -128,8 +146,7 @@ export function createControl({ bridge, storage, now, timers, stopped, busy,
     }
     if (bridge.available && !stopped()) {
       try {
-        installed = await bridge.installed();
-        if (enabled && !installed) error = '请重新安装控制工具。';
+        await detect();
         await connect();
       } catch { error = '启动本机控制失败，请检查其他 Orca 实例。'; }
     }
@@ -137,43 +154,37 @@ export function createControl({ bridge, storage, now, timers, stopped, busy,
   }
   async function manage(action) {
     if (stopped() || managing || writing || busy()) return '请稍后重试。';
-    if (action !== 'unmute' && !bridge.available) return '仅支持 Windows 本机。';
+    if (!ACTIONS.includes(action)) return '不支持该操作。';
+    // A setting saved on Windows can still be turned off elsewhere.
+    if (!bridge.available && (action === 'enable' || action === 'check')) return UNSUPPORTED;
     managing = true;
     try {
-      error = '';
+      let problem = '';
       switch (action) {
-        case 'install':
-          await bridge.install();
-          installed = await bridge.installed();
-          if (!installed) throw new Error('install');
-          await connect();
-          break;
-        case 'uninstall':
         case 'disable':
           await persist(false, activeUntil());
           bridge.stop();
-          if (action === 'uninstall') { await bridge.uninstall(); installed = false; }
+          error = '';
+          if (bridge.available) await detect();
           break;
         case 'enable':
-          if (!installed) return '请先安装控制工具。';
+          problem = await detect(true);
+          if (problem) return problem;
           await persist(true, activeUntil());
           await connect();
           break;
         case 'check':
-          installed = await bridge.installed();
-          if (!installed) { bridge.stop(); error = '请重新安装控制工具。'; return error; }
-          if (!enabled) return '请先开启本机控制。';
+          problem = await detect();
+          if (problem) { bridge.stop(); return problem; }
+          if (!enabled) break;
           await connect();
           await bridge.check();
           break;
         case 'unmute': await persist(enabled, 0); break;
-        default: return '不支持该操作。';
       }
       return '';
     } catch {
-      error = action === 'install' || action === 'uninstall'
-        ? '安装或卸载失败，请检查安装目录、文件占用和用户 PATH。'
-        : '操作失败，请检查设置存储和本机连接，确认没有其他 Orca 实例已开启控制。';
+      error = '操作失败，请检查设置存储和本机连接，确认没有其他 Orca 实例已开启控制。';
       return error;
     } finally { managing = false; publish(); }
   }

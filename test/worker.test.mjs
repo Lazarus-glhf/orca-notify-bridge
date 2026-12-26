@@ -190,13 +190,12 @@ async function setup({
 }
 
 function fakeBridge() {
-  let installed = false;
   let handle;
   return {
     available: true,
-    installed: async () => installed,
-    async install() { installed = true; },
-    async uninstall() { installed = false; },
+    tool: 'missing', // 用户在插件之外安装或卸载
+    async inspect() { return this.tool; },
+    async verify() { return this.tool; },
     async start(fn, lost) { handle = fn; this.lost = lost; },
     async check() { assert.ok((await handle('status')).ok); },
     running: () => Boolean(handle),
@@ -210,7 +209,9 @@ async function quick(options) {
   const ctx = await setup({ ...options, bridge });
   const manage = (action) => ctx.orca.request('notify.control', { action });
   assert.equal((await manage('enable')).ok, false);
-  assert.equal((await manage('install')).ok, true);
+  assert.equal((await manage('install')).ok, false);
+  bridge.tool = 'ready';
+  assert.equal((await manage('check')).snapshot.control.installed, true);
   assert.equal(bridge.running(), false);
   assert.equal((await manage('enable')).snapshot.control.running, true);
   assert.equal((await manage('check')).ok, true);
@@ -280,7 +281,10 @@ test('重启、停用和卸载保留静音，取消静音不会重开总开关',
   await send('mute 1h');
   assert.equal((await manage('disable')).snapshot.control.running, false);
   await manage('enable');
-  const removed = await manage('uninstall');
+  await manage('disable');
+  bridge.tool = 'missing';
+  const removed = await manage('check');
+  assert.equal(removed.ok, false);
   assert.deepEqual(removed.snapshot.control, { installed: false, running: false, enabled: false,
     available: true, error: '', muteUntil: T0 + 3_600_000 });
   assert.equal((await manage('unmute')).snapshot.config.enabled, false);

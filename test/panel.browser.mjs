@@ -8,6 +8,7 @@ import { after, test } from 'node:test';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 import { DEFAULT_CONTENT } from '../src/content.mjs';
+import { TOOL_SHA256 } from '../src/control-tool.mjs';
 import { DEFAULT_STYLE } from '../src/style.mjs';
 import { normalizeTarget } from '../src/transport.mjs';
 import { createWorker } from '../src/worker.mjs';
@@ -103,15 +104,15 @@ async function openPanel({
 
   const orca = fakeOrca({ config, policy, content, target });
   orca.panels.owner = orca;
-  let installed = control?.installed ?? false;
+  // 控制工具由用户在插件之外安装，测试用 setTool 模拟。
+  let tool = control?.installed ? 'ready' : 'missing';
   let command;
   if (control) await orca.storage.set('quickControl', { enabled: control.enabled, muteUntil: control.muteUntil });
   const create = () => createWorker(orca, {
     bridge: {
       available: control?.available ?? false,
-      installed: async () => installed,
-      async install() { installed = true; },
-      async uninstall() { installed = false; },
+      inspect: async () => tool,
+      verify: async () => tool,
       async start(handle) { command = handle; },
       stop() { command = undefined; },
       running: () => Boolean(command),
@@ -185,6 +186,7 @@ async function openPanel({
   const text = async (selector) => (await $(selector).textContent()).trim();
   return {
     page, calls, hooks, problems, $, text, command: (cmd) => command(cmd),
+    setTool: (state) => { tool = state; },
     writes: () => calls.filter(({ method }) => WRITES.includes(method)),
     handle: (method, params) => orca.handlers.get(method)(params),
     snapshot: async () => adapt(await orca.handlers.get('notify.snapshot')()),
@@ -1211,14 +1213,24 @@ const COMMANDS = [
   'orca-notify unmute',
 ];
 
-panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八条模板可手工复制', {
+panelTest('快捷命令可重新检测手动安装的工具、启用和关闭，八条模板可手工复制', {
   control: { ...CONTROL, muteUntil: 4_102_444_800_000 },
 }, async (p) => {
   await p.ready();
   await p.open('commands');
   assert.deepEqual(await p.$('[data-command]').evaluateAll((nodes) => nodes.map((node) => node.dataset.command)),
     COMMANDS);
-  assert.match(await p.text('#control-install-help'), /%LOCALAPPDATA%\\OrcaNotifyBridge.*重启 Orca/);
+  assert.match(await p.text('#control-install-help'), /独立下载.*不会自动下载或安装.*不影响通知/);
+  assert.equal(await p.text('#control-state'), '未安装');
+  assert.equal(await p.$('#control-error').isVisible(), false);
+  assert.equal(await p.$('#control-enabled').isDisabled(), true);
+  assert.equal(await p.$('#control-sha256').isVisible(), false);
+  await p.$('#control-setup > summary').click();
+  assert.equal(await p.text('#control-sha256'), TOOL_SHA256);
+  const steps = await p.text('#control-setup');
+  for (const part of ['.\\orca-notify.exe --install', '.\\orca-notify.exe --uninstall', '重新检测', '重启 Orca']) {
+    assert.ok(steps.includes(part), part);
+  }
   assert.match(await p.text('#control-guide'), /更多 → 快捷命令 → 新建快捷命令.*终端命令.*全局.*追加 Enter/);
 
   // 教程和模板默认收起，键盘可展开。
@@ -1233,10 +1245,14 @@ panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八
   await p.expectText('#control-copy-result', /已选中命令.*Ctrl\+C/);
   assert.equal(await p.page.evaluate(() => getSelection().toString()), COMMANDS[0]);
 
-  await p.$('#control-install').click();
-  await p.expectText('#control-result', /已安装.*重启 Orca/);
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /未检测到控制工具，不影响通知/);
+  assert.equal(await p.$('#control-enabled').isDisabled(), true);
+  p.setTool('ready');
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /已检测到控制工具/);
   assert.equal((await p.snapshot()).control.installed, true);
-  assert.equal(await p.text('#control-install'), '更新');
+  assert.equal(await p.text('#control-state'), '控制已关闭');
 
   await p.$('#control-enabled').click();
   await p.expectText('#control-result', /已允许本机当前用户进程控制/);
@@ -1244,17 +1260,48 @@ panelTest('快捷命令可安装、启用、检查、更新和确认卸载，八
   await p.expectText('#control-result', /连接正常/);
   assert.equal((await p.snapshot()).control.running, true);
 
-  await p.$('#control-install').click();
-  await p.expectText('#control-result', /已更新.*重启 Orca/);
-  await p.$('#control-uninstall').click();
-  assert.equal(await p.$('#control-uninstall-confirm').isVisible(), true);
-  assert.equal(await p.focused(), 'control-cancel-uninstall');
-  await p.$('#control-confirm-uninstall').click();
-  await p.expectText('#control-result', /已卸载.*本机控制已关闭.*静音保持/);
+  await p.$('#control-enabled').click();
+  await p.expectText('#control-result', '本机控制已关闭。');
+  p.setTool('missing');
+  await p.$('#control-check').click();
+  await p.expectText('#control-result', /未检测到控制工具/);
   assert.deepEqual((await p.snapshot()).control,
     { ...CONTROL, installed: false, enabled: false, running: false, muteUntil: 4_102_444_800_000 });
   assert.deepEqual(p.calls.filter(({ method }) => method === 'notify.control').map(({ params }) => params.action),
-    ['install', 'enable', 'check', 'install', 'uninstall']);
+    ['check', 'check', 'enable', 'check', 'disable', 'check']);
+});
+
+panelTest('已开启控制但工具失效时说明原因，仍可关闭，通知不受影响', {
+  control: { ...CONTROL, installed: true, enabled: true },
+}, async (p) => {
+  await p.ready();
+  p.setTool('invalid');
+  await p.restart();
+  await p.ready();
+  await p.tab('rules');
+  assert.equal(await p.text('#commands-entry'), '工具不可用');
+  await p.open('commands');
+  assert.match(await p.text('#control-error'), /未通过校验.*不影响通知/);
+  assert.equal((await p.snapshot()).config.enabled, true);
+  const toggle = p.$('#control-enabled');
+  assert.equal(await toggle.isChecked(), true);
+  await toggle.click();
+  await p.expectText('#control-result', '本机控制已关闭。');
+  assert.equal((await p.snapshot()).control.enabled, false);
+  assert.equal(await toggle.isDisabled(), true);
+});
+
+panelTest('非 Windows 环境说明原因，可关闭以前开启的控制', {
+  platform: 'linux', control: { ...CONTROL, available: false, enabled: true },
+}, async (p) => {
+  await p.ready();
+  await p.open('commands');
+  assert.equal(await p.text('#control-state'), '本机不可用');
+  assert.match(await p.text('#control-description'), /仅支持 Windows.*不影响通知/);
+  assert.equal(await p.$('#control-check').isDisabled(), true);
+  await p.$('#control-enabled').click();
+  await p.expectText('#control-result', '本机控制已关闭。');
+  assert.equal(await p.$('#control-enabled').isDisabled(), true);
 });
 
 panelTest('静音在顶栏、概览和规则页显示电脑本地时间，并可取消', {
@@ -1343,7 +1390,8 @@ panelTest('兼容没有 control 字段的旧快照', { control: null }, async (p
   await p.open('commands');
   assert.equal(await p.text('#control-state'), '版本不支持');
   assert.match(await p.text('#control-description'), /当前插件版本未提供/);
-  assert.equal(await p.$('#control-install').isDisabled(), true);
+  assert.equal(await p.$('#control-check').isDisabled(), true);
+  assert.equal(await p.$('#control-enabled').isDisabled(), true);
   assert.equal(await p.text('#mute-state'), '未静音');
   assert.equal(await p.$('#mute').isVisible(), false);
 });
@@ -1426,24 +1474,17 @@ panelTest('Esc 先收起危险确认，离开页面也会收起', {
   control: { ...CONTROL, installed: true, enabled: true },
 }, async (p) => {
   await p.ready();
-  await p.open('commands');
-  const confirm = p.$('#control-uninstall-confirm');
-  await p.$('#control-uninstall').click();
-  await p.page.keyboard.press('Escape');
-  assert.equal(await confirm.isVisible(), false);
-  assert.equal(await p.$('#view-commands').isVisible(), true);
-  assert.equal(await p.focused(), 'control-uninstall');
-
-  await p.$('#control-uninstall').click();
-  await p.$('#view-commands [data-back]').click();
-  await p.open('commands');
-  assert.equal(await confirm.isVisible(), false);
-
   await p.tab('service');
   await p.$('#clear').click();
   await p.page.keyboard.press('Escape');
   assert.equal(await p.$('#confirm').isVisible(), false);
   assert.equal(await p.focused(), 'clear');
+
+  await p.$('#clear').click();
+  assert.equal(await p.$('#confirm').isVisible(), true);
+  await p.tab('rules');
+  await p.tab('service');
+  assert.equal(await p.$('#confirm').isVisible(), false);
   assert.equal((await p.snapshot()).configured, true);
   assert.equal((await p.snapshot()).control.installed, true);
 

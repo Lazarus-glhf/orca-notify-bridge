@@ -79,7 +79,7 @@ test('快捷命令模板固定为八条，仅使用既定控制动作', () => {
     'orca-notify unmute',
   ]);
   const actions = new Set(all(js, /controlAction\("([a-z]+)"/g));
-  assert.deepEqual([...actions].sort(), ['check', 'install', 'uninstall', 'unmute']);
+  assert.deepEqual([...actions].sort(), ['check', 'unmute']);
   assert.match(js, /enabled \? "enable" : "disable"/);
   assert.doesNotMatch(js, /navigator\.permissions/);
 });

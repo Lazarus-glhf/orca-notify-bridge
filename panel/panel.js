@@ -18,8 +18,7 @@
     "style-device", "style-position", "style-keyword",
     "style-preset", "style-title", "style-body", "style-show-title", "style-kind", "style-missing",
     "style-discard", "style-copy", "style-confirm-copy", "style-cancel-copy",
-    "control-install", "control-check", "control-uninstall", "control-confirm-uninstall",
-    "control-cancel-uninstall",
+    "control-check",
   ];
 
   const POLICY_HINTS = {
@@ -83,7 +82,6 @@
   const CONFIRMS = {
     confirm: "cancel-clear",
     "style-confirm": "style-cancel-copy",
-    "control-uninstall-confirm": "control-cancel-uninstall",
   };
   const CONTENT_FIELD_NAMES = {
     showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "电脑本地时间",
@@ -688,12 +686,10 @@
       || ($("style-preset").value === DEFAULT_PRESET && $("style-show-title").checked);
     const control = snapshot?.control;
     const canControl = !locked && control?.known && control.available;
-    $("control-enabled").disabled = !canControl || (!control.installed && !control.enabled);
-    $("control-install").disabled = !canControl;
-    $("control-check").disabled = !canControl || !control.installed;
-    $("control-uninstall").disabled = !canControl || !control.installed;
-    $("control-confirm-uninstall").disabled = !canControl || !control.installed;
-    $("control-cancel-uninstall").disabled = locked;
+    // 已开启的控制随时可以关闭，工具缺失或平台不支持时也一样。
+    $("control-enabled").disabled = locked || !control.known
+      || !(control.enabled || (canControl && control.installed));
+    $("control-check").disabled = !canControl;
     const canUnmute = !locked && control?.known && isMuted(control);
     for (const id of ["header-unmute", "overview-unmute", "rules-unmute"]) {
       $(id).disabled = !canUnmute;
@@ -834,7 +830,7 @@
     const control = snapshot.control;
     const state = !control.known ? "版本不支持"
       : !control.available ? "本机不可用"
-        : !control.installed ? "未安装"
+        : !control.installed ? (control.error ? "工具不可用" : "未安装")
           : !control.enabled ? "控制已关闭"
             : control.running ? "已连接" : "待检查";
     $("commands-entry").textContent = control.known && control.available && control.installed
@@ -845,15 +841,13 @@
     $("control-description").textContent = !control.known
       ? "当前插件版本未提供快捷命令，请更新 Notify Bridge。"
       : !control.available
-        ? "快捷命令仅支持 Windows 桌面版，本机设置不会改变。"
-        : !control.installed ? "安装后需重启 Orca，再开启本机控制。"
+        ? "快捷命令仅支持 Windows 桌面版，不影响通知。"
+        : !control.installed ? "控制工具为可选下载，不安装不影响通知。安装后点击“重新检测”。"
           : !control.enabled ? "开启下方开关后才能使用快捷命令。"
             : control.running ? "" : "请检查与 Orca 的连接。";
     $("control-error").hidden = !control.error;
     $("control-error").textContent = control.error;
     $("control-enabled").checked = control.enabled;
-    $("control-install").textContent = control.installed ? "更新" : "安装";
-    if (!control.installed) $("control-uninstall-confirm").hidden = true;
     const directCopy = window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
     for (const button of document.querySelectorAll("[data-copy-command]")) {
       button.textContent = directCopy ? "复制" : "选中";
@@ -1759,7 +1753,8 @@
   // ---- Windows 本机快捷命令 ----
 
   async function controlAction(action, statusId, successText) {
-    if (busy || !snapshot?.control.known || (action !== "unmute" && !snapshot.control.available)) return;
+    if (busy || !snapshot?.control.known) return;
+    if (!snapshot.control.available && !["unmute", "disable"].includes(action)) return;
     await exclusive(async () => {
       showStatus(statusId, "正在处理…");
       try {
@@ -1789,38 +1784,16 @@
       enabled ? "已允许本机当前用户进程控制。" : "本机控制已关闭。");
   });
 
-  $("control-install").addEventListener("click", () => {
-    const updating = snapshot?.control.installed;
-    controlAction("install", "control-result", updating
-      ? "快捷命令已更新，请重启 Orca。"
-      : "快捷命令已安装并加入当前用户 PATH，请重启 Orca。");
-  });
-
   $("control-check").addEventListener("click", () => {
-    controlAction("check", "control-result", (control) => ({
-      message: control.running
-        ? "本机连接正常，请在新终端运行 orca-notify status 确认 PATH 已生效。"
-        : "尚未连接。请确认已开启本机控制，并在安装或更新后重启 Orca。",
-      tone: control.running ? "ok" : "warn",
-    }));
-  });
-
-  $("control-uninstall").addEventListener("click", () => {
-    if (busy || !snapshot?.control.installed) return;
-    $("control-uninstall-confirm").hidden = false;
-    $("control-cancel-uninstall").focus();
-  });
-
-  $("control-cancel-uninstall").addEventListener("click", () => {
-    $("control-uninstall-confirm").hidden = true;
-    $("control-uninstall").focus();
-  });
-
-  $("control-confirm-uninstall").addEventListener("click", async () => {
-    await controlAction("uninstall", "control-result",
-      "快捷命令已卸载，本机控制已关闭；已有静音保持不变。");
-    $("control-uninstall-confirm").hidden = true;
-    $(snapshot?.control.installed ? "control-uninstall" : "control-install").focus();
+    controlAction("check", "control-result", (control) => {
+      if (!control.enabled) return "已检测到控制工具，可以开启本机控制。";
+      return {
+        message: control.running
+          ? "本机连接正常，请在新终端运行 orca-notify status 确认 PATH 已生效。"
+          : "尚未连接，请重新检测或重启 Orca。",
+        tone: control.running ? "ok" : "warn",
+      };
+    });
   });
 
   for (const id of ["header-unmute", "overview-unmute", "rules-unmute"]) {

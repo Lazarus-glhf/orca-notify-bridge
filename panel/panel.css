@@ -550,6 +550,8 @@ details[open] > summary > .chevron, [aria-expanded="true"] > .chevron { transfor
 .vars { padding: 6px 0; list-style: none; }
 code { font: 12px/1.5 var(--mono); }
 
+.tool-steps { margin: 8px 0 0; font-size: 12px; }
+.tool-steps code { user-select: text; }
 .command-list { display: grid; gap: 6px; padding: 8px 0 0; list-style: none; }
 .command-list li {
   display: grid;

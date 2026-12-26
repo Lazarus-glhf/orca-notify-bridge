@@ -297,9 +297,9 @@
           <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="commands-help" aria-label="快捷命令帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
         </div>
         <div id="commands-help" class="help" role="group" aria-label="快捷命令帮助" hidden>
-          <p id="control-install-help">安装到 <code>%LOCALAPPDATA%\OrcaNotifyBridge</code> 并加入当前用户 PATH。安装或更新后需重启 Orca。</p>
+          <p id="control-install-help">控制工具是可选的独立下载，插件不会自动下载或安装。不安装不影响通知。</p>
+          <p>插件只使用 <code>%LOCALAPPDATA%\OrcaNotifyBridge</code> 中通过 SHA256 校验的原版工具。未开启本机控制时不会运行它。</p>
           <p>开启本机控制后，当前 Windows 用户运行的其他程序也能修改通知设置。关闭后，快捷命令不能修改设置。</p>
-          <p>卸载会关闭本机控制，不影响当前静音。已在 Orca 中添加的快捷命令需自行删除。</p>
         </div>
         <div class="card">
           <div class="section-head">
@@ -312,19 +312,25 @@
           <label class="row spaced"><span>允许本机当前用户进程控制</span><input id="control-enabled" class="switch" type="checkbox" role="switch" aria-describedby="control-description" disabled></label>
 
           <div class="actions">
-            <button id="control-install" class="primary" type="button" disabled>安装</button>
-            <button id="control-check" type="button" disabled>检查连接</button>
-            <button id="control-uninstall" class="danger" type="button" disabled>卸载</button>
-          </div>
-          <div id="control-uninstall-confirm" class="confirm" role="group" aria-labelledby="control-uninstall-confirm-text" hidden>
-            <p id="control-uninstall-confirm-text">确定卸载快捷命令？本机控制会关闭，当前静音会保留。</p>
-            <div class="actions">
-              <button id="control-confirm-uninstall" class="danger" type="button">确认卸载</button>
-              <button id="control-cancel-uninstall" type="button">保留</button>
-            </div>
+            <button id="control-check" type="button" disabled>重新检测</button>
           </div>
           <p id="control-result" class="status" role="status"></p>
         </div>
+
+        <details id="control-setup" class="card rows disclosure">
+          <summary><h3>安装、更新或卸载工具</h3><span class="muted">手动操作</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
+          <div class="disclosure-body">
+            <p class="muted">仅支持 Windows x64。以前通过插件安装的 0.9.0 原版可继续使用，无需重装。</p>
+            <ol class="rules-list tool-steps">
+              <li>从 Notify Bridge 发布页下载控制工具包，解压到新建的文件夹。</li>
+              <li>在该文件夹打开 PowerShell，运行 <code>Get-FileHash .\orca-notify.exe</code>，确认 SHA256 为 <code id="control-sha256">1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe</code>。不一致时请勿运行。</li>
+              <li>若已开启本机控制，先在上方关闭。</li>
+              <li>安装或更新：运行 <code>.\orca-notify.exe --install</code>。成功时没有输出。回到这里点击“重新检测”，再开启本机控制，并重启 Orca 使新终端能找到命令。</li>
+              <li>卸载：运行 <code>.\orca-notify.exe --uninstall</code>。当前静音会保留，已添加的快捷命令需自行删除。</li>
+            </ol>
+            <p class="muted spaced">请保留 <code>.\</code> 前缀，并使用下载的那份工具。已安装的工具不能更新或卸载自己。</p>
+          </div>
+        </details>
 
         <details id="control-manual" class="card rows disclosure">
           <summary><h3>手动添加到 Orca</h3><span class="muted">8 条模板</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
