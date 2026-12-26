@@ -10,12 +10,13 @@
 orca-notify-0.9.0-windows-x64/
 ├── orca-notify.exe
 ├── README.md               本文件
+├── LICENSE                 本工具自有代码（MIT）
 ├── LICENSE-Go.txt          Go 标准库与运行时
 ├── LICENSE-go-winio.txt    github.com/Microsoft/go-winio
 └── LICENSE-x-sys.txt       golang.org/x/sys
 ```
 
-转发或重新打包时，请保留三份第三方许可证。它们在源码仓库的 `bin/` 目录。
+转发或重新打包时，请保留 `LICENSE` 和三份第三方许可证。在源码仓库中，前者位于根目录，后者位于 `bin/` 目录。
 
 ## 校验
 

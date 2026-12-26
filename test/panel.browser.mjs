@@ -1788,7 +1788,7 @@ for (const width of [240, 320, 360, 560]) {
 // ---- 首次配置核对、平台与时间 ----
 
 const OFF = { ...CONFIG, enabled: false };
-const SAVE_DESCRIPTION = 'review-target review-fields review-session review-reply review-bot';
+const SAVE_DESCRIPTION = 'review-target review-fields review-session review-reply review-tag review-literal review-bot';
 
 panelTest('首次配置：填好地址后在保存前列出目标主机和外发内容，保存后收起，再手动开启', {
   target: null, config: OFF,
@@ -1913,6 +1913,73 @@ panelTest('已保存目标的用户直接开启，不出现核对；只改请求
   await p.$('#headers').fill('{}');
   assert.equal(await p.$('#review').isVisible(), false);
 });
+
+panelTest('核对说明路由标签是否发送和固定文字的来源，不回显具体值', {
+  target: null, config: OFF, style: { ...DEFAULT_STYLE, keyword: 'KEYWORD-7' },
+}, async (p) => {
+  await p.ready();
+  await p.tab('service');
+  await p.$('#url').fill('https://new.example.test/path');
+  assert.equal(await p.text('#review-tag'), '路由标签：发送，由服务端据此选择渠道。');
+  assert.equal(await p.text('#review-literal'), '固定文字：服务关键词会原样发送。');
+  await p.$('#tag').fill('route-secret');
+  assert.match(await p.text('#review-tag'), /^路由标签：发送/);
+  assert.doesNotMatch(await p.text('#review'), /route-secret|mobile|KEYWORD-7/);
+  await p.$('#tag').fill('');
+  assert.equal(await p.text('#review-tag'), '路由标签：不发送，由服务端决定渠道，可能改变路由。');
+
+  await p.$('#preset').selectOption('feishu');
+  await p.$('#url').fill('https://new.example.test/path');
+  assert.equal(await p.$('#review').isVisible(), true);
+  assert.equal(await p.$('#review-tag').isVisible(), false);
+  assert.equal(await p.text('#review-tag'), '');
+
+  await p.$('#preset').selectOption('custom');
+  await p.$('#url').fill('https://new.example.test/path');
+  await p.$('#template').fill('{"a":"literal-secret"}');
+  assert.equal(await p.$('#review-tag').isVisible(), false);
+  assert.equal(await p.text('#review-literal'), '固定文字：JSON 模板中的固定内容会原样发送。');
+  await p.handle('notify.style', { style: {
+    ...DEFAULT_STYLE, preset: 'custom', title: '{{status}}', body: 'style-secret {{status}}', keyword: '',
+  } });
+  await p.$('#template').fill('{"a":"{{title}}"}');
+  await p.expectText('#review-literal', '固定文字：JSON 模板中的固定内容会原样发送。');
+  await p.$('#template').fill('{"a":"{{body}}"}');
+  await p.expectText('#review-literal', '固定文字：JSON 模板中的固定内容、自定义样式中的文字会原样发送。');
+  assert.doesNotMatch(await p.text('#review'), /literal-secret|style-secret/);
+  assert.deepEqual(p.writes(), []);
+});
+
+for (const width of [240, 320, 360]) {
+  panelTest(`${width}px 的外发核对、保存按钮和清除确认依次分行，无横向溢出`, {
+    config: OFF, platform: 'linux', width,
+  }, async (p) => {
+    await p.ready();
+    await p.tab('service');
+    await p.$('#url').fill(`https://${'long-name'.repeat(6)}.example.test/path`);
+    await p.$('#clear').click();
+    const ids = ['review-target', 'review-fields', 'review-session', 'review-reply', 'review-tag',
+      'review-literal', 'review-bot', 'review-platform', 'review-policy', 'draft-note', 'save', 'confirm'];
+    for (const id of ids) assert.equal(await p.$(`#${id}`).isVisible(), true, id);
+    const result = await p.page.evaluate((order) => {
+      const boxes = order.map((id) => document.getElementById(id).getBoundingClientRect());
+      const card = document.getElementById('target').getBoundingClientRect();
+      return {
+        overlapping: order.filter((_, index) => index > 0 && boxes[index].top < boxes[index - 1].bottom - 1),
+        outside: [...document.querySelectorAll('#target *')].filter((node) => {
+          const box = node.getBoundingClientRect();
+          return !node.closest('svg') && box.width > 0 && (box.left < card.left - 1 || box.right > card.right + 1);
+        }).map((node) => node.id || node.className || node.tagName),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    }, ids);
+    assert.deepEqual(result, { overlapping: [], outside: [], overflow: false });
+    const clear = await p.$('#clear').boundingBox();
+    const confirm = await p.$('#confirm').boundingBox();
+    assert.ok(confirm.y >= clear.y + clear.height); // 按钮换行时确认区仍在全部按钮之下
+    assert.deepEqual(p.writes(), []);
+  });
+}
 
 panelTest('240px 的核对和平台提示无横向溢出', {
   target: null, config: OFF, platform: 'linux', width: 240,

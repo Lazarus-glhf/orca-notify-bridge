@@ -874,7 +874,7 @@
         ? "快捷命令仅支持 Windows 桌面版，不影响通知。"
         : !control.installed ? "控制工具为可选下载，不安装不影响通知。安装后点击“重新检测”。"
           : !control.enabled ? "开启下方开关后才能使用快捷命令。"
-            : control.running ? "" : "请检查与 Orca 的连接。";
+            : control.running ? "" : "点击“重新检测”检查与 Orca 的连接。";
     $("control-error").hidden = !control.error;
     $("control-error").textContent = control.error;
     $("control-enabled").checked = control.enabled;
@@ -982,6 +982,25 @@
     return REPLY_VARS.some((name) => sent.has(name));
   }
 
+  // 会原样发出的固定文字来自哪里，只说明来源，不显示内容。
+  function literalSources({ style, target }) {
+    const json = target.preset === "custom";
+    const names = json ? varsIn(target.template) : ["title", "body"];
+    const used = ["title", "body"].filter((name) => names.includes(name));
+    const hasText = (name) => style[name].replace(/\{\{[a-zA-Z]+\}\}/g, "").trim() !== "";
+    return [
+      json && "JSON 模板中的固定内容",
+      style.preset === "custom" && used.some(hasText) && "自定义样式中的文字",
+      style.keyword && used.includes("body") && "服务关键词",
+    ].filter(Boolean);
+  }
+
+  // 隐藏元素仍会被 aria-describedby 读出，因此同时清空文字。
+  function showReviewLine(id, value) {
+    $(id).textContent = value;
+    $(id).hidden = !value;
+  }
+
   // 首次配置或更换地址时，在保存按钮上方列出将外发的内容。没有目标就无法开启，
   // 因此状态栏和快捷命令也绕不过这一步；已保存目标的用户不受影响。只显示主机名，不显示完整地址。
   function renderReview() {
@@ -1008,6 +1027,13 @@
       : carriesReply(state)
         ? `回复：${CONTENT_MODES[content.mode]}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
         : "回复：会在本机读取，当前模板不发送正文。";
+    // 旧 worker 没有标签设置，固定发送默认标签。
+    const sendsTag = !usesTag() || draftTag() !== "";
+    showReviewLine("review-tag", state.target.preset !== "apprise" ? ""
+      : sendsTag ? "路由标签：发送，由服务端据此选择渠道。"
+        : "路由标签：不发送，由服务端决定渠道，可能改变路由。");
+    const literals = literalSources(state);
+    showReviewLine("review-literal", literals.length ? `固定文字：${literals.join("、")}会原样发送。` : "");
     $("review-bot").textContent = Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
       ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。";
     $("review-draft").hidden = !isContentDirty() && !isStyleDirty();
@@ -1015,7 +1041,7 @@
     $("review-platform").hidden = !unsupported;
     $("review-policy").hidden = !unsupported;
     $("save").setAttribute("aria-describedby",
-      "review-target review-fields review-session review-reply review-bot");
+      "review-target review-fields review-session review-reply review-tag review-literal review-bot");
   }
 
   // Orca Bot 页每项只用一句话说明实际效果，由全部已保存的设置共同决定。
