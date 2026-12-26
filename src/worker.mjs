@@ -11,6 +11,7 @@ import { idleSupport as defaultIdleSupport } from './desktop-idle.mjs';
 import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
+import { DEFAULT_LANGUAGE, EXAMPLES_EN, LANGUAGES, localize, restoreLanguage } from './i18n.mjs';
 import {
   DEFAULT_POLICY, GRACE_MS, activeSince, describePolicy, idleLimit, isIdle, parseSample,
   requirePolicy, restorePolicy,
@@ -32,6 +33,7 @@ const STYLE_KEY = 'style';
 const POLICY_KEY = 'policy';
 const CONTENT_KEY = 'content';
 const RULES_KEY = 'rules';
+const LANGUAGE_KEY = 'language';
 const BOT_WORKERS_KEY = 'muteBotWorkers';
 const BOT_REPLIES_KEY = 'muteBotReplies';
 const BOT_ATTENTION_KEY = 'muteBotAttention';
@@ -133,7 +135,9 @@ export function createWorker(orca, {
   const records = createRecords(); // 脱敏的最近记录，仅在内存
   let salt;
   let editing = 0;
-  let last = '暂无记录';
+  let last = '暂无记录'; // 内部状态和错误始终用中文原文，只在发出时翻译
+  let language = DEFAULT_LANGUAGE;
+  let savingLanguage = false;
   let tracker = null; // 仅启用时存在
   let starting = false; // 正在处理的事件是否为 working
   let queue = Promise.resolve(); // 配置写入串行执行
@@ -143,8 +147,10 @@ export function createWorker(orca, {
   const disposables = [];
 
   const stopped = () => lifetime.signal.aborted;
+  const say = (text) => localize(text, language);
   const control = createControl({
     bridge, storage: orca.storage, now, timers, stopped, publish, busy: () => editing > 0,
+    language: () => language,
     read: () => ({
       device: style.device, configured: Boolean(target), config, policy,
       types: Object.keys(LABELS).filter((key) => config[key]).map((key) => LABELS[key]),
@@ -204,13 +210,14 @@ export function createWorker(orca, {
   });
 
   function snapshot() {
+    const state = control.snapshot();
     return {
-      config: { ...config }, configured: Boolean(target), last, platform: process.platform,
+      config: { ...config }, configured: Boolean(target), last: say(last), platform: process.platform, language,
       idle: idleSupport(), // 两种不活跃策略在当前环境能否检测，只含固定代码
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
-      policy: { ...policy }, content: { ...content }, ...bot, control: control.snapshot(),
+      policy: { ...policy }, content: { ...content }, ...bot, control: { ...state, error: say(state.error) },
       rules: { ...structuredClone(rules), ...(rulesDamaged && { damaged: true }) },
       delivery: delivery.snapshot(),
     };
@@ -229,14 +236,14 @@ export function createWorker(orca, {
     if (stopped()) return;
     const until = control.activeUntil();
     const { text, hint } = until
-      ? { text: `静音至 ${localTime(until)}`, hint: '临时静音，到期按保存的设置发送' }
+      ? { text: `静音至 ${localTime(until, language)}`, hint: '临时静音，到期按保存的设置发送' }
       : describePolicy(policy);
     const action = config.enabled ? `${hint}，点击关闭通知` : '点击开启通知';
     try {
       await orca.host.call('statusBar.update', {
         id: 'notify',
-        text: `Bridge · ${config.enabled ? text : '关'}`,
-        tooltip: target ? action : '请先配置消息服务',
+        text: say(`Bridge · ${config.enabled ? text : '关'}`),
+        tooltip: say(target ? action : '请先配置消息服务'),
       });
     } catch {
       // 状态栏只是展示。
@@ -502,7 +509,8 @@ export function createWorker(orca, {
     try {
       // 显示事件发生的时间，而不是等待后的发送时间。
       const input = { ...context, kind, seconds, now: job.at, ...extra };
-      card = renderCard(input, destination, style, content);
+      card = renderCard(input, destination, style, content,
+        ...(language === DEFAULT_LANGUAGE ? [] : [false, language]));
     } catch {
       record(job, 'render');
       setLast(`未发送（${label}）：生成卡片失败`);
@@ -644,7 +652,7 @@ export function createWorker(orca, {
     return run;
   }
 
-  /** 用全部样例试渲染，任一失败即抛错。 */
+  /** 用全部样例试渲染，任一失败即抛错。固定用中文样例，已保存的设置不会因切换语言而失效。 */
   function validateRender(destination, nextStyle, nextContent) {
     for (const kind of Object.keys(LABELS)) {
       const replies = wantsReply(kind, nextContent) ? Object.keys(REPLY_EXAMPLES) : ['missing'];
@@ -695,10 +703,12 @@ export function createWorker(orca, {
   }
 
   /** 离线样例；与真实发送一样，只在需要时带上回复。 */
-  function example(kind, missing, forContent, replyExample = 'question') {
+  function example(kind, missing, forContent, replyExample = 'question', forLanguage = DEFAULT_LANGUAGE) {
     if (!Object.hasOwn(REPLY_EXAMPLES, replyExample)) throw new Error('回复示例无效');
-    const replyText = wantsReply(kind, forContent) ? REPLY_EXAMPLES[replyExample] : '';
-    return { workspace: 'HT', agent: 'claude', session: missing ? '' : (replyText && replyExample === 'question' ? '清扫目标代码审查' : '订单导出'),
+    const english = forLanguage === 'en';
+    const replyText = wantsReply(kind, forContent) ? (english ? EXAMPLES_EN : REPLY_EXAMPLES)[replyExample] : '';
+    const [review, order] = english ? ['Sweep target code review', 'Order export'] : ['清扫目标代码审查', '订单导出'];
+    return { workspace: 'HT', agent: 'claude', session: missing ? '' : (replyText && replyExample === 'question' ? review : order),
       code: '7A3F', kind, seconds: 55, now: Date.UTC(2026, 11, 22, 11, 48),
       ...(replyText && { replyText }) };
   }
@@ -709,7 +719,7 @@ export function createWorker(orca, {
     try {
       const nextContent = normalizeContent(draftContent);
       const { title, body, color } = variables(
-        example(kind, missing, nextContent, replyExample), normalizeStyle(draft), nextContent);
+        example(kind, missing, nextContent, replyExample, language), normalizeStyle(draft), nextContent, language);
       return { ok: true, title, body, color };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -722,8 +732,8 @@ export function createWorker(orca, {
   } = {}) {
     try {
       const nextContent = normalizeContent(draftContent);
-      const body = defaultRenderCard(example(kind, missing, nextContent, replyExample),
-        { preset, template, tag }, normalizeStyle(draft), nextContent);
+      const body = defaultRenderCard(example(kind, missing, nextContent, replyExample, language),
+        { preset, template, tag }, normalizeStyle(draft), nextContent, false, language);
       return { ok: true, body: JSON.stringify(body, null, 2) };
     } catch (error) {
       return { ok: false, error: error.message };
@@ -745,8 +755,8 @@ export function createWorker(orca, {
     const destination = target;
     let card;
     try {
-      const input = { ...example('success', false, content, 'completed'), now: now() };
-      card = defaultRenderCard(input, destination, style, content, true);
+      const input = { ...example('success', false, content, 'completed', language), now: now() };
+      card = defaultRenderCard(input, destination, style, content, true, language);
     } catch {
       return refuse('生成测试内容失败，请检查消息样式和模板');
     }
@@ -926,12 +936,49 @@ export function createWorker(orca, {
     return saveBotMute(key, params.mute, 'Bot 通知', params.firstTip);
   }
 
+  /** 独立保存显示语言。只改变文字，因此不取消待发通知，也不影响事件跟踪。 */
+  async function saveLanguage(params) {
+    if (stopped() || savingLanguage) return { ok: false, error: '请稍后重试' };
+    const next = params?.language;
+    if (!LANGUAGES.includes(next)) return { ok: false, error: '语言设置无效' };
+    savingLanguage = true;
+    try {
+      await orca.storage.set(LANGUAGE_KEY, next);
+    } catch {
+      return { ok: false, error: '保存语言设置失败' };
+    } finally {
+      savingLanguage = false;
+    }
+    if (stopped()) return { ok: false, error: '插件已停止' };
+    language = next;
+    publish();
+    return { ok: true, snapshot: snapshot() };
+  }
+
+  /** 注册面板接口，返回或抛出的固定错误在这里统一翻译。 */
+  function handlePanel(name, run) {
+    disposables.push(orca.panels.handle(name, async (params) => {
+      try {
+        const result = await run(params);
+        return typeof result?.error === 'string' ? { ...result, error: say(result.error) } : result;
+      } catch (error) {
+        if (language === DEFAULT_LANGUAGE) throw error;
+        throw new Error(say(error.message));
+      }
+    }));
+  }
+
   // ---- 生命周期 ----
 
   async function load() {
     salt = await loadSalt(orca.storage);
     if (await settings.recover()) last = '上次偏好导入未完成，已恢复原设置';
     if (!await delivery.load()) last = '自动重试设置读取失败，已关闭自动重试';
+    try {
+      language = restoreLanguage(await orca.storage.get(LANGUAGE_KEY));
+    } catch {
+      // 语言只影响显示，读取失败时用默认的中文。
+    }
     try {
       const saved = await settings.get(STYLE_KEY);
       if (saved != null) style = normalizeStyle(saved);
@@ -1012,32 +1059,39 @@ export function createWorker(orca, {
     if (stopped()) return;
     if (config.enabled) tracker = createTracker({ onExpire: expireRound });
     try {
-      disposables.push(orca.panels.handle('notify.snapshot', async () => snapshot()));
-      disposables.push(orca.panels.handle('notify.diagnostics', async () => diagnostics()));
-      disposables.push(orca.panels.handle('notify.control', async (params) => {
+      handlePanel('notify.snapshot', async () => snapshot());
+      handlePanel('notify.diagnostics', async () => diagnostics());
+      handlePanel('notify.control', async (params) => {
         // 任何设置更改都会清除可重发的失败；静音由 onMute 处理。
         if (['enable', 'disable'].includes(params?.action)) delivery.forget();
         const error = await control.manage(params?.action);
         return { ok: !error, error, snapshot: snapshot() };
-      }));
-      disposables.push(orca.panels.handle('notify.configure', configureOrReport));
-      disposables.push(orca.panels.handle('notify.policy', savePolicy));
-      disposables.push(orca.panels.handle('notify.content', saveContent));
-      disposables.push(orca.panels.handle('notify.rules', saveRules));
-      disposables.push(orca.panels.handle('notify.workers', saveBotWorkers));
-      disposables.push(orca.panels.handle('notify.bot', saveBot));
-      disposables.push(orca.panels.handle('notify.preferences', async (params) => {
+      });
+      handlePanel('notify.configure', configureOrReport);
+      handlePanel('notify.policy', savePolicy);
+      handlePanel('notify.content', saveContent);
+      handlePanel('notify.rules', saveRules);
+      handlePanel('notify.workers', saveBotWorkers);
+      handlePanel('notify.bot', saveBot);
+      handlePanel('notify.language', saveLanguage);
+      handlePanel('notify.preferences', async (params) => {
         const result = await preferences(params);
-        return params?.action === 'apply' ? { ...result, snapshot: snapshot() } : result;
-      }));
-      disposables.push(orca.panels.handle('notify.preview', preview));
-      disposables.push(orca.panels.handle('notify.test', sendTest));
-      disposables.push(orca.panels.handle('notify.delivery', async (params) => {
+        if (params?.action === 'apply') return { ...result, snapshot: snapshot() };
+        if (!result.changes) return result; // 导出的 JSON 与语言无关，不翻译
+        return {
+          ...result,
+          notes: result.notes.map((note) => say(note)),
+          changes: result.changes.map(({ label, from, to }) => ({ label: say(label), from: say(from), to: say(to) })),
+        };
+      });
+      handlePanel('notify.preview', preview);
+      handlePanel('notify.test', sendTest);
+      handlePanel('notify.delivery', async (params) => {
         const error = await delivery.handle(params);
         return { ok: !error, error, snapshot: snapshot() };
-      }));
-      disposables.push(orca.panels.handle('notify.sample', sample));
-      disposables.push(orca.panels.handle('notify.style', saveStyle));
+      });
+      handlePanel('notify.sample', sample);
+      handlePanel('notify.style', saveStyle);
       disposables.push(orca.commands.register('toggle', toggle));
       disposables.push(orca.events.on('agent.status.changed', onStatus));
     } catch (error) {

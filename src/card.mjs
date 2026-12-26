@@ -1,4 +1,5 @@
 import { DEFAULT_CONTENT, analyzePrompt, analyzeReply, isSafe } from './content.mjs';
+import { DEFAULT_LANGUAGE, format } from './i18n.mjs';
 import { REPLY_FIELDS } from './reply-fields.mjs';
 import { DEFAULT_STYLE, renderMessage } from './style.mjs';
 import { renderPayload } from './template.mjs';
@@ -35,17 +36,17 @@ function clipName(text, max) {
   return chars.length > max ? `${chars.slice(0, max - 1).join('').trimEnd()}…` : text;
 }
 
-function safeWorkspace(value) {
+function safeWorkspace(value, fallback) {
   // 没有分隔的超长字母数字串更像标识符，不像名称。
   if (typeof value !== 'string' || value.length > MAX_NAME_INPUT || !SAFE_WORKSPACE.test(value)
-    || /[A-Za-z0-9]{41}/.test(value)) return FALLBACK_WORKSPACE;
-  return clipName(safeName(value.trim()), MAX_WORKSPACE) || FALLBACK_WORKSPACE;
+    || /[A-Za-z0-9]{41}/.test(value)) return fallback;
+  return clipName(safeName(value.trim()), MAX_WORKSPACE) || fallback;
 }
 
-function observation(seconds) {
+function observation(seconds, language) {
   return Number.isFinite(seconds) && seconds >= 0
-    ? `观察 ${Math.floor(seconds)} 秒`
-    : '请回到 Orca 查看本轮记录';
+    ? format('观察 {0} 秒', language, Math.floor(seconds))
+    : format('请回到 Orca 查看本轮记录', language);
 }
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -88,16 +89,18 @@ const AGENTS = new Map(Object.entries({
   hermes: 'Hermes', cursor: 'Cursor', copilot: 'Copilot', kimi: 'Kimi',
 }));
 
+/** language 只翻译插件生成的状态、说明和标签，名称、回复与 event、type、color 等字段不变。 */
 export function variables({ workspace, kind, seconds, now, session, agent, code, replyText, prompt } = {},
-  style = DEFAULT_STYLE, content = DEFAULT_CONTENT) {
+  style = DEFAULT_STYLE, content = DEFAULT_CONTENT, language = DEFAULT_LANGUAGE) {
   const meta = KINDS.get(kind);
   if (!meta) throw new TypeError('不支持的通知类型');
-  const name = safeWorkspace(workspace);
+  const name = safeWorkspace(workspace, format(FALLBACK_WORKSPACE, language));
   const time = beijingTime(now);
   const duration = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : null;
   const provider = typeof agent === 'string' && /^[a-z0-9][a-z0-9 ._-]{0,23}$/i.test(agent) && !/www\./i.test(agent)
     ? AGENTS.get(agent.toLowerCase()) ?? agent : '';
-  const fields = kind === 'attention' ? analyzePrompt(prompt, content) : analyzeReply(replyText, content, kind);
+  const fields = kind === 'attention' ? analyzePrompt(prompt, content, language)
+    : analyzeReply(replyText, content, kind, language);
   fields.topic = style.showTitle ? safeTitle(fields.topic) : '';
   // 保留原始事件与状态，颜色和图标只反映本次卡片的展示状态。
   let { icon, type } = meta;
@@ -107,15 +110,16 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
     else if (!fields.replyStatus && style.preset !== 'custom') [icon, type] = ['ℹ️', 'info'];
   }
   const vars = {
-    ...meta, ...fields, icon, type, workspace: name, time, localTime: localTime(now), duration,
+    ...meta, ...fields, status: format(meta.status, language), replyStatus: format(fields.replyStatus, language),
+    icon, type, workspace: name, time, localTime: localTime(now), duration,
     session: (style.showTitle && safeTitle(session)) || provider || name,
     code: typeof code === 'string' && /^[A-F0-9]{4}$/.test(code) ? code : '----',
     agent: provider || 'Orca',
-    detail: kind === 'attention' ? '请回到 Orca 继续' : observation(duration),
+    detail: kind === 'attention' ? format('请回到 Orca 继续', language) : observation(duration, language),
     event: kind === 'success' ? 'completed' : kind,
     color: colors[type],
   };
-  return { ...vars, ...renderMessage(style, vars, content) };
+  return { ...vars, ...renderMessage(style, vars, content, language) };
 }
 
 export const SIMULATED_MARK = '【模拟测试】';
@@ -123,17 +127,18 @@ export const SIMULATED_MARK = '【模拟测试】';
 const READABLE = ['title', 'body', 'workspace', 'session', 'agent', 'status', 'detail', ...REPLY_FIELDS];
 
 /** 只改变量的值，不改请求体结构，自定义模板用到任一文字变量即可看出是模拟数据。 */
-function markSimulated(vars) {
+function markSimulated(vars, language) {
+  const mark = format(SIMULATED_MARK, language);
   return { ...vars, ...Object.fromEntries(READABLE.filter((name) => vars[name])
-    .map((name) => [name, SIMULATED_MARK + vars[name]])) };
+    .map((name) => [name, mark + vars[name]])) };
 }
 
 /** simulated 为 true 时，在文字变量前加上模拟标记，仅用于手动发送的测试通知。 */
 export function renderCard(input, options = { preset: 'apprise' }, style = DEFAULT_STYLE,
-  content = DEFAULT_CONTENT, simulated = false) {
+  content = DEFAULT_CONTENT, simulated = false, language = DEFAULT_LANGUAGE) {
   const render = (value) => {
-    const vars = variables(value, style, content);
-    return renderPayload(options, simulated ? markSimulated(vars) : vars);
+    const vars = variables(value, style, content, language);
+    return renderPayload(options, simulated ? markSimulated(vars, language) : vars);
   };
   try {
     return render(input);

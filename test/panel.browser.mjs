@@ -20,7 +20,9 @@ const ORIGIN = 'http://panel.test';
 // 比 Orca 更严格：不允许任何内联脚本或样式。
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
   + "base-uri 'none'; form-action 'none'";
-const FILES = { '/index.html': 'text/html', '/panel.js': 'text/javascript', '/panel.css': 'text/css' };
+const FILES = {
+  '/index.html': 'text/html', '/i18n.js': 'text/javascript', '/panel.js': 'text/javascript', '/panel.css': 'text/css',
+};
 
 const SAVED_SECRET = 'c2F2ZWQtc2VjcmV0LTc3ODg=';
 const TARGET = normalizeTarget({

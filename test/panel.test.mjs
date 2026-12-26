@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 
 const read = (name) => readFile(new URL(`../panel/${name}`, import.meta.url), 'utf8');
-const [html, js, css] = await Promise.all(['index.html', 'panel.js', 'panel.css'].map(read));
+const [html, js, css, i18n] = await Promise.all(['index.html', 'panel.js', 'panel.css', 'i18n.js'].map(read));
 const all = (source, pattern) => [...source.matchAll(pattern)].map((match) => match[1]);
 const ids = all(html, /\sid="([^"]+)"/g);
 
@@ -62,9 +62,11 @@ test('插件与 package 版本一致', async () => {
 
 test('面板没有内联脚本、内联样式或外部资源', () => {
   assert.doesNotMatch(html, /<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)/i);
-  assert.deepEqual(all(html, /\s(?:src|href)="([^"#][^"]*)"/g).sort(), ['panel.css', 'panel.js']);
+  assert.deepEqual(all(html, /\s(?:src|href)="([^"#][^"]*)"/g).sort(), ['i18n.js', 'panel.css', 'panel.js']);
+  assert.ok(html.indexOf('src="i18n.js"') < html.indexOf('src="panel.js"'));
   assert.doesNotMatch(css, /@import|url\(/i);
-  assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|\beval\(|new Function/);
+  for (const source of [js, i18n]) assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|\beval\(|new Function/);
+  assert.doesNotMatch(i18n, /\bfetch\(|https?:\/\/|localStorage|sessionStorage/);
 });
 
 test('快捷命令模板固定为八条，仅使用既定控制动作', () => {

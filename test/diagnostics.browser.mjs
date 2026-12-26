@@ -15,7 +15,9 @@ const skip = PLAYWRIGHT_CORE && CHROME_BIN ? false : '需要 PLAYWRIGHT_CORE 和
 const ORIGIN = 'http://panel.test';
 const CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
   + "base-uri 'none'; form-action 'none'";
-const FILES = { '/index.html': 'text/html', '/panel.js': 'text/javascript', '/panel.css': 'text/css' };
+const FILES = {
+  '/index.html': 'text/html', '/i18n.js': 'text/javascript', '/panel.js': 'text/javascript', '/panel.css': 'text/css',
+};
 const TARGET = normalizeTarget({
   preset: 'apprise', url: 'https://notify.example.test/hidden-path?key=hidden-key',
   headers: JSON.stringify({ Authorization: 'Basic aGlkZGVu' }),

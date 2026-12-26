@@ -1,3 +1,4 @@
+import { format } from './i18n.mjs';
 import { REPLY_FIELDS } from './reply-fields.mjs';
 
 const MAX_TITLE = 120;
@@ -213,20 +214,22 @@ function replyLines(v, content) {
   return lines;
 }
 
-function builtIn(preset, v, content) {
+function builtIn(preset, v, content, language) {
+  const say = (key, ...args) => format(key, language, ...args);
+  const bar = say('｜');
   const workspace = content.showWorkspace && v.workspace;
   const agent = content.showAgent && v.agent;
   const code = content.showCode && v.code;
   const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
   const specific = !same(v.session, v.agent) && !same(v.session, v.workspace);
   const subject = (specific && v.session) || v.topic || (same(v.session, workspace) && workspace) || agent || workspace;
-  const status = `${v.icon} ${v.replyStatus || (v.event === 'completed' ? '本轮已结束' : v.status)}`;
+  const status = `${v.icon} ${v.replyStatus || (v.event === 'completed' ? say('本轮已结束') : v.status)}`;
   const details = replyLines(v, content);
   if (v.event === 'attention') details.push(v.detail);
-  const elapsed = content.showDuration && (v.duration !== null ? `观察 ${v.duration} 秒`
+  const elapsed = content.showDuration && (v.duration !== null ? say('观察 {0} 秒', v.duration)
     : v.event !== 'attention' && v.detail);
   const time = content.showTime
-    && (content.timeZone === 'local' ? `电脑本地时间 ${v.localTime}` : `北京时间 ${v.time}`);
+    && (content.timeZone === 'local' ? say('电脑本地时间 {0}', v.localTime) : say('北京时间 {0}', v.time));
   const project = !same(workspace, subject) && workspace;
   const provider = !same(agent, subject) && !same(agent, workspace) && agent;
   const footer = join([project, provider, elapsed]);
@@ -237,19 +240,19 @@ function builtIn(preset, v, content) {
       body = [join([...details, provider, elapsed, time])];
       break;
     case 'detail':
-      title = join([status, join([workspace, code])], '｜');
-      body = [...details, !same(workspace, subject) && subject && `会话：${subject}`,
-        provider && `Agent：${provider}`, elapsed, time];
+      title = join([status, join([workspace, code])], bar);
+      body = [...details, !same(workspace, subject) && subject && say('会话：{0}', subject),
+        provider && say('Agent：{0}', provider), elapsed, time];
       break;
     case 'session':
       title = join([join([subject, code && `#${code}`], ' '), status]);
       body = [...details, footer, time];
       break;
     default:
-      title = join([status, join([subject, code])], '｜');
+      title = join([status, join([subject, code])], bar);
       body = [...details, footer, time];
   }
-  return { title, body: join(body, '\n') || '请回到 Orca 查看本轮记录' };
+  return { title, body: join(body, '\n') || say('请回到 Orca 查看本轮记录') };
 }
 
 export function renderStyle(style, vars, content) {
@@ -257,13 +260,13 @@ export function renderStyle(style, vars, content) {
   return { title, body };
 }
 
-// 自定义 JSON 使用和标题、正文相同的已校验别名。
-export function renderMessage(style, vars, content) {
+// 自定义 JSON 使用和标题、正文相同的已校验别名。language 只影响内置样式的固定文字，不改自定义模板。
+export function renderMessage(style, vars, content, language) {
   const normalized = normalizeStyle(style);
   const values = readVars(vars, normalized.device);
   let title, body;
   if (content && normalized.preset !== 'custom') {
-    ({ title, body } = builtIn(normalized.preset, vars, content));
+    ({ title, body } = builtIn(normalized.preset, vars, content, language));
   } else {
     const source = normalized.preset === 'custom' ? normalized : STYLES[normalized.preset];
     const valueOf = (name) => values.get(name);

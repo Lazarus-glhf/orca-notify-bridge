@@ -658,6 +658,18 @@ fieldset:disabled { opacity: 1; }
 
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
+/* 英文较长：标签按文字分配宽度，标记允许换行，二级页头让标题让出空间 */
+:root[lang="en"] .tabs button { flex: 1 1 auto; }
+:root[lang="en"] :is(.pill, .badge, .tag, .check) { flex-shrink: 1; white-space: normal; }
+:root[lang="en"] .view-head { grid-template-columns: auto minmax(0, 1fr) auto; }
+:root[lang="en"] .view-head h2 { overflow-wrap: anywhere; }
+
+@media (max-width: 300px) {
+  :root[lang="en"] .tabs button { font-size: 11px; }
+  :root[lang="en"] .dirty { margin-left: 1px; width: 5px; height: 5px; }
+  :root[lang="en"] .view-head h2 { font-size: 13px; }
+}
+
 /* 高度很小时页头和保存栏随内容滚动，把空间留给内容 */
 @media (max-height: 420px) {
   :root { scroll-padding: 8px 0 12px; }
