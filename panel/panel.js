@@ -181,6 +181,8 @@
     confirm: "cancel-clear",
     "style-confirm": "style-cancel-copy",
     "prefs-preview": "prefs-cancel",
+    "resend-confirm": "resend-cancel",
+    "auto-retry-confirm": "auto-retry-cancel",
   };
   const CONTENT_FIELD_NAMES = {
     showWorkspace: "工作区", showAgent: "Agent", showCode: "会话短码", showDuration: "时长", showTime: "北京时间",
@@ -355,6 +357,7 @@
         enabled: false, available: false, running: false, installed: false, error: "", muteUntil: 0,
         known: false,
       } : { ...value.control, error: text(value.control.error), known: true },
+      delivery: parseDelivery(value.delivery),
     };
   }
 
@@ -991,6 +994,7 @@
     $("panel").setAttribute("aria-busy", String(busy));
     renderDrafts();
     if (snapshot) renderTest();
+    renderDelivery();
     renderReview();
   }
 
@@ -1620,7 +1624,9 @@
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.repeat
       || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const pending = Object.keys(CONFIRMS).find((id) => !$(id).hidden);
+    // 同一页可能有多处待确认，优先收起焦点所在的一处。
+    const confirms = Object.keys(CONFIRMS).filter((id) => !$(id).hidden);
+    const pending = confirms.find((id) => $(id).contains(document.activeElement)) ?? confirms[0];
     const help = helps.find((button) => (
       button.getAttribute("aria-expanded") === "true" && !button.closest("[hidden]")));
     if (!pending && !help && !opened[page]) return;
@@ -2313,6 +2319,164 @@
     relay("test-result");
   });
 
+  // ---- 失败后手动重发与自动重试 ----
+  // worker 只提供类型、原因代码和时间，通知内容与目标不进入面板。
+
+  let resendId = ""; // 正在确认的失败通知，被取代后须重新确认
+  let resendBusy = false; // 与测试一样不占用 busy，期间仍可更改设置来取消
+  let retryTarget = ""; // 正在确认的接收端
+  let resendTimer = 0;
+
+  // 旧 worker 没有此字段，返回 null 时不显示相关控件。
+  function parseDelivery(value) {
+    if (typeof value?.autoRetry !== "boolean" || typeof value.supported !== "boolean") return null;
+    const { failure } = value;
+    const valid = failure && text(failure.id) !== "" && Object.hasOwn(TYPE_NAMES, failure.kind)
+      && Number.isFinite(failure.expiresAt) && Math.abs(failure.expiresAt) <= 8.64e15;
+    return {
+      autoRetry: value.autoRetry,
+      supported: value.supported,
+      resending: value.resending === true,
+      failure: valid ? {
+        id: failure.id, kind: failure.kind, expiresAt: failure.expiresAt,
+        reason: Object.hasOwn(DIAG_REASONS, failure.reason) ? DIAG_REASONS[failure.reason] : "其他原因",
+      } : null,
+    };
+  }
+
+  const currentFailure = () => {
+    const failure = snapshot?.delivery?.failure;
+    return failure && failure.expiresAt > Date.now() ? failure : null;
+  };
+
+  function renderDelivery() {
+    const delivery = snapshot?.delivery ?? null;
+    const failure = currentFailure();
+    clearTimeout(resendTimer);
+    if (failure) {
+      resendTimer = setTimeout(renderDelivery, Math.min(failure.expiresAt - Date.now() + 50, 2_147_483_647));
+    }
+    const sending = resendBusy || Boolean(delivery?.resending);
+    if (!failure || failure.id !== resendId) {
+      resendId = "";
+      $("resend-confirm").hidden = true;
+    }
+    const focusLost = !failure && $("resend").contains(document.activeElement);
+    $("resend").hidden = !failure;
+    if (focusLost) $("tab-overview").focus({ preventScroll: true });
+    $("resend-info").textContent = failure
+      ? `${TYPE_NAMES[failure.kind]} · ${failure.reason} · ${localTime(failure.expiresAt)}前可重新发送` : "";
+    $("resend-open").disabled = busy || sending;
+    $("resend-accept").disabled = busy || sending;
+
+    $("auto-retry-section").hidden = !delivery;
+    if (!delivery) return;
+    const { configured, target } = snapshot;
+    const canEnable = configured && delivery.supported && target.id !== "" && !isDirty();
+    if (!canEnable || retryTarget !== target.id) {
+      retryTarget = "";
+      $("auto-retry-confirm").hidden = true;
+    }
+    $("auto-retry").checked = delivery.autoRetry;
+    $("auto-retry").disabled = busy || !(delivery.autoRetry || canEnable);
+    $("auto-retry-accept").disabled = busy;
+    $("auto-retry-hint").textContent = !configured ? "请先保存消息服务。"
+      : !delivery.supported ? "当前服务不支持幂等键，不能自动重试。"
+        : isDirty() && !delivery.autoRetry ? "服务有未保存的修改，请先保存或放弃。"
+          : "默认关闭。仅在超时、连接中断或 HTTP 408、502、503、504 时，约 5 秒后重试一次，两次使用同一个幂等键。更换服务后自动关闭。";
+  }
+
+  $("resend-open").addEventListener("click", () => {
+    const failure = currentFailure();
+    if (busy || resendBusy || !failure) return;
+    resendId = failure.id;
+    $("resend-confirm").hidden = false;
+    $("resend-cancel").focus();
+  });
+
+  $("resend-cancel").addEventListener("click", () => {
+    resendId = "";
+    $("resend-confirm").hidden = true;
+    $("resend-open").focus();
+  });
+
+  $("resend-accept").addEventListener("click", async () => {
+    if (busy || resendBusy || !resendId || $("resend-confirm").hidden) return;
+    const id = resendId;
+    resendId = "";
+    resendBusy = true;
+    $("tab-overview").focus({ preventScroll: true }); // 按钮会随提示一起隐藏
+    showStatus("message", "正在重新发送…");
+    renderDelivery();
+    let message = "服务已接收重新发送的通知。";
+    let tone = "ok";
+    try {
+      const result = await request("notify.delivery", { action: "resend", id, confirmed: true });
+      if (result?.snapshot) applySnapshot(result.snapshot);
+      if (result?.ok !== true) {
+        message = `重新发送未成功：${text(result?.error) || "请稍后再试"}。`;
+        tone = "error";
+      }
+    } catch {
+      message = "未能确认重新发送的结果，请先查看手机。";
+      tone = "error";
+    }
+    resendBusy = false;
+    renderDelivery();
+    showStatus("message", message, tone);
+  });
+
+  async function saveRetry(enabled) {
+    const { id } = snapshot.target;
+    await exclusive(async () => {
+      showStatus("auto-retry-result", "正在保存…");
+      const failed = "自动重试设置未能确认保存，请检查开关后重试。";
+      try {
+        const result = await request("notify.delivery", enabled
+          ? { action: "retry", enabled, confirmed: true, target: id } : { action: "retry", enabled });
+        if (result?.snapshot) applySnapshot(result.snapshot);
+        if (result?.ok !== true || snapshot.delivery?.autoRetry !== enabled) {
+          showStatus("auto-retry-result", text(result?.error) || failed, "error");
+          return;
+        }
+        showStatus("auto-retry-result", enabled ? "已开启自动重试。" : "已关闭自动重试。", "ok");
+      } catch {
+        showStatus("auto-retry-result", failed, "error");
+      }
+    });
+    relay("auto-retry-result");
+  }
+
+  // 开启前须确认接收端支持，确认之前开关保持关闭。
+  $("auto-retry").addEventListener("change", (event) => {
+    const enabled = event.target.checked;
+    renderDelivery();
+    if (busy || !snapshot?.delivery) return;
+    showStatus("auto-retry-result");
+    if (!enabled) {
+      saveRetry(false);
+      return;
+    }
+    retryTarget = snapshot.target.id;
+    $("auto-retry-confirm").hidden = false;
+    $("auto-retry-cancel").focus();
+  });
+
+  $("auto-retry-cancel").addEventListener("click", () => {
+    retryTarget = "";
+    $("auto-retry-confirm").hidden = true;
+    $("auto-retry").focus();
+  });
+
+  $("auto-retry-accept").addEventListener("click", () => {
+    // 目标在确认期间被更换时，renderDelivery 已收起确认框。
+    if (busy || !snapshot || !retryTarget || retryTarget !== snapshot.target.id) return;
+    retryTarget = "";
+    $("auto-retry-confirm").hidden = true;
+    $("auto-retry").focus();
+    saveRetry(true);
+  });
+
   // ---- Windows 本机快捷命令 ----
 
   async function controlAction(action, statusId, successText) {
@@ -2413,6 +2577,11 @@
   const DIAG_REASONS = {
     accepted: "服务已接收",
     "accepted-unconfirmed": "服务已接收，未能确认是否为 Bot 会话",
+    "accepted-unverified": "服务已接收，未能确认业务结果",
+    business: "业务失败，服务拒绝了消息",
+    "business-target": "业务失败，机器人地址无效",
+    "business-security": "业务失败，未通过机器人安全设置",
+    "business-rate": "业务失败，发送过于频繁",
     auth: "认证失败",
     "rate-limit": "服务限流（HTTP 429）",
     "http-client": "服务拒绝请求（HTTP 4xx）",

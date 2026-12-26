@@ -116,6 +116,19 @@
         </div>
       </div>
 
+      <section id="resend" class="card" aria-labelledby="resend-title" hidden>
+        <h2 id="resend-title">上次发送失败</h2>
+        <p id="resend-info" class="muted"></p>
+        <button id="resend-open" class="spaced" type="button" aria-describedby="resend-info">重新发送…</button>
+        <div id="resend-confirm" class="confirm" role="group" aria-labelledby="resend-confirm-text" hidden>
+          <p id="resend-confirm-text">服务可能已收到上一次请求，重新发送可能造成重复通知。会原样发送当时的内容，不检测活跃状态。确定发送？</p>
+          <div class="actions">
+            <button id="resend-accept" type="button">确认重新发送</button>
+            <button id="resend-cancel" type="button">取消</button>
+          </div>
+        </div>
+      </section>
+
       <details id="diag" class="card rows disclosure">
         <summary><span>最近记录与诊断</span><span class="muted">最多 20 条</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
         <div class="disclosure-body">
@@ -910,6 +923,19 @@
         <p id="test-note" class="notice" hidden></p>
         <button id="test-send" class="spaced" type="button" aria-describedby="test-hint test-note" disabled>发送测试通知</button>
         <p id="test-result" class="status" role="status"></p>
+      </section>
+
+      <section id="auto-retry-section" class="card" aria-labelledby="auto-retry-title" hidden>
+        <label class="row lead"><span id="auto-retry-title">暂时失败时自动重试一次</span><input id="auto-retry" class="switch" type="checkbox" role="switch" aria-describedby="auto-retry-hint auto-retry-result" disabled></label>
+        <p id="auto-retry-hint" class="muted"></p>
+        <div id="auto-retry-confirm" class="confirm" role="group" aria-labelledby="auto-retry-confirm-text" hidden>
+          <p id="auto-retry-confirm-text">仅当接收端会按 <code>Idempotency-Key</code> 请求头去重时才能开启，否则可能收到重复通知。确定接收端支持？</p>
+          <div class="actions">
+            <button id="auto-retry-accept" type="button">接收端支持，开启</button>
+            <button id="auto-retry-cancel" type="button">取消</button>
+          </div>
+        </div>
+        <p id="auto-retry-result" class="status" role="status"></p>
       </section>
     </div>
   </main>

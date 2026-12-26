@@ -1,7 +1,14 @@
+import { readReceipt, receiptProtocol } from './receipt.mjs';
 import { SERVICE_PRESETS, checkServiceUrl } from './services.mjs';
 import { normalizeTag } from './template.mjs';
 
 export const TIMEOUT_MS = 35_000;
+
+/** 可确认为暂时性的连接错误。重定向、证书等其他错误不在其中，不会被自动重试。 */
+const TRANSIENT_ERRORS = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH', 'EAI_AGAIN',
+  'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_SOCKET',
+]);
 
 const PRESETS = ['apprise', 'feishu', 'custom', ...SERVICE_PRESETS];
 const MAX_URL_BYTES = 4096;
@@ -98,11 +105,14 @@ export function normalizeTarget(input, previous = null) {
  * 将已渲染的 card 序列化为 JSON 并发送一次，不重试，从不 reject。
  * target 为 normalizeTarget 的返回值。返回 {ok, message}；2xx 表示服务已接收。
  * message 只含固定文字与 HTTP 状态码，不含底层错误、响应内容、地址或凭据。
+ * 已知协议的 2xx 另按 receipt.mjs 解读，结果可带固定的 code；可确认的暂时连接错误带 transient。
+ * 提供 idempotencyKey 时写入 Idempotency-Key 请求头，覆盖用户填写的同名头。
  */
 export async function sendCard(card, target, {
   fetch = globalThis.fetch,
   signal,
   timeoutMs = TIMEOUT_MS,
+  idempotencyKey = '',
 } = {}) {
   if (signal?.aborted) return { ok: false, message: '已取消' };
 
@@ -121,12 +131,18 @@ export async function sendCard(card, target, {
       headers: {
         accept: 'application/json',
         ...target.headers,
+        ...(idempotencyKey && { 'idempotency-key': idempotencyKey }),
         'content-type': 'application/json',
       },
       body: JSON.stringify(card),
       redirect: 'error',
       signal: controller.signal,
     });
+    const protocol = response.ok ? receiptProtocol(target.url) : null;
+    if (protocol) {
+      const receipt = await readReceipt(response, protocol, { signal: controller.signal });
+      return signal?.aborted ? { ok: false, message: '已取消' } : receipt;
+    }
     // 不需要响应内容，尽快释放连接。
     response.body?.cancel().catch(() => {});
 
@@ -135,10 +151,11 @@ export async function sendCard(card, target, {
       return { ok: false, message: `认证失败（HTTP ${response.status}）` };
     }
     return { ok: false, message: `服务返回 HTTP ${response.status}` };
-  } catch {
+  } catch (error) {
     if (timedOut) return { ok: false, message: '请求超时' };
     if (signal?.aborted) return { ok: false, message: '已取消' };
-    return { ok: false, message: '网络请求失败' };
+    const transient = TRANSIENT_ERRORS.has(error?.cause?.code);
+    return { ok: false, message: '网络请求失败', ...(transient && { transient }) };
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener('abort', cancel);
