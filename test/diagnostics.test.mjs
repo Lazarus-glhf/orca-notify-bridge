@@ -62,7 +62,8 @@ async function setup({ config = CONFIG, policy = ALWAYS, control, saved = {}, fe
     set: async (key, value) => { map.set(key, structuredClone(value)); },
     delete: async (key) => { map.delete(key); },
   });
-  const stored = new Map(Object.entries({ config, policy, quickControl: control, ...saved })
+  // orcaLanguage 模拟 Orca 为中文界面。
+  const stored = new Map(Object.entries({ config, policy, quickControl: control, orcaLanguage: 'zh-CN', ...saved })
     .filter(([, value]) => value !== undefined));
   const handlers = new Map();
   const posts = [];

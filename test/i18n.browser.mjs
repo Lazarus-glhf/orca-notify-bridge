@@ -50,6 +50,8 @@ async function openPanel({
   legacy = false, // 模拟快照中没有 language 的旧 worker
   idle = { orca: 'ok', system: 'ok' }, // 固定检测结果，不受运行测试的电脑影响
   hooks = {},
+  orcaLocale = 'zh-CN', // Orca 的界面语言，null 模拟不提供 locale 的 Orca
+  systemLocale = 'en-US', // 操作系统语言，即 navigator.language，面板不应使用
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -96,7 +98,9 @@ async function openPanel({
 
   const problems = [];
   const calls = [];
-  const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
+  const context = await browser.newContext({
+    viewport: { width, height }, reducedMotion: 'reduce', locale: systemLocale,
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(5000);
   page.on('pageerror', (error) => problems.push(error.message));
@@ -116,7 +120,8 @@ async function openPanel({
   });
 
   const adapt = (value) => {
-    const snapshot = ({ language, ...next }) => ({ ...next, platform, ...(!legacy && { language }) });
+    const snapshot = ({ language, languageMode, ...next }) => (
+      { ...next, platform, ...(!legacy && { language, languageMode }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
   };
@@ -132,23 +137,57 @@ async function openPanel({
         get() { throw new DOMException('denied', 'SecurityError'); },
       });
     }
+    // 与 Orca 的 frame shell 一致：hello 带来 locale 并触发 theme，早于任何请求的答复；
+    // 在此之前 orca.locale 返回操作系统语言。
+    const themes = [];
+    let hello = false;
+    window.testTheme = () => { for (const handler of themes) handler({ colorScheme: 'light' }); };
+    window.testHello = () => {
+      if (hello) return;
+      hello = true;
+      window.testTheme();
+    };
     window.orca = {
+      get locale() {
+        const locale = new URLSearchParams(window.location.search).get('locale');
+        if (locale === null) return undefined;
+        return hello ? locale : navigator.language;
+      },
+      on(name, handler) {
+        if (name === 'theme') themes.push(handler);
+        return { dispose() {} };
+      },
       plugin: {
-        request: (method, params) => window.testRequest(method, params),
+        async request(method, params) {
+          try {
+            return await window.testRequest(method, params);
+          } finally {
+            window.testHello();
+          }
+        },
         on: (name, handler) => { if (name === 'notify.changed') window.testPush = handler; },
       },
     };
+    // 记下面板首次显示时的语言。
+    new MutationObserver(() => {
+      const panel = document.getElementById('panel');
+      if (panel && !panel.hasAttribute('data-waiting')) window.testFirstLang ??= document.documentElement.lang;
+    }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-waiting'] });
   });
   post = (value) => {
     page.evaluate((next) => window.testPush?.(next), adapt(structuredClone(value))).catch(() => {});
   };
-  await page.goto(`${ORIGIN}/index.html`);
+  /** 以指定的 Orca 界面语言打开面板，再次调用相当于切换 Orca 语言后重新打开。 */
+  const visit = (locale) => (
+    page.goto(`${ORIGIN}/index.html${locale === null ? '' : `?locale=${encodeURIComponent(locale)}`}`));
+  await visit(orcaLocale);
 
   const $ = (selector) => page.locator(selector);
   const text = async (selector) => (await $(selector).textContent()).trim();
   let clock = Date.now();
   const p = {
-    page, hooks, problems, stored, sent, calls, support, $, text,
+    page, hooks, problems, stored, sent, calls, support, $, text, visit,
+    firstLang: () => page.evaluate(() => window.testFirstLang),
     handle: (method, params) => handlers.get(method)(params),
     finish() {
       for (const [state, outcome] of [['working'], ['done', 'success']]) {
@@ -233,11 +272,118 @@ function panelTest(name, options, run) {
   });
 }
 
+/** 面板、快照、示例和真正发出的通知都用同一种语言。 */
+async function expectLanguage(p, language, mode) {
+  await p.ready();
+  assert.equal(await p.firstLang(), language); // 首次显示即正确，没有先闪过另一种语言
+  assert.equal(await p.lang(), language);
+  assert.equal(await p.$('#language').inputValue(), mode);
+  assert.match(await p.text('#tab-rules'), language === 'en' ? /^Rules/ : /^规则/);
+  await p.expectText('#overview-sample-title', language === 'en' ? /Needs attention/ : /需要处理/);
+  const snapshot = await p.handle('notify.snapshot');
+  assert.deepEqual([snapshot.language, snapshot.languageMode], [language, mode]);
+  const count = p.sent.length;
+  p.finish();
+  await eventually(async () => assert.equal(p.sent.length, count + 1));
+  assert.match(p.sent.at(-1).title, language === 'en' ? /Turn ended/ : /本轮已结束/);
+}
+
+for (const [orcaLocale, systemLocale, language] of [
+  ['zh', 'en-US', 'zh-CN'], ['zh-CN', 'en-US', 'zh-CN'], ['zh-Hant', 'en-US', 'zh-CN'], ['zh-HK', 'ja-JP', 'zh-CN'],
+  ['en', 'zh-CN', 'en'], ['ja', 'zh-CN', 'en'], [null, 'zh-CN', 'en'],
+]) {
+  panelTest(`Orca 界面语言为 ${orcaLocale ?? '未知'}、系统语言为 ${systemLocale} 时使用 ${language}`, {
+    orcaLocale, systemLocale,
+  }, async (p) => {
+    await expectLanguage(p, language, 'auto');
+    assert.equal(p.stored.has('language'), false);
+    assert.equal(p.stored.get('orcaLanguage'), orcaLocale === null ? undefined : language);
+  });
+}
+
+panelTest('切换 Orca 语言后重新打开即跟随，手动选择优先，可切回跟随，重启后保持', {}, async (p) => {
+  await expectLanguage(p, 'zh-CN', 'auto');
+  await p.visit('de');
+  await expectLanguage(p, 'en', 'auto');
+  await p.restart();
+  await expectLanguage(p, 'en', 'auto');
+  assert.equal(p.stored.has('language'), false);
+
+  await p.use('zh-CN');
+  assert.equal(p.stored.get('language'), 'zh-CN');
+  await p.restart();
+  await expectLanguage(p, 'zh-CN', 'zh-CN');
+  await p.visit('en');
+  await expectLanguage(p, 'zh-CN', 'zh-CN');
+
+  await p.$('#language').selectOption('auto');
+  await p.expectText('#language-result', 'Language saved.');
+  assert.equal(await p.lang(), 'en');
+  assert.equal(await p.$('#language').inputValue(), 'auto');
+  await p.restart();
+  await expectLanguage(p, 'en', 'auto');
+  await p.visit('zh-TW');
+  await expectLanguage(p, 'zh-CN', 'auto');
+});
+
+panelTest('页面未重载时，收到新的 Orca 语言也会更新并保留草稿', {}, async (p) => {
+  await p.ready();
+  await p.open('service');
+  await p.$('#tag').fill('手机');
+  await p.page.evaluate(() => {
+    window.history.replaceState(null, '', '?locale=fr');
+    window.testTheme();
+  });
+  await p.expectText('#target-title', 'Message service');
+  assert.equal(await p.$('#tag').inputValue(), '手机');
+  assert.equal(p.stored.get('orcaLanguage'), 'en');
+  assert.equal(p.stored.has('language'), false);
+});
+
+let releaseSnapshot;
+panelTest('读取设置较慢时，hello 到达前先用英文，到达后立即用 Orca 的语言', {
+  systemLocale: 'zh-CN',
+  hooks: { 'notify.snapshot': () => new Promise((resolve) => { releaseSnapshot = () => resolve(); }) },
+}, async (p) => {
+  await p.expectText('#summary', 'Reading settings…');
+  assert.equal(await p.$('#summary').isVisible(), true);
+  assert.equal(await p.firstLang(), 'en');
+  await p.page.evaluate(() => window.testHello());
+  await p.expectText('#summary', '正在读取设置…');
+  assert.equal(await p.lang(), 'zh-CN');
+  delete p.hooks['notify.snapshot'];
+  releaseSnapshot();
+  await p.ready();
+  assert.equal(await p.lang(), 'zh-CN');
+});
+
+for (const [orcaLocale, language, summary, message] of [
+  ['zh-Hant', 'zh-CN', '设置不可用', /^无法读取设置/], ['ko', 'en', 'Settings unavailable', /^Could not read the settings/],
+]) {
+  panelTest(`读取设置失败时按 Orca 语言 ${orcaLocale} 说明，重试后恢复`, {
+    orcaLocale, hooks: { 'notify.snapshot': () => { throw new Error('secret-detail'); } },
+  }, async (p) => {
+    await p.expectText('#message', message);
+    assert.equal(await p.text('#summary'), summary);
+    assert.equal(await p.firstLang(), language);
+    delete p.hooks['notify.snapshot'];
+    await p.$('#retry').click();
+    await expectLanguage(p, language, 'auto');
+  });
+}
+
+panelTest('报告 Orca 语言失败时仍可使用，按 Worker 已知的语言显示', {
+  saved: { orcaLanguage: 'zh-CN' }, orcaLocale: 'en',
+  hooks: { 'notify.locale': () => { throw new Error('secret-detail'); } },
+}, async (p) => {
+  await expectLanguage(p, 'zh-CN', 'auto');
+});
+
 panelTest('默认中文，选择 English 后即时生效并保留焦点，重启后仍为英文，切回后与原来一致', {}, async (p) => {
   await p.ready();
   for (const id of ['#overview-sample-title', '#style-sample-title']) await p.expectText(id, HAN);
   assert.equal(await p.lang(), 'zh-CN');
-  assert.equal(await p.$('#language').inputValue(), 'zh-CN');
+  assert.equal(await p.$('#language').inputValue(), 'auto');
   const before = await p.content();
 
   await p.$('#language').focus();
@@ -450,11 +596,11 @@ panelTest('保存失败时说明原因并回到原语言，可以重试', {}, as
   p.hooks['notify.language'] = () => ({ ok: false, error: '请稍后重试' });
   await p.$('#language').selectOption('en');
   await p.expectText('#language-result', '请稍后重试');
-  assert.equal(await p.$('#language').inputValue(), 'zh-CN');
+  assert.equal(await p.$('#language').inputValue(), 'auto');
   p.hooks['notify.language'] = () => { throw new Error('secret-detail'); };
   await p.$('#language').selectOption('en');
   await p.expectText('#language-result', '语言未能确认保存，请重试。');
-  assert.equal(await p.$('#language').inputValue(), 'zh-CN');
+  assert.equal(await p.$('#language').inputValue(), 'auto');
   assert.equal(await p.lang(), 'zh-CN');
   assert.doesNotMatch(await p.text('#panel'), /secret-detail/);
   delete p.hooks['notify.language'];
@@ -466,7 +612,8 @@ panelTest('旧 worker 没有语言设置时保持中文，选择不可用，其�
   assert.equal(await p.$('#language').isDisabled(), true);
   assert.equal(await p.$('#language').inputValue(), 'zh-CN');
   assert.equal(await p.text('#summary'), '已开启 · Apprise');
-  assert.equal(p.calls.includes('notify.language'), false);
+  assert.equal(await p.$('#language option[value="auto"]').isDisabled(), true);
+  assert.equal(p.calls.includes('notify.language') || p.calls.includes('notify.locale'), false);
 });
 
 panelTest('英文的不活跃检测说明覆盖全部原因，只推荐可用的替代策略', {

@@ -201,6 +201,8 @@
   const LABEL = /^[\p{L}\p{N} _-]+$/u;
   const SAMPLE_DELAY = 250;
   const MESSAGE_TIME = 3000;
+  const WAITING_TIME = 1000; // 等待确定语言的最长时间
+  const LANGUAGE_MODES = ["auto", ...i18n.languages];
   const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
   // 二级页面与所属标签。一级页面为 home-<标签>，入口为 open-<页面>。
   const VIEWS = { policy: "rules", filters: "rules", bot: "rules", commands: "rules", content: "message", style: "message" };
@@ -249,6 +251,8 @@
   let busy = false;
   let testing = false; // 测试通知发送中。不占用 busy，期间仍可更换或清除目标来取消
   let subscribed = false;
+  let localeKnown = false; // Orca 的 hello 已到达，此后 orca.locale 才可信
+  let reportedLocale = ""; // worker 已收到的 Orca 界面语言
   let stale = false; // 编辑草稿期间，已保存的目标被别处更改
   let styleStale = false; // 编辑草稿期间，已保存的样式被别处更改
   let policyStale = false; // 编辑草稿期间，已保存的策略被别处更改
@@ -269,7 +273,31 @@
   async function request(method, params) {
     const plugin = bridge();
     if (typeof plugin?.request !== "function") throw new Error("bridge unavailable");
-    return plugin.request(method, params);
+    try {
+      const result = await plugin.request(method, params);
+      localeKnown = true; // Orca 先发 hello，再按顺序答复请求
+      return result;
+    } catch (error) {
+      // 被限流时 hello 也可能没有发出。
+      if (error?.code !== "rate_limited") localeKnown = true;
+      throw error;
+    }
+  }
+
+  // Orca 的界面语言，尚不知道时为空。hello 到达前 orca.locale 会退回操作系统语言，不能使用。
+  function orcaLocale() {
+    const locale = localeKnown ? window.orca?.locale : "";
+    return typeof locale === "string" ? locale : "";
+  }
+
+  // worker 读不到 Orca 的界面语言，由面板报告。返回新的快照，没有可报告的语言或未被接受时为 null。
+  async function reportLocale() {
+    const locale = orcaLocale();
+    if (!locale) return null;
+    const result = await request("notify.locale", { locale });
+    if (result?.ok !== true) return null;
+    reportedLocale = locale;
+    return result.snapshot;
   }
 
   // textarea 会把换行统一为 LF，比较草稿前需保持一致。
@@ -348,6 +376,8 @@
       idle: parseIdle(value),
       // 旧 worker 没有此字段时为 null，固定用中文且不能切换。
       language: i18n.languages.includes(value.language) ? value.language : null,
+      // 同上，为 null 时不能选择跟随 Orca。
+      languageMode: LANGUAGE_MODES.includes(value.languageMode) ? value.languageMode : null,
       policy: {
         mode: value.policy.mode,
         orcaMinutes: value.policy.orcaMinutes,
@@ -1512,7 +1542,8 @@
   function render() {
     if (snapshot) {
       for (const input of switches) input.checked = snapshot.config[input.dataset.key];
-      $("language").value = i18n.language();
+      $("language").querySelector('[value="auto"]').disabled = snapshot.languageMode === null;
+      $("language").value = snapshot.languageMode ?? i18n.language();
       renderPlatformNotes();
       $("retry").hidden = true;
       renderOverview();
@@ -1605,18 +1636,53 @@
     }
   }
 
+  // 没有快照时不知道用户的选择，先用 Orca 的界面语言，仍不知道则用英文。
+  function showWithoutSnapshot(summary) {
+    i18n.set(i18n.fromLocale(orcaLocale()));
+    render();
+    $("summary").textContent = t(summary);
+  }
+
+  const reveal = () => $("panel").removeAttribute("data-waiting");
+
+  // Orca 目前只在页面载入时发送一次界面语言，随后触发 theme。切换语言后，重新打开面板即会更新。
+  function watchLocale() {
+    try {
+      window.orca?.on?.("theme", () => {
+        localeKnown = true;
+        if (!snapshot) {
+          if (busy && !$("panel").hasAttribute("data-waiting")) showWithoutSnapshot("正在读取设置…");
+        } else if (!busy && snapshot.languageMode !== null && orcaLocale() !== reportedLocale) {
+          reportLocale().then((value) => { if (value) applySnapshot(value); }).catch(() => {});
+        }
+      });
+    } catch {
+      // 收不到时，读取设置后仍会报告。
+    }
+  }
+
   function load() {
     return exclusive(async () => {
       showStatus("message");
       $("summary").textContent = t("正在读取设置…");
       subscribe();
+      const timer = setTimeout(() => {
+        if (!snapshot) showWithoutSnapshot("正在读取设置…");
+        reveal();
+      }, WAITING_TIME);
       try {
-        applySnapshot(await request("notify.snapshot", {}));
+        const value = await request("notify.snapshot", {});
+        // 先报告再显示，首屏即为正确的语言。报告失败时按 worker 已知的语言显示。
+        const current = value?.languageMode === undefined ? null : await reportLocale().catch(() => null);
+        applySnapshot(current ?? value);
       } catch {
         if (snapshot) return;
-        $("summary").textContent = t("设置不可用");
+        showWithoutSnapshot("设置不可用");
         showStatus("message", "无法读取设置，请确认插件已启用且为最新版本。", "error");
         $("retry").hidden = false;
+      } finally {
+        clearTimeout(timer);
+        reveal();
       }
     });
   }
@@ -1774,7 +1840,7 @@
           return;
         }
         applySnapshot(result.snapshot);
-        const saved = snapshot.language === next;
+        const saved = (snapshot.languageMode ?? snapshot.language) === next;
         showStatus("language-result", saved ? "语言已保存。" : failed, saved ? "ok" : "error");
       } catch {
         showStatus("language-result", failed, "error");
@@ -3042,5 +3108,6 @@
   });
   for (const node of [$("top"), ...savebars]) chrome.observe(node);
 
+  watchLocale();
   load();
 })();

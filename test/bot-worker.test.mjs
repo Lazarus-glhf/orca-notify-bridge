@@ -366,7 +366,9 @@ test('三个或五个 Worker 结束加核心 Bot 汇总，只读取并推送汇�
       : [home([agent('core')]), below(workers)];
     const { calls, lookup } = setup(() => output(rows));
 
-    const stored = new Map(Object.entries({ config, policy, content, muteBotWorkers: true }));
+    const stored = new Map(Object.entries({
+      config, policy, content, muteBotWorkers: true, orcaLanguage: 'zh-CN', // 模拟 Orca 为中文界面
+    }));
     const handlers = new Map();
     const posts = [];
     const requests = [];

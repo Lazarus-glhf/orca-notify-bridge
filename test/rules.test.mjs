@@ -161,7 +161,8 @@ async function setup({
   let time = start;
   let lastId = 0;
   const pending = new Map();
-  const stored = new Map(Object.entries({ config: CONFIG, policy, rules, ...saved })
+  // orcaLanguage 模拟 Orca 为中文界面。
+  const stored = new Map(Object.entries({ config: CONFIG, policy, rules, orcaLanguage: 'zh-CN', ...saved })
     .filter(([, value]) => value !== undefined));
   const handlers = new Map();
   const calls = [];

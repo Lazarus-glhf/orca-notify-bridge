@@ -66,7 +66,8 @@ async function openPanel({ policy = ALWAYS, width = 360, clipboard = '', hooks =
     events: { on: register },
     commands: { register },
     panels: { handle: register, post: (name, value) => post(value) },
-    storage: area(new Map(Object.entries({ config: CONFIG, policy }))),
+    // orcaLanguage 模拟 Orca 为中文界面。
+    storage: area(new Map(Object.entries({ config: CONFIG, policy, orcaLanguage: 'zh-CN' }))),
     secrets: area(new Map([['target', JSON.stringify(TARGET)]])),
     host: { call: async () => undefined },
   }, {

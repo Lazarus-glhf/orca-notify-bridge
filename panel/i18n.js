@@ -9,7 +9,8 @@
 (() => {
   "use strict";
 
-  const DEFAULT = "zh-CN";
+  const DEFAULT = "zh-CN"; // 原文语言
+  const FALLBACK = "en"; // 不知道 Orca 的界面语言，或没有对应译文时使用
 
   const EN = {
     // ---- 通用 ----
@@ -34,6 +35,7 @@
 
     // ---- 语言 ----
     "语言 / Language": "Language / 语言",
+    "跟随 Orca": "Follow Orca",
     "简体中文": "简体中文",
     "语言已保存。": "Language saved.",
     "语言未保存，请重试。": "The language was not saved. Try again.",
@@ -966,6 +968,9 @@
     t, msg, set,
     languages: [DEFAULT, ...Object.keys(DICTIONARIES)],
     language: () => language,
+    /** Orca 界面语言（BCP 47）对应的插件语言，规则与 src/i18n.mjs 一致。 */
+    fromLocale: (value) => (
+      typeof value === "string" && /^zh(?:[-_]|$)/i.test(value.trim()) ? DEFAULT : FALLBACK),
     /** 日期格式用的区域。中文界面沿用浏览器设置。 */
     locale: () => (language === DEFAULT ? undefined : language),
     /** 连接两句话时的间隔，中文不留空格。 */

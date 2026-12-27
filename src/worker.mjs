@@ -11,7 +11,10 @@ import { idleSupport as defaultIdleSupport } from './desktop-idle.mjs';
 import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
-import { DEFAULT_LANGUAGE, EXAMPLES_EN, LANGUAGES, localize, restoreLanguage } from './i18n.mjs';
+import {
+  AUTO_LANGUAGE, DEFAULT_LANGUAGE, EXAMPLES_EN, FALLBACK_LANGUAGE, LANGUAGES, LANGUAGE_MODES, languageOf,
+  localize, restoreLanguage,
+} from './i18n.mjs';
 import {
   DEFAULT_POLICY, GRACE_MS, activeSince, describePolicy, idleLimit, isIdle, parseSample,
   requirePolicy, restorePolicy,
@@ -33,7 +36,10 @@ const STYLE_KEY = 'style';
 const POLICY_KEY = 'policy';
 const CONTENT_KEY = 'content';
 const RULES_KEY = 'rules';
-const LANGUAGE_KEY = 'language';
+const LANGUAGE_KEY = 'language'; // 只保存用户的选择
+/** 面板最近一次报告的 Orca 语言，与用户的选择分开保存，供重启后和没有面板时使用。 */
+const ORCA_LANGUAGE_KEY = 'orcaLanguage';
+const MAX_LOCALE = 64; // 与 Orca 的 frame shell 截取的长度一致
 const BOT_WORKERS_KEY = 'muteBotWorkers';
 const BOT_REPLIES_KEY = 'muteBotReplies';
 const BOT_ATTENTION_KEY = 'muteBotAttention';
@@ -136,7 +142,11 @@ export function createWorker(orca, {
   let salt;
   let editing = 0;
   let last = '暂无记录'; // 内部状态和错误始终用中文原文，只在发出时翻译
-  let language = DEFAULT_LANGUAGE;
+  let languageMode = AUTO_LANGUAGE;
+  // Orca 没有向 worker 提供界面语言，只能由面板报告，未知时为空。
+  let orcaLanguage = '';
+  let savedOrcaLanguage = '';
+  let language = FALLBACK_LANGUAGE; // 实际使用的语言，只由 resolveLanguage 更新
   let savingLanguage = false;
   let tracker = null; // 仅启用时存在
   let starting = false; // 正在处理的事件是否为 working
@@ -212,7 +222,8 @@ export function createWorker(orca, {
   function snapshot() {
     const state = control.snapshot();
     return {
-      config: { ...config }, configured: Boolean(target), last: say(last), platform: process.platform, language,
+      config: { ...config }, configured: Boolean(target), last: say(last), platform: process.platform,
+      language, languageMode, // 前者始终是实际语言，后者为 auto 或手动选择的语言
       idle: idleSupport(), // 两种不活跃策略在当前环境能否检测，只含固定代码
       target: { preset: target?.preset ?? 'apprise', template: target?.template ?? '',
         host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
@@ -936,11 +947,41 @@ export function createWorker(orca, {
     return saveBotMute(key, params.mute, 'Bot 通知', params.firstTip);
   }
 
+  function resolveLanguage() {
+    language = languageMode === AUTO_LANGUAGE ? orcaLanguage || FALLBACK_LANGUAGE : languageMode;
+  }
+
+  /**
+   * 面板报告 Orca 的界面语言。手动选择时也记下，切回跟随后立即可用，但绝不写入用户的选择。
+   * 保存失败只影响重启之后，面板下次打开时会再报告。
+   */
+  async function saveLocale(params) {
+    if (stopped()) return { ok: false, error: '插件已停止' };
+    const locale = params?.locale;
+    if (typeof locale !== 'string' || !locale.trim() || locale.length > MAX_LOCALE) {
+      return { ok: false, error: '语言设置无效' };
+    }
+    const previous = language;
+    const next = languageOf(locale);
+    orcaLanguage = next;
+    resolveLanguage();
+    if (language !== previous) publish();
+    if (next !== savedOrcaLanguage) {
+      try {
+        await orca.storage.set(ORCA_LANGUAGE_KEY, next);
+        savedOrcaLanguage = next;
+      } catch {
+        // 当前已按新语言显示。
+      }
+    }
+    return { ok: true, snapshot: snapshot() };
+  }
+
   /** 独立保存显示语言。只改变文字，因此不取消待发通知，也不影响事件跟踪。 */
   async function saveLanguage(params) {
     if (stopped() || savingLanguage) return { ok: false, error: '请稍后重试' };
     const next = params?.language;
-    if (!LANGUAGES.includes(next)) return { ok: false, error: '语言设置无效' };
+    if (!LANGUAGE_MODES.includes(next)) return { ok: false, error: '语言设置无效' };
     savingLanguage = true;
     try {
       await orca.storage.set(LANGUAGE_KEY, next);
@@ -950,7 +991,8 @@ export function createWorker(orca, {
       savingLanguage = false;
     }
     if (stopped()) return { ok: false, error: '插件已停止' };
-    language = next;
+    languageMode = next;
+    resolveLanguage();
     publish();
     return { ok: true, snapshot: snapshot() };
   }
@@ -975,10 +1017,17 @@ export function createWorker(orca, {
     if (await settings.recover()) last = '上次偏好导入未完成，已恢复原设置';
     if (!await delivery.load()) last = '自动重试设置读取失败，已关闭自动重试';
     try {
-      language = restoreLanguage(await orca.storage.get(LANGUAGE_KEY));
+      languageMode = restoreLanguage(await orca.storage.get(LANGUAGE_KEY));
     } catch {
-      // 语言只影响显示，读取失败时用默认的中文。
+      // 语言只影响显示，读取失败时跟随 Orca。
     }
+    try {
+      const saved = await orca.storage.get(ORCA_LANGUAGE_KEY);
+      if (LANGUAGES.includes(saved)) orcaLanguage = savedOrcaLanguage = saved;
+    } catch {
+      // 面板打开后会重新报告，在此之前用英文。
+    }
+    resolveLanguage();
     try {
       const saved = await settings.get(STYLE_KEY);
       if (saved != null) style = normalizeStyle(saved);
@@ -1074,6 +1123,7 @@ export function createWorker(orca, {
       handlePanel('notify.workers', saveBotWorkers);
       handlePanel('notify.bot', saveBot);
       handlePanel('notify.language', saveLanguage);
+      handlePanel('notify.locale', saveLocale);
       handlePanel('notify.preferences', async (params) => {
         const result = await preferences(params);
         if (params?.action === 'apply') return { ...result, snapshot: snapshot() };

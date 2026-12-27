@@ -32,6 +32,8 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 [hidden] { display: none !important; }
+/* 确定语言前不显示，避免先闪过另一种语言，最长 1 秒，由脚本去掉 */
+#panel[data-waiting] { visibility: hidden; }
 
 body {
   margin: 0;

@@ -81,7 +81,8 @@ function fakeOrca({ config, policy, content, target, style }) {
     handlers.set(name, handler);
     return { dispose: () => handlers.delete(name) };
   };
-  const stored = Object.entries({ config, policy, content, style }).filter(([, value]) => value);
+  // orcaLanguage 模拟 Orca 为中文界面。
+  const stored = Object.entries({ config, policy, content, style, orcaLanguage: 'zh-CN' }).filter(([, value]) => value);
   return {
     handlers,
     post: () => {},

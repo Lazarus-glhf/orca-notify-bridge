@@ -56,6 +56,7 @@ async function openPanel({ target = TARGET, width = 360, old = false } = {}) {
   };
   const stored = new Map(Object.entries({
     config: CONFIG, policy: { mode: 'always', orcaMinutes: 3, systemMinutes: 3, waitForIdle: true },
+    orcaLanguage: 'zh-CN', // 模拟 Orca 为中文界面
   }));
   const service = { requests: [], respond: async () => new Response('机密响应', { status: 500 }) };
   let post = () => {};

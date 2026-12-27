@@ -70,7 +70,8 @@ async function openPanel({ width = 360, clipboard = '', hooks = {} }) {
     handlers.set(name, handler);
     return { dispose: () => handlers.delete(name) };
   };
-  const storage = area(new Map(Object.entries(SAVED)));
+  // orcaLanguage 模拟 Orca 为中文界面。
+  const storage = area(new Map(Object.entries({ ...SAVED, orcaLanguage: 'zh-CN' })));
   let post = () => {};
   const create = () => createWorker({
     events: { on: register },

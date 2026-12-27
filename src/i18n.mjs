@@ -6,11 +6,21 @@
 //   可变部分写作 {0}、{1}，匹配到的内容会再次查词典，因此不能用于含用户输入的文字。
 // - 需要插入用户输入或字段值的文字加到 LABELS，用 format 填充，参数原样保留。
 
+/** 固定文字的原文语言，不是用户的默认语言。 */
 export const DEFAULT_LANGUAGE = 'zh-CN';
+/** 不知道 Orca 的界面语言，或没有对应译文时使用。 */
+export const FALLBACK_LANGUAGE = 'en';
 export const LANGUAGES = Object.freeze([DEFAULT_LANGUAGE, 'en']);
+/** 语言设置：跟随 Orca，或手动选择的一种语言。 */
+export const AUTO_LANGUAGE = 'auto';
+export const LANGUAGE_MODES = Object.freeze([AUTO_LANGUAGE, ...LANGUAGES]);
 
-/** 从未保存或值无效时使用中文。 */
-export const restoreLanguage = (value) => (LANGUAGES.includes(value) ? value : DEFAULT_LANGUAGE);
+/** 从未保存或值无效时跟随 Orca。 */
+export const restoreLanguage = (value) => (LANGUAGE_MODES.includes(value) ? value : AUTO_LANGUAGE);
+
+/** Orca 界面语言（BCP 47）对应的插件语言。简体和繁体中文都用简体文案，规则与 panel/i18n.js 一致。 */
+export const languageOf = (locale) => (
+  typeof locale === 'string' && /^zh(?:[-_]|$)/i.test(locale.trim()) ? DEFAULT_LANGUAGE : FALLBACK_LANGUAGE);
 
 export const MESSAGES = Object.freeze({
   // 通知类型

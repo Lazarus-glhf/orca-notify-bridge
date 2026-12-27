@@ -247,6 +247,7 @@ async function withPanel(browser, name, { saved = {}, target = TARGET, theme, he
         static now() { return now; }
       };
       window.orca = {
+        locale: 'zh-CN', // 模拟 Orca 使用简体中文界面，面板据此跟随
         plugin: { request: (method, params) => window.galleryRequest(method, params), on() {} },
       };
     }, NOW);

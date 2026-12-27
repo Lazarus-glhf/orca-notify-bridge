@@ -125,6 +125,7 @@ async function start({
   const stored = new Map(Object.entries({
     config, content, style, labelSalt: '0'.repeat(32), // 固定短码，便于整卡比较
     policy: { mode: 'always', orcaMinutes: 3, systemMinutes: 3 },
+    orcaLanguage: 'zh-CN', // 模拟 Orca 为中文界面
   }));
   const orca = {
     events: { on: register },

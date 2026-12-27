@@ -61,7 +61,8 @@ function edit(change) {
 }
 
 async function setup(saved = SAVED, { target = TARGET } = {}) {
-  const stored = new Map(Object.entries(structuredClone(saved)));
+  // orcaLanguage 模拟 Orca 为中文界面。
+  const stored = new Map(Object.entries({ orcaLanguage: 'zh-CN', ...structuredClone(saved) }));
   const secret = new Map(target ? [['target', JSON.stringify(target)]] : []);
   const area = (map) => ({
     get: async (key) => structuredClone(map.get(key)),

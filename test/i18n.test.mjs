@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import vm from 'node:vm';
 
 import { DEFAULT_CONTENT } from '../src/content.mjs';
-import { LABELS, MESSAGES, format, localize, restoreLanguage } from '../src/i18n.mjs';
+import { LABELS, MESSAGES, format, languageOf, localize, restoreLanguage } from '../src/i18n.mjs';
 import { RULE_REASONS } from '../src/rules.mjs';
 import { DEFAULT_STYLE, STYLES } from '../src/style.mjs';
 import { normalizeTarget } from '../src/transport.mjs';
@@ -25,8 +25,10 @@ const flush = async () => {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => { setImmediate(resolve); });
 };
 
+/** orcaLanguage 是面板上次报告的结果，默认模拟 Orca 为中文界面，传 undefined 表示从未报告。 */
 async function setup({ saved = {}, target = TARGET, status = 200, tool = 'ready' } = {}) {
-  const stored = new Map(Object.entries({ config: CONFIG, policy: ALWAYS, ...saved }));
+  const stored = new Map(Object.entries({ config: CONFIG, policy: ALWAYS, orcaLanguage: 'zh-CN', ...saved })
+    .filter(([, value]) => value !== undefined));
   const secret = new Map(target ? [['target', JSON.stringify(target)]] : []);
   const handlers = new Map();
   const posts = [];
@@ -111,17 +113,18 @@ async function setup({ saved = {}, target = TARGET, status = 200, tool = 'ready'
   });
 }
 
-test('默认中文，切换后只写入 language，重启保持，无效的保存值回到中文', async () => {
+test('Orca 为中文时默认中文，切换后只写入 language，重启保持，无效的保存值回到跟随 Orca', async () => {
   const ctx = await setup();
   const before = await ctx.snapshot();
   assert.equal(before.language, 'zh-CN');
+  assert.equal(before.languageMode, 'auto');
   assert.equal(before.last, '暂无记录');
   assert.equal(ctx.stored.has('language'), false);
   const keys = structuredClone(Object.fromEntries(ctx.stored));
 
   const result = await ctx.request('language', { language: 'en' });
   assert.equal(result.ok, true);
-  assert.deepEqual(result.snapshot, { ...before, language: 'en', last: 'No records yet' });
+  assert.deepEqual(result.snapshot, { ...before, language: 'en', languageMode: 'en', last: 'No records yet' });
   assert.deepEqual(Object.fromEntries(ctx.stored), { ...keys, language: 'en' });
   assert.equal(ctx.posts.at(-1).language, 'en');
 
@@ -135,9 +138,116 @@ test('默认中文，切换后只写入 language，重启保持，无效的保�
   for (const value of ['fr', '', 1, null, {}, 'EN']) {
     ctx.stored.set('language', value);
     await ctx.restart();
-    assert.equal((await ctx.snapshot()).language, 'zh-CN');
-    assert.equal(restoreLanguage(value), 'zh-CN');
+    const { language, languageMode } = await ctx.snapshot();
+    assert.deepEqual([language, languageMode], ['zh-CN', 'auto']);
+    assert.equal(restoreLanguage(value), 'auto');
   }
+  ctx.stop();
+});
+
+// ---- 跟随 Orca ----
+
+const CHINESE_LOCALES = ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-CN', 'zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant',
+  'zh-Hant-HK', 'ZH-tw', 'zh_CN'];
+const OTHER_LOCALES = ['en', 'en-US', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'zha', 'x-zh', ''];
+const languages = async (ctx) => {
+  const { language, languageMode } = await ctx.snapshot();
+  return [language, languageMode];
+};
+
+test('简体和繁体中文都用中文，其他语言和缺失用英文，面板与 Worker 的规则一致', async () => {
+  const { api } = await loadPanelI18n();
+  for (const [locales, expected] of [
+    [CHINESE_LOCALES, 'zh-CN'], [[...OTHER_LOCALES, undefined, null, 1, {}], 'en'],
+  ]) {
+    for (const locale of locales) {
+      assert.equal(languageOf(locale), expected, String(locale));
+      assert.equal(api.fromLocale(locale), expected, String(locale));
+    }
+  }
+});
+
+test('从未报告时用英文，报告后快照、状态栏、推送和通知立即一致，不写入手动选择', async () => {
+  const ctx = await setup({ saved: { orcaLanguage: undefined } });
+  assert.deepEqual(await languages(ctx), ['en', 'auto']);
+  assert.equal(ctx.bars.at(-1).text, 'Bridge · Always send');
+  await ctx.finish();
+  assert.match(ctx.requests.at(-1).title, /Turn ended/);
+
+  const { ok, snapshot } = await ctx.request('locale', { locale: 'zh-Hant' });
+  assert.equal(ok, true);
+  assert.deepEqual([snapshot.language, snapshot.languageMode], ['zh-CN', 'auto']);
+  assert.equal(ctx.posts.at(-1).language, 'zh-CN');
+  assert.equal(ctx.bars.at(-1).text, 'Bridge · 始终发送');
+  await ctx.finish();
+  assert.match(ctx.requests.at(-1).title, /本轮已结束/);
+  assert.equal(ctx.stored.has('language'), false);
+
+  // 重启后没有面板报告，沿用上次的语言。
+  await ctx.restart();
+  assert.deepEqual(await languages(ctx), ['zh-CN', 'auto']);
+  await ctx.finish();
+  assert.match(ctx.requests.at(-1).title, /本轮已结束/);
+
+  await ctx.request('locale', { locale: 'ja' });
+  assert.deepEqual(await languages(ctx), ['en', 'auto']);
+  await ctx.restart();
+  assert.deepEqual(await languages(ctx), ['en', 'auto']);
+  assert.equal(ctx.stored.has('language'), false);
+  ctx.stop();
+});
+
+test('手动选择优先于 Orca，切回跟随后用最近一次报告的语言，重启后保持', async () => {
+  for (const [manual, locale, followed] of [['zh-CN', 'en', 'en'], ['en', 'zh-TW', 'zh-CN']]) {
+    const ctx = await setup({ saved: { language: manual, orcaLanguage: undefined } }); // 旧版本保存的选择
+    assert.deepEqual(await languages(ctx), [manual, manual]);
+    const posts = ctx.posts.length;
+    assert.equal((await ctx.request('locale', { locale })).ok, true);
+    assert.deepEqual(await languages(ctx), [manual, manual]);
+    assert.equal(ctx.posts.length, posts); // 实际语言没有变化，不推送
+    assert.equal(ctx.stored.get('language'), manual);
+    await ctx.restart();
+    assert.deepEqual(await languages(ctx), [manual, manual]);
+
+    await ctx.use('auto');
+    assert.equal(ctx.posts.at(-1).language, followed);
+    for (let i = 0; i < 2; i += 1) {
+      assert.deepEqual(await languages(ctx), [followed, 'auto']);
+      await ctx.restart();
+    }
+    ctx.stop();
+  }
+});
+
+test('拒绝无效的 Orca 语言，保存失败时本次仍生效，再次报告会重试', async () => {
+  const ctx = await setup();
+  for (const params of [undefined, {}, { locale: '' }, { locale: ' ' }, { locale: ['en'] }, { locale: 'e'.repeat(65) }]) {
+    assert.deepEqual(await ctx.request('locale', params), { ok: false, error: '语言设置无效' });
+  }
+  assert.deepEqual(await languages(ctx), ['zh-CN', 'auto']);
+
+  const { set } = ctx.orca.storage;
+  ctx.orca.storage.set = async () => { throw new Error('secret-detail'); };
+  assert.equal((await ctx.request('locale', { locale: 'en' })).ok, true);
+  assert.deepEqual(await languages(ctx), ['en', 'auto']);
+  assert.equal(ctx.stored.get('orcaLanguage'), 'zh-CN');
+  ctx.orca.storage.set = set;
+  await ctx.request('locale', { locale: 'en' });
+  assert.equal(ctx.stored.get('orcaLanguage'), 'en');
+
+  ctx.stored.set('orcaLanguage', 'fr');
+  await ctx.restart();
+  assert.deepEqual(await languages(ctx), ['en', 'auto']);
+  ctx.stop();
+});
+
+test('Orca 语言变化不取消待发通知，发送时使用新语言', async () => {
+  const ctx = await setup({ saved: { policy: { ...ALWAYS, mode: 'orca' } } });
+  await ctx.finish();
+  await ctx.request('locale', { locale: 'de' });
+  await ctx.idle();
+  assert.equal(ctx.requests.length, 1);
+  assert.match(ctx.requests[0].title, /Turn ended/);
   ctx.stop();
 });
 

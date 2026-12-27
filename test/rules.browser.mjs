@@ -47,7 +47,9 @@ async function openPanel({ rules, width = 360, height = 720, hooks = {}, omitRul
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
 
-  const stored = new Map(Object.entries({ config: CONFIG, policy: ALWAYS, ...(rules && { rules }) }));
+  const stored = new Map(Object.entries({
+    config: CONFIG, policy: ALWAYS, ...(rules && { rules }), orcaLanguage: 'zh-CN', // 模拟 Orca 为中文界面
+  }));
   const secrets = new Map([['target', JSON.stringify(TARGET)]]);
   const area = (map) => ({
     get: async (key) => map.get(key),

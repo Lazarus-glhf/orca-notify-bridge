@@ -92,9 +92,10 @@ function fakeMonitor() {
   };
 }
 
+/** 默认模拟 Orca 为中文界面，且面板已报告过。 */
 function fakeOrca({ target, ...saved } = {}) {
   const orca = {
-    stored: new Map(Object.entries(saved).filter(([, value]) => value)),
+    stored: new Map(Object.entries({ orcaLanguage: 'zh-CN', ...saved }).filter(([, value]) => value)),
     secret: new Map(target ? [['target', JSON.stringify(target)]] : []),
     handlers: new Map(),
     posts: [],
@@ -336,7 +337,8 @@ test('默认配置、快照与状态栏', async () => {
   assert.deepEqual(snapshot, {
     target: { preset: 'apprise', host: '', template: '', tag: 'mobile', id: '' }, example: snapshot.example,
     style: DEFAULT_STYLE, styles: STYLES, policy: DEFAULT_POLICY, content: DEFAULT_CONTENT,
-    config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform, idle, language: 'zh-CN',
+    config: DEFAULTS, configured: false, last: '暂无记录', platform: process.platform, idle,
+    language: 'zh-CN', languageMode: 'auto',
     muteBotWorkers: false, muteBotReplies: false, muteBotAttention: false, rules: DEFAULT_RULES,
     control: { enabled: false, available: true, running: false,
       installed: false, error: '', muteUntil: 0 },
@@ -699,12 +701,13 @@ const REGISTERED = [
   'notify.snapshot', 'notify.diagnostics', 'notify.control', 'notify.configure', 'notify.policy',
   'notify.content', 'notify.workers', 'notify.bot', 'notify.preview', 'notify.test', 'notify.sample',
   'notify.style', 'notify.preferences', 'notify.rules', 'notify.delivery', 'notify.language',
+  'notify.locale',
 ].sort();
 const registered = (orca) => [...orca.handlers.keys()].sort();
 
 test('停止后释放全部注册和监视器', async () => {
   const { orca, worker, monitor } = await setup({ policy: ORCA });
-  assert.equal(orca.handlers.size, 18);
+  assert.equal(orca.handlers.size, 19);
   assert.deepEqual(registered(orca), REGISTERED);
   for (const name of ['notify.test', 'notify.diagnostics']) assert.equal(orca.handlers.has(name), true, name);
   assert.equal(orca.handlers.has('notify.check'), false);
@@ -741,7 +744,7 @@ test('导入偏好不改动通知规则，导入前开始编辑的规则草稿�
 test('activate / deactivate 入口', async () => {
   const orca = fakeOrca();
   await activate(orca);
-  assert.equal(orca.handlers.size, 18);
+  assert.equal(orca.handlers.size, 19);
   assert.deepEqual(registered(orca), REGISTERED);
   await deactivate();
   assert.deepEqual(registered(orca), []);

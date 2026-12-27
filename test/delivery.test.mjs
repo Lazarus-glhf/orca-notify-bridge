@@ -83,6 +83,7 @@ async function setup({
   });
   const stored = new Map(Object.entries({
     config: CONFIG, policy, quickControl: { enabled: true, muteUntil: 0 }, ...(retry && { delivery: { retry } }),
+    orcaLanguage: 'zh-CN', // 模拟 Orca 为中文界面
     ...saved,
   }));
   const handlers = new Map();
