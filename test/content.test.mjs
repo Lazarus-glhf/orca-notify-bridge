@@ -8,10 +8,10 @@ const EMPTY = { reply: '', summary: '', question: '', conclusion: '', topic: '',
 const analyze = (text, options = {}, kind = 'success') => analyzeReply(text, { ...ON, ...options }, kind);
 
 const REGRESSION = [
-  '类型转换是既有低风险问题。OrderExportQueue.h:31 只面向手动模式和单表。',
-  '所以我的结论是：就代码审查而言，这两个文件可以先不改，但还没有编译和实测。',
+  '日期格式是既有低风险问题。DemoExportRunner.h:31 只面向示例数据和预览。',
+  '所以我的结论是：就导出格式而言，这两个字段可以先不改，但还没有编译和实测。',
   '',
-  '需要你确认：这个导出任务会不会用在定时批量作业里？会的话，每个子进程会各自查询和写入，需要先改设计；不会的话，就按现状继续。',
+  '需要你确认：这个导出任务会不会用在多人共享目录里？会的话，每个使用者会各自生成和覆盖，需要先改设计；不会的话，就按现状继续。',
 ].join('\n');
 
 // ---- 设置 ----
@@ -68,12 +68,12 @@ test('过长文本整体放弃', () => {
 test('回归：结论、未验证情况和待确认问题分开返回', () => {
   const result = analyze(REGRESSION);
   assert.equal(result.replyStatus, '待你确认');
-  assert.equal(result.topic, 'OrderExportQueue');
-  assert.equal(result.conclusion, '就代码审查而言，这两个文件可以先不改，但还没有编译和实测。');
+  assert.equal(result.topic, 'DemoExportRunner');
+  assert.equal(result.conclusion, '就导出格式而言，这两个字段可以先不改，但还没有编译和实测。');
   assert.ok(result.summary.startsWith(result.conclusion));
-  assert.doesNotMatch(result.summary, /批量作业|会的话/);
+  assert.doesNotMatch(result.summary, /共享目录|会的话/);
   assert.equal(result.question, REGRESSION.split('\n').at(-1));
-  assert.match(result.reply, /^类型转换是既有低风险问题。OrderExportQueue\.h:31/);
+  assert.match(result.reply, /^日期格式是既有低风险问题。DemoExportRunner\.h:31/);
 });
 
 test('问题优先与状态判定互相独立', () => {
@@ -82,13 +82,13 @@ test('问题优先与状态判定互相独立', () => {
   assert.equal(noQuestion.replyStatus, '待你确认');
   const noStatus = analyze(REGRESSION, { detectStatus: false });
   assert.equal(noStatus.replyStatus, '');
-  assert.match(noStatus.question, /批量作业/);
+  assert.match(noStatus.question, /共享目录/);
 });
 
 test('excerpt 模式的摘要就是原文摘录', () => {
   const result = analyze(REGRESSION, { mode: 'excerpt' });
   assert.equal(result.summary, result.reply);
-  assert.match(result.summary, /^类型转换/);
+  assert.match(result.summary, /^日期格式/);
 });
 
 // ---- 问题识别 ----
@@ -183,10 +183,10 @@ test('主题只取原文写明的内容，最长 24 个字符', () => {
 });
 
 test('带参数的命令不作主题，同样位置的类名仍保留', () => {
-  for (const text of ['执行命令：ShowFrameStats 1。', 'Then run ShowFrameStats 0.', '打开 ShowFrameStats true 再看。',
-    '用 ShowFrameStats 1 处理异常帧。']) assert.equal(analyze(text).topic, '', text);
+  for (const text of ['执行命令：ShowOrderStats 1。', 'Then run ShowOrderStats 0.', '打开 ShowOrderStats true 再看。',
+    '用 ShowOrderStats 1 处理异常单。']) assert.equal(analyze(text).topic, '', text);
   for (const text of ['用 OrderExporter 处理 3 个文件。', '运行 OrderExporter 2 次，结果一致。',
-    '运行 ShowFrameStats 1 后，OrderExporter 恢复正常。']) assert.equal(analyze(text).topic, 'OrderExporter', text);
+    '运行 ShowOrderStats 1 后，OrderExporter 恢复正常。']) assert.equal(analyze(text).topic, 'OrderExporter', text);
 });
 
 test('各字段分别限长，不拆开 emoji', () => {

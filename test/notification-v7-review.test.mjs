@@ -83,8 +83,8 @@ test('独立的纯字母 UUID 和带标签的提交号只隐藏 ID', () => {
 
 test('普通长文、长单词和分隔线照常显示', () => {
   for (const text of [
-    '报表导出已经改好。'.repeat(100), 'The report scheduler rules have been updated. '.repeat(20),
-    'feature-report-aggregate-refactor-and-scheduler-checks 分支可用。', `导出规则已更新。\n\n${'-'.repeat(60)}\n\n参数不变。`,
+    '订单导出已经改好。'.repeat(100), 'The orders paginator rules have been updated. '.repeat(20),
+    'feature-orders-formatter-refactor-and-paginator-checks 分支可用。', `导出规则已更新。\n\n${'-'.repeat(60)}\n\n参数不变。`,
   ]) assert.notEqual(analyze(text).reply, '', text);
 });
 
@@ -103,14 +103,14 @@ test('含命令、参数、路径、链接或代码的问题不发送任何片�
     '是否打开[文档](https://example.com/a)？', '允许 {"command":"ls"} 吗？', '调用 Bash 吗？', '允许 Bash(ls) 吗？',
     '使用 max_retries 吗？', '是否 DROP TABLE users？', '是否 Remove-Item demo？', '保留 $HOME 吗？',
     '要继续吗？\n\n```\nls\n```', '要继续吗？\n\n~~~\nls\n~~~', '要继续吗？\n\n    ls', '要继续吗？\n> ls',
-    `${'报表参数需要确认。'.repeat(100)}要执行 git clean -fd 吗？`,
+    `${'订单参数需要确认。'.repeat(100)}要执行 git clean -fd 吗？`,
   ]) assert.deepEqual(ask(text), EMPTY, text);
 });
 
 test('安全的中英文问题照常显示', () => {
   for (const text of [
-    '这次报表改动要保留旧接口吗？', '要运行全部测试吗？', '是否执行 A 方案？', '你希望用方案 A 还是方案 B？',
-    '要用 Git 管理历史吗？', '要改用 git 吗？', '要升级到 1.4.277 版本吗？', '要让 OrderExportQueue 支持批量吗？',
+    '这次订单改动要保留旧接口吗？', '要运行全部测试吗？', '是否执行 A 方案？', '你希望用方案 A 还是方案 B？',
+    '要用 Git 管理历史吗？', '要改用 git 吗？', '要升级到 1.4.277 版本吗？', '要让 DemoExportRunner 支持分页吗？',
     '测试 3/5 通过，要继续完善 CI/CD 吗？', '方案 A（推荐）可以吗？', '是否删除旧接口？',
     'Should I continue with the first one?', 'Should I run the tests again?', 'Which option do you prefer: A or B?',
     'Should I keep the old interface, or remove it?', 'Should I use git for this?',
@@ -124,7 +124,7 @@ test('安全的中英文问题照常显示', () => {
 });
 
 test('问题检查不会因重复输入长时间回溯', () => {
-  for (const unit of ['git ', '执行 ', 'a ', '命令', '%a', '-', '.', '&a', '表 a', ' ', '3/', '_', 'run ']) {
+  for (const unit of ['git ', '执行 ', 'a ', '命令', '%a', '-', '.', '&a', '单 a', ' ', '3/', '_', 'run ']) {
     const start = performance.now();
     ask(unit.repeat(Math.floor(20_000 / unit.length)));
     assert.ok(performance.now() - start < 2000, JSON.stringify(unit));
@@ -134,7 +134,7 @@ test('问题检查不会因重复输入长时间回溯', () => {
 // ---- 4. 宿主列表声明不完整 ----
 
 const STARTED = 1_800_000_000_000;
-const REPLY = '报表导出已改为分页查询。';
+const REPLY = '订单导出已改为分页读取。';
 const QUESTION = '要保留旧接口吗？';
 
 /** truncated 依次给出每次宿主查询的标记；undefined 表示不带该字段。 */

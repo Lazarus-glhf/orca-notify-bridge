@@ -22,14 +22,14 @@ const STARTED = WORKING + 60_000; // 主 Agent 进入当前状态的时刻
 const RECEIVED = STARTED + 40;
 const JOURNAL = STARTED + 15; // 会话日志活动时间，与上面两个都不等
 
-const RAW_ID = 'repo-1::C:\\work\\report'; // CLI 与事件的 workspaceId
-const LIST_ID = 'identity:report-1'; // workspace.list 与 agents.list 使用
+const RAW_ID = 'repo-1::C:\\work\\orders'; // CLI 与事件的 workspaceId
+const LIST_ID = 'identity:orders-1'; // workspace.list 与 agents.list 使用
 const PANE = 'structured-agent-session-s1:00000000-0000-4000-a000-000000000000';
 const PROVIDER_ID = 'provider-1';
 
-const REPLY = '报表导出已改为分页查询，旧参数保持不变。';
-const QUESTION = '这次报表改动要保留旧接口吗？';
-const APPROVAL = '允许修改报表配置吗？';
+const REPLY = '订单导出已改为分页读取，旧参数保持不变。';
+const QUESTION = '这次订单改动要保留旧接口吗？';
+const APPROVAL = '允许修改订单配置吗？';
 
 const UUID = '3f2b8c1d-9a4e-4b7f-8c21-5d6e7f8a9b0c';
 const SHA1 = 'a1b2c3d4e5'.repeat(4);
@@ -53,10 +53,10 @@ const approval = (text = APPROVAL, extra = {}) => ({ kind: 'approval', text, pen
 const tool = (name = 'Bash') => ({ kind: 'tool', name, state: 'completed' });
 
 const DEFAULT_ENTRIES = {
-  done: [message('请调整报表', 'user'), message(REPLY)],
+  done: [message('请调整订单', 'user'), message(REPLY)],
   // 并行的工具可能排在待处理项之后。
-  waiting: [message('请调整报表', 'user'), message('先看一下接口。'), question(), tool()],
-  blocked: [message('请调整报表', 'user'), message('先看一下配置。'), approval(), tool()],
+  waiting: [message('请调整订单', 'user'), message('先看一下接口。'), question(), tool()],
+  blocked: [message('请调整订单', 'user'), message('先看一下配置。'), approval(), tool()],
 };
 
 /**
@@ -66,7 +66,7 @@ const DEFAULT_ENTRIES = {
 async function start({
   state = 'done', event, row, read, entries = DEFAULT_ENTRIES[state], secondRow, cliRows,
   host = (item) => ({ agents: [item] }), history = [], holdHost, holdRead,
-  content = ON, style = DEFAULT_STYLE, config = CONFIG, target = TARGET_INPUT, workspace = 'Report',
+  content = ON, style = DEFAULT_STYLE, config = CONFIG, target = TARGET_INPUT, workspace = 'Orders',
 } = {}) {
   const requests = [];
   const cli = [];
@@ -77,7 +77,7 @@ async function start({
 
   const listed = {
     worktreeId: RAW_ID, paneKey: PANE, kind: 'chat', agent: 'claude', state, hostId: 'local',
-    orcaSessionId: 'orca-1', title: '报表', updatedAt: JOURNAL,
+    orcaSessionId: 'orca-1', title: '订单', updatedAt: JOURNAL,
     lastAssistantMessage: entries.findLast((item) => item.role === 'assistant')?.text ?? null, ...row,
   };
   const other = { ...listed, paneKey: 'other:pane', orcaSessionId: 'orca-9', lastAssistantMessage: '其他会话' };
@@ -208,7 +208,7 @@ for (const [name, updatedAt] of [
 ]) {
   test(`Chat 日志时间${name}，由 agents.list 证明本轮后读到回复`, async () => {
     const { card, cli } = await run({ row: { updatedAt } });
-    assert.match(card.body, /报表导出已改为分页查询/);
+    assert.match(card.body, /订单导出已改为分页读取/);
     assert.deepEqual(cli.map(({ args }) => args[1]), ['list', 'read', 'list']);
   });
 }
@@ -217,14 +217,14 @@ test('Bot 使用其他 Agent 时同样适用', async () => {
   const { card } = await run({
     row: { agent: 'codex' }, host: (item) => ({ agents: [{ ...item, agent: 'codex' }] }),
   });
-  assert.match(card.body, /报表导出已改为分页查询/);
+  assert.match(card.body, /订单导出已改为分页读取/);
 });
 
 test('同工作区的其他会话不影响唯一匹配', async () => {
   const { card } = await run({
     host: (item) => ({ agents: [{ ...item, sessionId: 'provider-2' }, { ...item, sessionId: null }, item] }),
   });
-  assert.match(card.body, /报表导出已改为分页查询/);
+  assert.match(card.body, /订单导出已改为分页读取/);
 });
 
 const hostChange = (change) => (item) => ({ agents: [{ ...item, ...change }] });
@@ -291,7 +291,7 @@ test('等待回答：显示具体问题，不带其他消息或工具名', async
   assert.match(card.title, /等待回答/);
   assert.ok(card.body.includes(QUESTION));
   assert.equal(card.type, 'warning');
-  assert.doesNotMatch(card.title + card.body, /先看一下|请调整报表|Bash/);
+  assert.doesNotMatch(card.title + card.body, /先看一下|请调整订单|Bash/);
 });
 
 test('等待授权：显示具体标题', async () => {
@@ -353,7 +353,7 @@ test('关闭状态识别时仍显示需要处理，只补充具体问题', async
   assert.ok(card.body.includes(QUESTION));
 });
 
-const secretTail = `${'报表参数需要确认。'.repeat(60)}\n${['api_', 'key=EXAMPLE_ONLY_000000'].join('')}`;
+const secretTail = `${'订单参数需要确认。'.repeat(60)}\n${['api_', 'key=EXAMPLE_ONLY_000000'].join('')}`;
 for (const [name, options] of Object.entries({
   '没有待处理项': { state: 'waiting', entries: [message('要不要我继续？')] },
   '普通文本看似授权请求': { state: 'blocked', entries: [message('需要你授权：是否允许部署？')] },
@@ -442,19 +442,19 @@ const analyze = (text, options = {}) => analyzeReply(text, { ...ON, ...options }
 const HEX = /[0-9a-f]{8}/i;
 
 for (const [name, text] of Object.entries({
-  UUID: `报表重构已经结束，任务 ID ${UUID}。旧参数保持不变。`,
-  '大写 UUID': `报表重构已经结束，任务 ID ${UUID.toUpperCase()}。旧参数保持不变。`,
-  '行内代码中的 UUID': `报表重构已经结束，任务是 \`${UUID}\`。旧参数保持不变。`,
-  '代码块中的 UUID': `报表重构已经结束。旧参数保持不变。\n\n\`\`\`\n${UUID}\n\`\`\``,
-  '中文提交标签': `报表重构已经提交，提交 ${SHA1}。旧参数保持不变。`,
-  '英文 commit 标签': `报表重构已经合入，commit ${SHA1}。旧参数保持不变。`,
-  'SHA-256 校验值': `报表重构已经打包，SHA-256: ${SHA256}。旧参数保持不变。`,
-  '中文校验值': `报表重构已经打包，校验值：${SHA256}。旧参数保持不变。`,
+  UUID: `订单重构已经结束，任务 ID ${UUID}。旧参数保持不变。`,
+  '大写 UUID': `订单重构已经结束，任务 ID ${UUID.toUpperCase()}。旧参数保持不变。`,
+  '行内代码中的 UUID': `订单重构已经结束，任务是 \`${UUID}\`。旧参数保持不变。`,
+  '代码块中的 UUID': `订单重构已经结束。旧参数保持不变。\n\n\`\`\`\n${UUID}\n\`\`\``,
+  '中文提交标签': `订单重构已经提交，提交 ${SHA1}。旧参数保持不变。`,
+  '英文 commit 标签': `订单重构已经合入，commit ${SHA1}。旧参数保持不变。`,
+  'SHA-256 校验值': `订单重构已经打包，SHA-256: ${SHA256}。旧参数保持不变。`,
+  '中文校验值': `订单重构已经打包，校验值：${SHA256}。旧参数保持不变。`,
 })) {
   test(`脱敏：${name}只隐藏 ID，正文保留`, () => {
     for (const mode of ['rules', 'excerpt']) {
       const result = analyze(text, { mode });
-      assert.match(result.reply, /报表重构已经/);
+      assert.match(result.reply, /订单重构已经/);
       assert.match(result.reply, /旧参数保持不变/);
       for (const field of FIELDS) assert.doesNotMatch(result[field], HEX, field);
     }
@@ -463,7 +463,7 @@ for (const [name, text] of Object.entries({
 
 test('脱敏先于截断，截断点附近不留下 ID 片段', () => {
   for (let length = 20; length <= 60; length += 1) {
-    const result = analyze(`${'表'.repeat(length)} ${UUID} 后续说明。`, { maxChars: 50 });
+    const result = analyze(`${'单'.repeat(length)} ${UUID} 后续说明。`, { maxChars: 50 });
     assert.notEqual(result.reply, '');
     for (const field of FIELDS) assert.doesNotMatch(result[field], /3f2b|9a4e|4b7f/i);
   }
@@ -502,7 +502,7 @@ test('全链路：带 UUID 的报告可发送，ID 不出现在任何变量中',
     template: JSON.stringify(Object.fromEntries([...FIELDS, 'title', 'body'].map((key) => [key, `{{${key}}}`]))),
   };
   const { card } = await run({ target, entries: [message(`${REPLY}任务 ID ${UUID}。`)] });
-  assert.match(card.body, /报表导出已改为分页查询/);
+  assert.match(card.body, /订单导出已改为分页读取/);
   assert.doesNotMatch(JSON.stringify(card), /3f2b8c1d|5d6e7f8a/i);
 });
 
@@ -525,7 +525,7 @@ for (const [name, entries] of [
 
 test('回退：工具结尾时，时间与接收完全相同也不向前查找', async () => {
   const { card, cli } = await run({ entries: [message(REPLY), tool()], row: { updatedAt: RECEIVED } });
-  assert.doesNotMatch(card.body, /分页查询/);
+  assert.doesNotMatch(card.body, /分页读取/);
   for (const { args } of cli.filter((item) => item.args[1] === 'read')) {
     assert.equal(args[args.indexOf('--limit') + 1], '1');
   }
@@ -533,25 +533,25 @@ test('回退：工具结尾时，时间与接收完全相同也不向前查找',
 
 test('工具之后又有最终回复时正常读取', async () => {
   const { card } = await run({ entries: [message('先运行检查。'), tool(), message(REPLY)] });
-  assert.match(card.body, /报表导出已改为分页查询/);
+  assert.match(card.body, /订单导出已改为分页读取/);
   assert.doesNotMatch(card.body, /先运行检查/);
 });
 
 // ---- 5. 工作区与会话名称 ----
 
-const INPUT = { workspace: 'Report', agent: 'claude', code: '7A3F', kind: 'success', seconds: 5, now: RECEIVED };
+const INPUT = { workspace: 'Orders', agent: 'claude', code: '7A3F', kind: 'success', seconds: 5, now: RECEIVED };
 const show = (change, style) => variables({ ...INPUT, ...change }, style, ON);
 /** 允许把可能组成 Markdown 的半角符号换成全角或方头括号。 */
 const plain = (text) => text.normalize('NFKC').replaceAll('【', '[').replaceAll('】', ']');
 
 test('工作区显示括号等常用符号', () => {
-  for (const workspace of ['Report (Stable)', '报表（第二版）', '[Demo] 报表 + 账单', 'R&D 工具', '报表 #3：导出', '报表, 账单!']) {
+  for (const workspace of ['Orders (Stable)', '订单（第二版）', '[Demo] 订单 + 商品', 'R&D 工具', '订单 #3：导出', '订单, 商品!']) {
     assert.equal(plain(show({ workspace }).workspace), plain(workspace));
   }
 });
 
 test('长工作区名截断显示，不整体丢弃', () => {
-  for (const workspace of ['中'.repeat(60), 'feature-report-aggregate-refactor-and-scheduler-checks', `报表 ${'账单 '.repeat(20)}`]) {
+  for (const workspace of ['中'.repeat(60), 'feature-orders-formatter-refactor-and-paginator-checks', `订单 ${'商品 '.repeat(20)}`]) {
     const shown = show({ workspace }).workspace;
     assert.ok(shown.startsWith(workspace.slice(0, 20)), workspace);
     assert.ok(shown.endsWith('…'), workspace);
@@ -560,7 +560,7 @@ test('长工作区名截断显示，不整体丢弃', () => {
 });
 
 test('拒绝：工作区名含路径、凭据或标记，包括截断范围之外', () => {
-  const long = '报表工作区 '.repeat(12);
+  const long = '订单工作区 '.repeat(12);
   for (const tail of [
     'C:\\Users\\alice\\proj', '/home/alice/proj', '~/alice', 'src/alice/proj', ['api_', 'key=alice0000'].join(''),
     ['密码', '：alice'].join(''), ['alice', 'example.com'].join('@'), 'https://alice.example.test', '[alice](x)',
@@ -571,24 +571,24 @@ test('拒绝：工作区名含路径、凭据或标记，包括截断范围之�
 });
 
 test('含括号的名称不会让已有自定义样式发送失败', () => {
-  for (const [workspace, body] of [['报表 [1]', '{{workspace}}: {{code}}'], ['报表 [1]', '{{workspace}}({{code}})'],
-    ['(beta) 报表', '[x]{{workspace}}'], ['R&D', '{{workspace}};']]) {
+  for (const [workspace, body] of [['订单 [1]', '{{workspace}}: {{code}}'], ['订单 [1]', '{{workspace}}({{code}})'],
+    ['(beta) 订单', '[x]{{workspace}}'], ['R&D', '{{workspace}};']]) {
     const style = { ...DEFAULT_STYLE, preset: 'custom', title: '通知', body };
-    assert.match(show({ workspace }, style).body, /报表|D/);
+    assert.match(show({ workspace }, style).body, /订单|D/);
   }
 });
 
 test('会话名显示常用符号，长标题截断', () => {
-  for (const session of ['[WIP] 报表修复（第二轮）', 'CI/CD 报表检查', '报表 & 账单对比']) {
+  for (const session of ['[WIP] 订单修复（第二轮）', 'CI/CD 订单检查', '订单 & 商品对比']) {
     assert.equal(plain(show({ session }).session), plain(session));
   }
-  const long = show({ session: '报表导出修复与参数整理'.repeat(8) }).session;
-  assert.ok(long.startsWith('报表导出修复') && long.endsWith('…'));
+  const long = show({ session: '订单导出修复与参数整理'.repeat(8) }).session;
+  assert.ok(long.startsWith('订单导出修复') && long.endsWith('…'));
 });
 
 test('拒绝：会话名含路径或凭据，包括截断范围之外', () => {
   for (const tail of ['/home/alice/a.ts', 'C:\\Users\\alice', 'src/alice/a.ts', ['tok', 'en=alice'].join(''), UUID]) {
-    for (const session of [`修改 ${tail}`, `${'报表修复 '.repeat(20)}${tail}`]) {
+    for (const session of [`修改 ${tail}`, `${'订单修复 '.repeat(20)}${tail}`]) {
       const card = show({ session });
       assert.equal(card.session, 'Claude', session);
       assert.doesNotMatch(card.title + card.body, /alice|3f2b8c1d/);
@@ -619,17 +619,17 @@ const agentRow = (change = {}) => ({
 test('历史中同一会话重复出现但标题一致时，采用该标题', async () => {
   const result = await lookup({
     'agents.list': { agents: [agentRow()] },
-    'agent.listSessions': { sessions: [past('报表导出修复'), past('报表导出修复')] },
+    'agent.listSessions': { sessions: [past('订单导出修复'), past('订单导出修复')] },
   });
-  assert.equal(result.session, '报表导出修复');
+  assert.equal(result.session, '订单导出修复');
 });
 
 test('没有历史标题时，使用同一会话的已派发任务标题', async () => {
   const result = await lookup({
-    'agents.list': { agents: [agentRow({ task: { title: '报表导出修复' } })] },
+    'agents.list': { agents: [agentRow({ task: { title: '订单导出修复' } })] },
     'agent.listSessions': { sessions: [] },
   });
-  assert.equal(result.session, '报表导出修复');
+  assert.equal(result.session, '订单导出修复');
 });
 
 test('会话名不取自冲突记录、其他会话或其他工作区', async () => {

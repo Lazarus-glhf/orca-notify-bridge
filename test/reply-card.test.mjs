@@ -12,10 +12,10 @@ const input = {
 };
 const answer = [
   '示例 OtherClass.cpp 有相同写法。',
-  '适用模式：OrderExport.h 适用于单表。',
-  '所以我的结论是：这两个文件可以先不改，但还没有编译和实测。',
+  '适用模式：OrderExport.h 适用于预览。',
+  '所以我的结论是：这两个字段可以先不改，但还没有编译和实测。',
   '',
-  '需要你确认：导出任务会用于定时批量作业吗？会的话，先改设计；不会的话，就按现状继续。',
+  '需要你确认：导出任务会用于多人共享目录吗？会的话，先改设计；不会的话，就按现状继续。',
 ].join('\n');
 
 async function fromCLI(text, updatedAt = input.now) {
@@ -42,7 +42,7 @@ test('CLI 到 Apprise 保留具体问题、分支和未验证限制，标题与 
   assert.deepEqual(calls,['list','read']);
   assert.equal(card.title,'❓ 待你确认｜OrderExport · 2E3B');
   assert.equal(card.type,'warning');
-  assert.match(card.body,/^导出任务会用于定时批量作业吗？\n会的话.*不会的话.*\n这两个文件可以先不改，但还没有编译和实测。/);
+  assert.match(card.body,/^导出任务会用于多人共享目录吗？\n会的话.*不会的话.*\n这两个字段可以先不改，但还没有编译和实测。/);
   assert.match(card.body,/Demo · Claude\n北京时间 12-22 20:45 · Notify$/);
   assert.doesNotMatch(card.body,/其他会话|观察|orca-123/);
 });
@@ -58,11 +58,11 @@ test('时间不同不读取，读取时正文变化也回退，不重复状态�
 
 test('有历史标题时保留标题，各内置样式均遵守隐藏设置和字数限制', () => {
   for (const preset of Object.keys(STYLES)) {
-    const v = variables({...input, session:'导出任务审查', replyText:answer}, {...DEFAULT_STYLE,preset},
+    const v = variables({...input, session:'导出格式检查', replyText:answer}, {...DEFAULT_STYLE,preset},
       {...enabled,showWorkspace:false,showAgent:false,showCode:false,showTime:false,maxChars:50});
-    assert.match(v.title+v.body,/导出任务审查/);
+    assert.match(v.title+v.body,/导出格式检查/);
     assert.doesNotMatch(v.title+v.body,/Demo|Claude|2E3B|北京时间|观察| ·  · /);
-    assert.match(v.body,/定时批量作业.*[\s\S]*还没有编译和实测/);
+    assert.match(v.body,/多人共享目录.*[\s\S]*还没有编译和实测/);
     assert.doesNotMatch(v.body,/按现状继续/);
   }
 });
@@ -91,6 +91,6 @@ test('飞书卡片颜色区分回复、完成和待确认，失败优先，摘�
     const {card} = renderCard({...input,kind,replyText},{preset:'feishu'},DEFAULT_STYLE,{...enabled,mode:'excerpt'});
     assert.ok(card.header.title.content.includes(status));
     assert.equal(card.header.template,color);
-    assert.equal(card.elements[0].text.content.split('定时批量作业').length,status==='待你确认'?2:1);
+    assert.equal(card.elements[0].text.content.split('多人共享目录').length,status==='待你确认'?2:1);
   }
 });

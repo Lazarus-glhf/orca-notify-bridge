@@ -12,7 +12,7 @@ import { createWorker } from '../src/worker.mjs';
 
 const STARTED = 1_800_000_000_000;
 const RECEIVED = STARTED + 40;
-const REPLY = '报表导出已改为分页查询。';
+const REPLY = '订单导出已改为分页读取。';
 const QUESTION = '要保留旧接口吗？';
 const UUID = '3f2b8c1d-9a4e-4b7f-8c21-5d6e7f8a9b0c';
 const SHA1 = 'a1b2c3d4e5'.repeat(4);
@@ -144,8 +144,8 @@ test('授权标题只接受固定标题、单个工具名和纯中文问句', ()
 
 test('问题遵守字数上限、摘录模式和开关，不影响其他事件', () => {
   const input = {
-    workspace: 'Report', agent: 'claude', code: '7A3F', seconds: 5, now: RECEIVED,
-    prompt: { kind: 'question', text: `${'报表'.repeat(80)}要保留吗？` },
+    workspace: 'Orders', agent: 'claude', code: '7A3F', seconds: 5, now: RECEIVED,
+    prompt: { kind: 'question', text: `${'订单'.repeat(80)}要保留吗？` },
   };
   const long = variables({ ...input, kind: 'attention' }, DEFAULT_STYLE, { ...ON, maxChars: 50 });
   assert.equal([...long.question].length, 50);
@@ -211,7 +211,7 @@ test('同一回复中的多个开发 ID 全部隐藏', () => {
 // ---- 名称 ----
 
 test('会话名重复处理结果不变，斜杠只放行缩写和分数', () => {
-  for (const title of ['[WIP] 报表 (第二轮)', '报表导出修复与参数整理'.repeat(4), 'fix(report): 导出 3/5']) {
+  for (const title of ['[WIP] 订单 (第二轮)', '订单导出修复与参数整理'.repeat(4), 'fix(orders): 导出 3/5']) {
     const once = safeTitle(title);
     assert.notEqual(once, '');
     assert.equal(safeTitle(once), once);

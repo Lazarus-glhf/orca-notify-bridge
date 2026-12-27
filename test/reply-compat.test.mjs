@@ -11,7 +11,7 @@ import { DEFAULT_STYLE } from '../src/style.mjs';
 
 const RECEIVED = 1_800_000_000_123;
 const SETTLED = RECEIVED - 37;
-const WORKSPACE = 'repo-1::C:\\work\\report';
+const WORKSPACE = 'repo-1::C:\\work\\orders';
 const PANE = 'structured-agent-session-s1:00000000-0000-4000-a000-000000000000';
 
 const EVENT = { workspaceId: WORKSPACE, paneKey: PANE, receivedAt: RECEIVED, state: 'done' };
@@ -20,7 +20,7 @@ const SETTLED_EVENT = { mainAgent: { state: 'done', outcome: 'success', stateSta
 const SETTLED_ROW = { updatedAt: SETTLED };
 
 const CARD = {
-  workspace: 'Report', session: 'Claude', agent: 'claude', code: '2E3B',
+  workspace: 'Orders', session: 'Claude', agent: 'claude', code: '2E3B',
   seconds: 14, now: Date.UTC(2026, 11, 22, 12, 45), kind: 'success',
 };
 const ENABLED = { ...DEFAULT_CONTENT, enabled: true };
@@ -33,22 +33,22 @@ function chatPreview(text) {
   return line.slice(0, 200).replace(/[\ud800-\udbff]$/, '');
 }
 
-const SENTENCE = '页面在切换时保持平稳。';
+const SENTENCE = '订单在导出时保持顺序。';
 const fill = (length) => SENTENCE.repeat(Math.ceil(length / SENTENCE.length)).slice(0, length);
 
-const STEP = '修筛选器，再用 DebugReportProperties 1 对比一张正常表和一张异常表，确认上面的判断。';
-const ASK = '要你定的：是否按方案 C 出设计稿？我默认先只导汇总字段，页面空间不足时用换行处理。';
+const STEP = '修选择器，再用 DebugExportProperties 1 对比一张正常单和一张异常单，确认上面的判断。';
+const ASK = '要你定的：是否按方案 C 出设计稿？我默认先只配订单编号，导出数据过多时用分页处理。';
 
-/** 虚构的报表测试回复，总长固定；问题在最后一段，不会出现在预览里。 */
-function reportReply(length) {
+/** 虚构的订单导出回复，总长固定；问题在最后一段，不会出现在预览里。 */
+function orderReply(length) {
   const head = [
-    '看完了三种报表版式。窄屏打开时，表格会贴近边缘，左侧的标题会挡住一部分内容。',
-    '两张测试表的差别在字段配置：一张写了列宽位置，另一张沿用默认位置。',
+    '看完了三种导出格式。分页导出时，编号会靠近页边，备注的开头会盖住一部分内容。',
+    '两张测试单的差别在字段配置：一张写了编号位置，另一张沿用默认位置。',
     STEP,
   ].join('\n\n');
   return `${head}\n\n${fill(length - head.length - ASK.length - 4)}\n\n${ASK}`;
 }
-const LONG = reportReply(1167);
+const LONG = orderReply(1167);
 
 const listOutput = (agents, extra = {}) => JSON.stringify({
   ok: true, result: { agents, truncated: false, ...extra },
@@ -61,7 +61,7 @@ const listOutput = (agents, extra = {}) => JSON.stringify({
 async function run({ text = LONG, row, event, read, entry, second, timeoutMs, signal } = {}) {
   const listed = {
     worktreeId: WORKSPACE, paneKey: PANE, kind: 'chat', agent: 'claude', state: 'done',
-    orcaSessionId: 'orca-1', title: '报表测试', updatedAt: RECEIVED,
+    orcaSessionId: 'orca-1', title: '订单测试', updatedAt: RECEIVED,
     lastAssistantMessage: chatPreview(text), ...row,
   };
   const other = { ...listed, paneKey: 'other:pane', lastAssistantMessage: '其他会话' };
@@ -127,8 +127,8 @@ test('重核使用与第一次相同的列表命令', async () => {
 });
 
 test('换行折叠成一个空格，其他空白保持原样', async () => {
-  const text = `  \n报表  检查。\r\n\r\n第二段\u2028第三段\t结束。\n\n${fill(400)}\n`;
-  assert.ok(chatPreview(text).startsWith('报表  检查。 第二段 第三段\t结束。 '));
+  const text = `  \n订单  检查。\r\n\r\n第二段\u2028第三段\t结束。\n\n${fill(400)}\n`;
+  assert.ok(chatPreview(text).startsWith('订单  检查。 第二段 第三段\t结束。 '));
   assert.equal((await run({ text })).reply, text.trim());
 });
 
@@ -139,19 +139,19 @@ test('截断点正好是换行时，预览末尾保留空格', async () => {
 });
 
 test('截断点拆开 emoji 时预览少一个单元，完整 emoji 则保留', async () => {
-  const split = `${fill(199)}📄${fill(300)}`;
+  const split = `${fill(199)}📦${fill(300)}`;
   assert.equal(chatPreview(split).length, 199);
   assert.equal((await run({ text: split })).reply, split);
 
-  const whole = `${fill(198)}📄${fill(300)}`;
+  const whole = `${fill(198)}📦${fill(300)}`;
   assert.equal(chatPreview(whole).length, 200);
   assert.equal((await run({ text: whole })).reply, whole);
 });
 
 // ---- 预览必须精确对应，不能只比较开头 ----
 
-const SPACED = `报表  检查。\n${fill(600)}`;
-const EMOJI = `${fill(199)}📄${fill(300)}`;
+const SPACED = `订单  检查。\n${fill(600)}`;
+const EMOJI = `${fill(199)}📦${fill(300)}`;
 for (const [name, text, lastAssistantMessage] of [
   ['短前缀', LONG, LONG.slice(0, 20)],
   ['少一个字', fill(600), fill(199)],
@@ -160,11 +160,11 @@ for (const [name, text, lastAssistantMessage] of [
   ['取自中段', LONG, chatPreview(LONG.slice(30))],
   ['连续空格被合并', SPACED, chatPreview(SPACED.replace('  ', ' '))],
   ['换行没有折叠', SPACED, SPACED.slice(0, 200)],
-  ['大小写不同', `Report ${fill(600)}`, chatPreview(`report ${fill(600)}`)],
+  ['大小写不同', `Orders ${fill(600)}`, chatPreview(`orders ${fill(600)}`)],
   ['留有半个代理对', EMOJI, EMOJI.slice(0, 200)],
   ['半个代理对变成替换符', EMOJI, `${fill(199)}\ufffd`],
   ['带省略号', fill(600), `${fill(199)}…`],
-  ['短预览后面多出正文', '好的，报表已经调整。', '好的'],
+  ['短预览后面多出正文', '好的，订单已经调整。', '好的'],
 ]) {
   rejects(`预览不符：${name}`, { text, row: { lastAssistantMessage } });
 }
@@ -211,7 +211,7 @@ for (const [name, second] of [
 ]) {
   rejects(`重核不通过：${name}`, { second });
   rejects(`时钟分离的短回复重核不通过：${name}`, {
-    text: '报表已经调整。', row: SETTLED_ROW, event: SETTLED_EVENT, second,
+    text: '订单已经调整。', row: SETTLED_ROW, event: SETTLED_EVENT, second,
   });
 }
 
@@ -238,7 +238,7 @@ test('重核期间取消立即返回空', async () => {
 
 // ---- Chat 的两个时钟 ----
 
-for (const [name, text] of [['短回复', '报表已经调整。'], ['长回复', LONG]]) {
+for (const [name, text] of [['短回复', '订单已经调整。'], ['长回复', LONG]]) {
   test(`Chat ${name}：本轮结束时间与列表行一致时，允许与 receivedAt 不同`, async () => {
     const { reply, calls } = await run({ text, row: SETTLED_ROW, event: SETTLED_EVENT });
     assert.equal(reply, text);
@@ -312,8 +312,8 @@ test('敏感内容在预览之外时，整段正文都不进入卡片', async ()
 
 for (const text of [
   STEP,
-  '再用 `DebugReportProperties 1` 对比两张表。',
-  '运行 DebugReportProperties 1 后对比两张表。',
+  '再用 `DebugExportProperties 1` 对比两张单。',
+  '运行 DebugExportProperties 1 后对比两张单。',
 ]) {
   test(`调试命令不当标题：${text}`, () => {
     assert.match(render(text).title, /｜Claude · 2E3B$/);
@@ -321,11 +321,11 @@ for (const text of [
 }
 
 for (const [text, topic] of [
-  ['主题：报表分组\n\n再用 DebugReportProperties 1 对比两张表。', '报表分组'],
-  ['## 报表分组\n\n再用 DebugReportProperties 1 对比两张表。', '报表分组'],
-  ['ReportJobController 负责切换版式。\n再用 DebugReportProperties 1 对比两张表。', 'ReportJobController'],
-  ['主题：DebugReportProperties 用法', 'DebugReportProperties 用法'],
-  ['DebugReportComponent 负责切换版式。', 'DebugReportComponent'],
+  ['主题：订单分页\n\n再用 DebugExportProperties 1 对比两张单。', '订单分页'],
+  ['## 订单分页\n\n再用 DebugExportProperties 1 对比两张单。', '订单分页'],
+  ['OrderFileController 负责生成文件。\n再用 DebugExportProperties 1 对比两张单。', 'OrderFileController'],
+  ['主题：DebugExportProperties 用法', 'DebugExportProperties 用法'],
+  ['DebugExportComponent 负责生成文件。', 'DebugExportComponent'],
   ['已改用 OrderExporter 生成文件。', 'OrderExporter'],
   ['OrderExporter 2 个问题已经修复。', 'OrderExporter'],
 ]) {
