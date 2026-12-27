@@ -1,10 +1,12 @@
 # orca-notify 控制工具
 
+[English](#english) · **简体中文**
+
 `orca-notify` 是 Orca Notify Bridge 的可选附件，让 Orca 快捷命令可以调整这台 Windows 电脑的通知设置。插件不含此工具，也不会自动下载或安装。不安装不影响通知。
 
-当前版本为 0.9.0，仅支持 Windows x64。工具本身没有随 Orca Notify Bridge 0.14.0 预览版 preview.2 更新。
+当前版本为 0.9.0，仅支持 Windows x64。工具本身没有随 Orca Notify Bridge 0.14.0 预览版 preview.3 更新。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip)。该链接对应 GitHub 预发布 `v0.14.0-preview.2`。
+下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip)。该链接对应 GitHub 预发布 `v0.14.0-preview.3`。命令列表见[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.zh-CN.md#手机快捷命令)。
 
 ## 工具包内容
 
@@ -89,3 +91,34 @@ sh cli/build.sh /path/to/output
 输出目录必须已存在，且位于仓库之外。省略时使用新建的临时目录，并显示文件路径。
 
 自行构建的文件可能因 Go 版本等差异而与原版 SHA256 不同，此时插件不会运行它。发布新版工具时，需要同步更新 `src/control-tool.mjs`、侧栏说明和本文件中的 SHA256。
+
+## English
+
+`orca-notify` is an optional tool that lets Orca quick commands and local terminals change notification settings on a Windows x64 computer. Notifications work without it. The current version is 0.9.0.
+
+### Verify and install
+
+1. Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) and extract it to a new folder outside `%LOCALAPPDATA%\OrcaNotifyBridge`.
+2. Open PowerShell in that folder and verify the file. Continue only if the result is `True`.
+
+   ```powershell
+   (Get-FileHash .\orca-notify.exe -Algorithm SHA256).Hash -eq '1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe'
+   ```
+
+3. If local control is on, turn it off in **Rules → Quick commands**.
+4. Run `.\orca-notify.exe --install`. It prints nothing on success, copies the tool to `%LOCALAPPDATA%\OrcaNotifyBridge` and adds that folder to your user PATH.
+5. Click **Check again** in the sidebar, turn on local control, then quit and restart Orca completely.
+
+An original 0.9.0 tool that is already installed needs no update. See the [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md#phone-quick-commands) for the commands.
+
+### Uninstall
+
+Turn off local control, then run `.\orca-notify.exe --uninstall` from the folder with the downloaded copy. It removes only its own files and the PATH entry it added. Remove any Orca quick commands yourself.
+
+### Fix an install problem
+
+Verify the downloaded tool and run `--install` again. If an install or uninstall still reports an invalid state, confirm that local control is off and that you are running the downloaded copy. Check `%LOCALAPPDATA%\OrcaNotifyBridge` for files you want to keep, move the whole folder elsewhere, then install again.
+
+The plugin checks only that fixed location and verifies the SHA256 before every run. This detects damaged or replaced files. It cannot protect against malware already running under the same Windows account.
+
+If you share the package, keep `LICENSE` and the three third-party license files.

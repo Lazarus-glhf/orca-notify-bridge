@@ -18,6 +18,7 @@ import re
 import stat
 import subprocess
 import sys
+from urllib.parse import unquote
 import zipfile
 import zlib
 
@@ -33,7 +34,11 @@ CLI_SHA256 = '1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe'
 CLI_DIR = f'orca-notify-{CLI_VERSION}-windows-x64'
 CLI_LICENSES = ('LICENSE-Go.txt', 'LICENSE-go-winio.txt', 'LICENSE-x-sys.txt')
 
-PLUGIN_DOCS = ('LICENSE', 'README.md', 'cli/README.md', 'orca-plugin.json', 'package.json')
+HOME_DOCS = ('README.md', 'README.zh-CN.md')
+GUIDE_DOCS = ('docs/guide.md', 'docs/guide.zh-CN.md', 'docs/maintaining.zh-CN.md')
+PLUGIN_DOCS = ('LICENSE', *HOME_DOCS, 'cli/README.md', *GUIDE_DOCS, 'orca-plugin.json', 'package.json')
+# 这些文档会离开仓库目录单独使用，引用其他文件时须用完整网址。
+STANDALONE_DOCS = ('cli/README.md', 'RELEASE_NOTES.md')
 PLUGIN_DIRS = {'src/': ('.mjs',), 'panel/': ('.html', '.css', '.js', '.svg')}
 REQUIRED = PLUGIN_DOCS + ('cli/main.go',) + tuple(f'bin/{name}' for name in CLI_LICENSES)
 BINARY_SUFFIXES = ('.exe', '.dll', '.com', '.scr', '.msi', '.node', '.so', '.dylib', '.zip')
@@ -54,6 +59,15 @@ MODULE_REF = re.compile(
     r'''(?:\bfrom\s*|\bimport\s*\(?\s*)['"](\.\.?/[^'"]+)['"]'''
     r'''|\bnew URL\(\s*['"](\.\.?/[^'"]+)['"]\s*,\s*import\.meta\.url''')
 HTML_REF = re.compile(r'''\s(?:src|href)="([^"#:]+)"''')
+
+MD_FENCE = re.compile(r'^[ \t]*```.*?^[ \t]*```[ \t]*$', re.M | re.S)
+MD_CODE = re.compile(r'(`+)[^\n]+?\1')
+MD_LINK = re.compile(r'''\]\(([^()\s]+)\)|\s(?:src|href)="([^"]+)"''')
+MD_HEADING = re.compile(r'^#{1,6}[ \t]+(.+?)[ \t]*$', re.M)
+URL_SCHEME = re.compile(r'(?:[a-z][a-z0-9+.-]*:|//)', re.I)
+REPO_LINK = re.compile(
+    r'https://github\.com/Lazarus-glhf/orca-notify-bridge/'
+    r'(releases/tag|releases/download|blob)/([^/#]+)/?(.*)')
 
 
 class Rejected(Exception):
@@ -232,8 +246,9 @@ def check_metadata(files, expected=None):
         problems.append(f'package.json 版本 {package.get("version")!r} 与插件版本 {version} 不同')
     if expected and version != expected:
         problems.append(f'插件版本 {version} 不是指定的 {expected}')
-    if version not in text(files, 'README.md').partition('\n')[0]:
-        problems.append(f'README.md 首行没有版本 {version}')
+    for name in HOME_DOCS:
+        if version not in text(files, name).partition('\n')[0]:
+            problems.append(f'{name} 首行没有版本 {version}')
 
     for name, value in (('orca-plugin.json', plugin), ('package.json', package)):
         if value.get('license') != 'MIT':
@@ -281,6 +296,56 @@ def check_references(files):
     return problems
 
 
+def anchors(markdown):
+    """按 GitHub 的规则返回文档中的标题锚点。"""
+    found, seen = set(), {}
+    for title in MD_HEADING.findall(MD_FENCE.sub('', markdown)):
+        slug = re.sub(r'[^\w\- ]', '', title.lower()).replace(' ', '-')
+        count = seen.get(slug, 0)
+        seen[slug] = count + 1
+        found.add(f'{slug}-{count}' if count else slug)
+    return found
+
+
+def check_links(files, version):
+    """离线检查文档中的相对链接、标题锚点，以及指向本仓库标签的网址。"""
+    problems, tags = [], set()
+    packaged = set(plugin_names(files))
+    assets = (f'orca-notify-bridge-{version}.zip', f'{CLI_DIR}.zip')
+    documents = {name for name in (*packaged, *STANDALONE_DOCS) if name.endswith('.md') and name in files}
+    for name in sorted(documents):
+        source = MD_CODE.sub('', MD_FENCE.sub('', text(files, name)))
+        for link in (a or b for a, b in MD_LINK.findall(source)):
+            own = REPO_LINK.match(link)
+            if own:
+                kind, tag, rest = own.groups()
+                tags.add(tag)
+                if kind == 'releases/download' and rest not in assets:
+                    problems.append(f'{name} 的附件名称无效：{link}')
+                if kind != 'blob':
+                    continue
+                path, _, anchor = unquote(rest).partition('#')
+                known = files
+            elif URL_SCHEME.match(link):
+                continue
+            else:
+                path, _, anchor = unquote(link).partition('#')
+                if path and name in STANDALONE_DOCS:
+                    problems.append(f'{name} 会单独分发，须使用完整网址：{link}')
+                    continue
+                path = posixpath.normpath(posixpath.join(posixpath.dirname(name), path)) if path else name
+                known = packaged | {name}
+            if path not in known:
+                problems.append(f'{name} 链接了不存在或包外的文件：{link}')
+            elif anchor and anchor not in anchors(text(files, path)):
+                problems.append(f'{name} 链接的标题不存在：{link}')
+    if len(tags) > 1:
+        problems.append(f'文档链接使用了不同的标签：{"、".join(sorted(tags))}')
+    problems += [f'文档链接的标签与版本 {version} 不符：{tag}' for tag in sorted(tags)
+                 if tag != f'v{version}' and not tag.startswith(f'v{version}-')]
+    return problems
+
+
 def check_cli(files):
     problems = []
     if f'const version = "{CLI_VERSION}"' not in text(files, 'cli/main.go'):
@@ -306,7 +371,7 @@ def check(root, ref, expected=None, base=None):
     tree, files, problems = read_tree(root, ref)
     problems += check_files(files)
     version, found = check_metadata(files, expected)
-    problems += found + check_references(files) + check_cli(files)
+    problems += found + check_references(files) + check_links(files, version) + check_cli(files)
     if base:
         problems += check_base(root, files, base)
     if problems:

@@ -37,7 +37,11 @@ def sample():
     }
     files = {
         'LICENSE': (ROOT / 'LICENSE').read_bytes(),
-        'README.md': f'# 示例 {VERSION}\n'.encode(),
+        'README.md': f'# Sample {VERSION}\n\n[中文](README.zh-CN.md) [Guide](docs/guide.md#setup)\n'.encode(),
+        'README.zh-CN.md': f'# 示例 {VERSION}\n\n[English](README.md) [指南](docs/guide.zh-CN.md#设置)\n'.encode(),
+        'docs/guide.md': b'# Guide\n\n## Setup\n\n[Home](../README.md)\n',
+        'docs/guide.zh-CN.md': '# 指南\n\n## 设置\n\n[首页](../README.zh-CN.md)\n'.encode(),
+        'docs/maintaining.zh-CN.md': '# 维护\n\n[工具](../cli/README.md)\n'.encode(),
         'orca-plugin.json': json.dumps(plugin).encode(),
         'package.json': json.dumps({'version': VERSION, 'license': 'MIT'}).encode(),
         'cli/README.md': f'{release.CLI_VERSION} {release.sha256(EXE)}\n'.encode(),
@@ -64,6 +68,9 @@ def png(width=1600, height=1000):
 
 
 COVER, SHOT = 'images/cover.png', 'images/overview.png'
+DOCS = ['LICENSE', 'README.md', 'README.zh-CN.md', 'cli/README.md',
+        'docs/guide.md', 'docs/guide.zh-CN.md', 'docs/maintaining.zh-CN.md']
+REPO = 'https://github.com/Lazarus-glhf/orca-notify-bridge'
 
 
 def add_gallery(files, **changes):
@@ -123,8 +130,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual((first / name).read_bytes(), (second / name).read_bytes())
         with zipfile.ZipFile(first / plugin) as archive:
             self.assertEqual(archive.namelist(), [
-                'LICENSE', 'README.md', 'cli/README.md', 'orca-plugin.json', 'package.json',
-                'panel/index.html', 'panel/panel.js', 'src/tool.mjs', 'src/worker.mjs'])
+                *DOCS, 'orca-plugin.json', 'package.json', 'panel/index.html', 'panel/panel.js', 'src/tool.mjs', 'src/worker.mjs'])
         with zipfile.ZipFile(first / cli) as archive:
             self.assertEqual(archive.namelist(), sorted(
                 f'{release.CLI_DIR}/{name}'
@@ -148,7 +154,7 @@ class ReleaseTest(unittest.TestCase):
         release.build(self.repo, self.tree(files), self.exe, out)
         with zipfile.ZipFile(out / f'orca-notify-bridge-{VERSION}.zip') as archive:
             self.assertEqual(archive.namelist(), [
-                'LICENSE', 'README.md', 'cli/README.md', COVER, SHOT, 'orca-plugin.json',
+                *DOCS, COVER, SHOT, 'orca-plugin.json',
                 'package.json', 'panel/index.html', 'panel/panel.js', 'src/tool.mjs', 'src/worker.mjs'])
             for name in (COVER, SHOT):
                 self.assertEqual(archive.read(name), files[name])
@@ -232,6 +238,40 @@ class ReleaseTest(unittest.TestCase):
             'src/tool.mjs': f['src/tool.mjs']
             + b"new URL('../bin/orca-notify.exe', import.meta.url);\n"}))
 
+    def test_requires_bilingual_docs(self):
+        self.rejected('缺少文件或内容为空：README.zh-CN.md', lambda f: f.pop('README.zh-CN.md'))
+        self.rejected('缺少文件或内容为空：docs/guide.md', lambda f: f.update({'docs/guide.md': b''}))
+        self.rejected('README.zh-CN.md 首行没有版本', lambda f: f.update({'README.zh-CN.md': '# 示例\n'.encode()}))
+
+    def test_rejects_broken_document_links(self):
+        def link(name, target):
+            return lambda f: f.update({name: f.get(name, b'') + f'\n[x]({target})\n'.encode()})
+        for name, target, message in (
+                ('README.md', 'docs/missing.md', '不存在或包外的文件'),
+                ('README.md', 'test/a.test.mjs', '不存在或包外的文件'),
+                ('docs/guide.md', '../../README.md', '不存在或包外的文件'),
+                ('README.md', '#missing', '标题不存在'),
+                ('README.md', 'docs/guide.zh-CN.md#setup', '标题不存在'),
+                ('cli/README.md', '../README.md', '须使用完整网址'),
+                ('README.md', f'{REPO}/blob/v{VERSION}-preview.3/docs/missing.md', '不存在或包外的文件'),
+                ('README.md', f'{REPO}/blob/v{VERSION}-preview.3/docs/guide.md#missing', '标题不存在'),
+                ('README.md', f'{REPO}/releases/download/v{VERSION}/other.zip', '附件名称无效'),
+                ('README.md', f'{REPO}/releases/tag/v9.9.9', '标签与版本')):
+            with self.subTest(name=name, target=target):
+                self.rejected(message, link(name, target))
+
+        def mixed(files):
+            link('README.md', f'{REPO}/releases/tag/v{VERSION}-preview.2')(files)
+            link('RELEASE_NOTES.md', f'{REPO}/releases/tag/v{VERSION}-preview.3')(files)
+        self.rejected('不同的标签', mixed)
+
+    def test_ignores_external_links_and_code(self):
+        files = sample()
+        files['README.md'] += (
+            '\n## 设置、预览\n\n## 设置、预览\n\n[a](#设置预览) [b](#设置预览-1) [c](https://example.test/x#y)\n'
+            '`[d](missing.md)`\n\n```md\n# 代码\n[e](missing.md)\n```\n').encode()
+        release.check(self.repo, self.tree(files))
+
     def test_rejects_wrong_or_linked_exe(self):
         self.exe.write_bytes(b'other')
         with self.assertRaisesRegex(release.Rejected, 'SHA256 不符'):
@@ -272,6 +312,18 @@ class ManifestGalleryTest(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual(list(images), [
             'images/cover.png', 'images/overview.png', 'images/rules.png', 'images/services.png'])
+
+
+class DocumentLinksTest(unittest.TestCase):
+    def test_real_documents_have_valid_links(self):
+        names = [*release.PLUGIN_DOCS, 'RELEASE_NOTES.md']
+        files = {name: (ROOT / name).read_bytes() for name in names}
+        images, _ = release.gallery(files)
+        files.update({name: (ROOT / name).read_bytes() for name in images})
+        version = json.loads(files['orca-plugin.json'])['version']
+        self.assertEqual(release.check_links(files, version), [])
+        self.assertIn('](README.zh-CN.md)', files['README.md'].decode())
+        self.assertIn('](README.md)', files['README.zh-CN.md'].decode())
 
 
 class PinnedHashTest(unittest.TestCase):

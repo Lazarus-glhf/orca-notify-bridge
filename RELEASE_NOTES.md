@@ -1,56 +1,103 @@
-# Orca Notify Bridge 0.14.0 预览版（preview.2）
+# Orca Notify Bridge 0.14.0 Preview 3
 
-> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.2`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
+**English** · [简体中文](#简体中文)
 
-Orca Notify Bridge 将 Orca 的 Agent 任务通知发送到你配置的一个 HTTPS 服务，支持 Apprise、飞书卡片、Discord、Slack、企业微信群机器人和自定义 JSON。
+Get Orca agent task notifications on your phone or in your team chat, through one HTTPS service that you choose.
 
-*GitHub preview build for testing. New features are awaiting verification on real devices. The interface defaults to Simplified Chinese and can be switched to English at the bottom of the Overview page. See the [English quick start](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md#quick-start).*
+> **Preview release** The GitHub tag is `v0.14.0-preview.3`, and the plugin reports version `0.14.0`. There is no stable release yet, and the plugin is not listed in a marketplace. New features are awaiting checks on real devices.
 
-## 本次更新
+### New in Preview 3
 
-使用虚构的 Demo 和订单导出示例，并更新了展示图片和回归保护。真实通知行为和控制工具不变，新增功能仍待实机验收。
+- **Four-step setup checklist** Connect a service, test it, turn on real notifications and confirm that one arrived. You can skip the checklist and return to it later.
+- **Language follows Orca** Simplified and Traditional Chinese use the Simplified Chinese interface. Other or unknown languages use English. You can still choose a language yourself.
+- **Bilingual documentation** The English and Chinese home pages and guides are included in the plugin package.
 
-*This preview uses fictional Demo and order export examples, with updated gallery images and regression safeguards. Actual notification behavior and the control tool are unchanged. New features are still awaiting verification on real devices.*
+The `orca-notify` control tool is unchanged at 0.9.0.
 
-## 下载
+### Downloads
+
+| File | Purpose |
+| --- | --- |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip) | The plugin, required |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) | Optional phone and terminal controls, Windows x64 only |
+
+### Install
+
+You need Orca 1.4.277 or later and an HTTPS service that can receive notifications.
+
+1. Extract the plugin to a new permanent folder.
+2. Add the folder in Orca under **Settings → Plugins → Development folders**, review the permissions and enable the plugin.
+3. Open Notify Bridge and follow the four steps on the Overview page.
+
+A manual test uses the network immediately and bypasses the main switch, mutes, quiet hours, filters and send policy. Real notifications follow all of these rules.
+
+### Also in 0.14.0
+
+- Quiet hours, rule presets, and workspace and agent filters
+- Presets for Discord, Slack and WeCom group bots, alongside Apprise, Feishu cards and custom JSON
+- Service error detection for official Feishu, Lark and WeCom bots
+- Manual resend within 5 minutes, and an optional single retry for receivers that support `Idempotency-Key`
+- Idle detection on macOS and Linux X11, with computer idle only on GNOME Wayland
+- Export and import of non-sensitive preferences
+
+### Before you use it
+
+- Reading replies and questions, Orca Bot muting and local control require Windows.
+- Notifications may include the workspace name, session title, agent, status and time. A session title may contain part of your first message and can be turned off.
+- Reading replies, questions and approval titles is off by default. Sensitive data detection can miss things.
+- If any Orca Bot mute is on, a local ownership query may return text from other workspaces. The plugin uses only the ownership, host, status and time fields. It does not save or send the rest.
+- "Sent" means that the service accepted the request. Check your receiver to confirm delivery.
+- A manual resend can cause a duplicate.
+
+Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.md), [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md) and [control tool instructions](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md).
+
+## 简体中文
+
+通过你选定的一个 HTTPS 服务，在手机或团队群聊中接收 Orca 的 Agent 任务通知。
+
+> **预览版** GitHub 标签为 `v0.14.0-preview.3`，插件内显示的版本为 `0.14.0`。目前没有正式版，也没有上架插件市场。新增功能仍待实机验收。
+
+### preview.3 更新
+
+- **四步清单**　依次连接服务、测试、开启真实通知，并确认收到。清单可以跳过，之后也能重新打开。
+- **语言跟随 Orca**　简体和繁体中文使用现有的简体中文界面，其他语言或无法识别时使用英文，也可手动选择。
+- **双语文档**　插件包内附英文和简体中文的首页与指南。
+
+`orca-notify` 控制工具仍为 0.9.0，没有变化。
+
+### 下载
 
 | 文件 | 用途 |
 | --- | --- |
-| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
-| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知。版本没有变化 |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) | 可选的手机和终端控制工具，仅 Windows x64 |
 
-普通通知只需要插件包。
-
-## 0.14.0 主要变化
-
-- **免打扰与过滤**　可设定时免打扰，用规则预设收窄通知类型，并按工作区或 Agent 只通知或不通知。默认全部关闭，被拦截的通知不补发。
-- **更多服务**　新增 Discord、Slack 和企业微信群机器人预设，只接受官方 Webhook 地址。保存失败时会指出具体原因。
-- **业务错误识别**　飞书、Lark 和企业微信的官方机器人返回 HTTP 2xx 但业务码报错时，显示为业务失败。
-- **手动重发**　最近一条发送失败的通知在内存中保留 5 分钟，确认后可重新发送。
-- **自动重试**　默认关闭。确认接收端支持 `Idempotency-Key` 去重后才能开启，仅对暂时性失败重试一次。
-- **macOS 和 Linux**　两种不活跃策略支持 macOS 和 Linux X11，GNOME Wayland 只支持「操作系统不活跃时发送」。
-- **导出与导入偏好**　以 JSON 转移非敏感偏好，导入前先预览差异。不含服务、密钥、自定义文字、免打扰与过滤规则和总开关。
-- **语言**　「概览」页底部可选简体中文或 English，默认中文。面板和内置通知随之切换，用户原文和自定义模板保持不变。
-
-## 安装与测试
+### 安装
 
 需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。
 
-1. 将插件包解压到固定的新文件夹，在 Orca 的 Settings → Plugins → Development folders 中添加该文件夹，核对权限后启用。
-2. 在 Notify Bridge 侧栏的「服务」页选择格式，填写地址和需要的请求头，核对外发内容后点击「保存目标」。
-3. 点击「发送测试通知」，在手机等接收端确认收到。
-4. 打开顶部的总开关。默认在 Orca 连续 3 分钟不活跃后发送。想立即收到通知，可在「规则 → 发送策略」选择「永远发送」并保存。
+1. 将插件包解压到固定的新文件夹。
+2. 在 Orca 的 **Settings → Plugins → Development folders** 中添加该文件夹，核对权限后启用。
+3. 打开 Notify Bridge，按「概览」页的四步清单操作。
 
-请按手边已有的平台和通知渠道选测，无需全部具备。测试通知使用模拟内容，反馈时无需提供服务地址或密钥。
+手动测试会立即联网，并绕过总开关、静音、免打扰、过滤和发送策略。真实通知遵守这些规则。
 
-详细说明见 [README](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md)，测试项目见[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md#预览版验收清单)，控制工具的校验和安装方法见[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/cli/README.md)。
+### 0.14.0 的其他变化
 
-## 使用前请了解
+- 新增定时免打扰、规则预设、工作区过滤和 Agent 过滤。
+- 在 Apprise、飞书卡片和自定义 JSON 之外，新增 Discord、Slack 和企业微信群机器人预设。
+- 可识别飞书、Lark 和企业微信官方机器人的业务错误。
+- 发送失败后 5 分钟内可手动重发。接收端支持 `Idempotency-Key` 时，可开启一次自动重试。
+- 不活跃检测支持 macOS 和 Linux X11，GNOME Wayland 只支持操作系统不活跃。
+- 可导出与导入非敏感偏好。
 
-- 完整功能仅支持 Windows。回复与问题读取、Orca Bot 静音和本机控制都需要 Windows。
-- Linux 检测依赖 `/usr/bin` 中已有的 `gdbus`、`xprintidle` 或 `xprop`，插件不会自动安装。无法确认是否活跃时不发送。
-- 「已发送」不代表手机已收到。除上述官方飞书、Lark 和企业微信机器人外，只按 HTTP 状态判断。
-- 手动重发可能造成重复通知。自动重试是否重复取决于接收端的去重能力。
-- 通知默认可能包含工作区名、会话标题、Agent、状态和时间。会话标题可能含首条消息片段，可以关闭。
-- 读取回复、问题和授权标题默认关闭。敏感信息识别可能漏判，开启前请确认可以把这些内容发给所配置的服务及其下游渠道。
-- 开启任一 Orca Bot 静音后，插件会在本机查询工作区归属，返回的数据可能包含其他工作区的正文。插件只在内存中使用归属、主机、状态和时间字段，不保存或外发其余内容。
+### 使用前请了解
+
+- 读取回复与问题、Orca Bot 静音和本机控制需要 Windows。
+- 通知可能包含工作区名、会话标题、Agent、状态和时间。会话标题可能含首条消息片段，可以关闭。
+- 读取回复、问题和授权标题默认关闭。敏感信息识别可能漏判。
+- 开启任一 Orca Bot 静音后，本机归属查询可能返回其他工作区的正文。插件只使用归属、主机、状态和时间字段，不保存或外发其余内容。
+- 「已发送」表示服务接收了请求，是否送达请以接收端为准。
+- 手动重发可能造成重复通知。
+
+详见[首页](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.zh-CN.md)、[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.zh-CN.md)、[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md)和[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/maintaining.zh-CN.md#预览版验收清单)。
