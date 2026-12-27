@@ -19,6 +19,7 @@
 - 随包文档之间使用相对链接，在主分支、迭代分支和解压后的插件包中都指向同一版本的文件。
 - `cli/README.md` 会单独放入控制工具包，`RELEASE_NOTES.md` 用于 GitHub 发布页。两者引用仓库文件时使用带标签的完整网址。
 - 所有带标签的仓库链接须使用同一个预发布标签。标签创建并上传附件后，这些网址才能打开。
+- 新预览版发布后再同步到 `main`。目前仍未发布正式版，文档中请勿写成正式发布。
 
 打包脚本会检查相对链接、标题锚点、标签和附件名称，不联网。
 
@@ -30,14 +31,14 @@
 
 ```bash
 # 只校验版本、许可、权限、文件类型、引用和文档链接
-npm run release:check -- --ref HEAD --version 0.14.0 --base 46052dc
+npm run release:check -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.2
 
 # 校验后生成两个 ZIP
-npm run release:build -- --ref HEAD --version 0.14.0 --base 46052dc \
+npm run release:build -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.2 \
   --exe /仓库外/orca-notify.exe --out /仓库外/输出目录
 ```
 
-`--base` 用于确认第三方许可与该提交逐字节相同。`--ref` 也接受标签或树 ID。输出目录会得到以下文件，已有内容不同的同名文件时停止，不覆盖。
+`--base` 用于确认第三方许可与基线逐字节相同，这里使用上一个预览版的标签，本机仓库中须已有该标签。`--ref` 也接受标签或树 ID。输出目录会得到以下文件，已有内容不同的同名文件时停止，不覆盖。
 
 - `orca-notify-bridge-0.14.0.zip`，插件运行所需的文件、双语文档和展示图片，根部即为 `orca-plugin.json`。
 - `orca-notify-0.9.0-windows-x64.zip`，独立控制工具、说明、项目许可和第三方许可。只接受 SHA256 与原版一致的 exe。
@@ -50,12 +51,13 @@ npm run release:build -- --ref HEAD --version 0.14.0 --base 46052dc \
 
 ## 测试
 
-`npm test` 无需外部依赖，未设置下面两个环境变量时跳过浏览器用例。修改 `panel/` 后，可用已有的 playwright-core 和 Chromium 系浏览器运行交互测试，全程不联网。
+`npm test` 需要 Node.js 22 或更新版本，打包测试另需 Python 3 和 Git，无需安装 npm 依赖。未设置下面两个环境变量时跳过浏览器用例。修改 `panel/` 后，可用已有的 playwright-core 和 Chromium 系浏览器运行交互测试，全程不联网。
 
 ```bash
 PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome \
   node --test test/panel.browser.mjs test/diagnostics.browser.mjs test/rules.browser.mjs \
-  test/services.browser.mjs test/delivery.browser.mjs test/preferences.browser.mjs
+  test/services.browser.mjs test/delivery.browser.mjs test/preferences.browser.mjs \
+  test/guide.browser.mjs test/i18n.browser.mjs
 ```
 
 自动化测试使用虚构数据和模拟的系统工具，不能代替实机验收。
@@ -85,11 +87,15 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 - [ ] 从 ZIP 安装并启用，诊断信息中的版本为 `0.14.0`。
 - [ ] 新建配置并保存，重启 Orca 后设置仍然保留。
-- [ ] 首次使用时显示四步清单，可跳过和重新打开，重启后保留进度。
-- [ ] 清单不自动发送、开启总开关或修改策略，确认收到真实通知后才完成。更换服务后测试确认失效。
+- [ ] 首次使用时显示四步引导，可跳过和重新打开，重启后保留已确认的测试进度。
+- [ ] 已保存过服务的旧用户升级后不自动显示引导，可从「概览」页底部打开，原有设置不变。
+- [ ] 引导不自动发送、开启总开关或修改策略，点击「已收到真实通知」后才完成。
+- [ ] 每次保存目标都会关闭总开关，并清除之前的测试确认。
 - [ ] 总开关关闭、临时静音、免打扰或选择「永远不发送」时，手动测试仍会联网发送一条模拟消息。
 - [ ] 用默认策略和「永远发送」各收到一次真实通知。
-- [ ] Orca 使用简体或繁体中文时显示简体中文，使用其他语言或无法识别时显示英文。
+- [ ] 「跟随 Orca」时，简体和繁体中文都显示简体中文，其他语言显示英文。
+- [ ] 「跟随 Orca」时，首次打开侧栏前的通知为英文。同步后重启 Orca，不打开侧栏也沿用上一次的中文或英文。
+- [ ] 切换 Orca 语言并重新载入面板后，面板和内置通知随之更新。
 - [ ] 手动选择语言后，面板和内置通知随之改变，用户原文和自定义模板不变，重启后仍为所选语言。
 - [ ] 从 Discord、Slack 和企业微信中选择手边已有的渠道，发送测试通知并在接收端确认，填错地址时提示具体原因。
 - [ ] 有飞书、Lark 或企业微信官方机器人时，机器人拒绝消息后显示「业务失败」。
@@ -107,8 +113,8 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 ### 0.14.0 预览版
 
-- preview.3 新增四步清单，语言默认跟随 Orca，并提供双语首页和指南。
-- preview.2 改用虚构的 Demo 和订单导出示例，更新展示图片和回归保护。
+- preview.3 新增四步引导，语言默认跟随 Orca，并提供双语首页和指南。
+- preview.2 更新通知示例和展示图片。
 - 新增免打扰与过滤，包括定时免打扰、规则预设、工作区过滤和 Agent 过滤，默认全部关闭。
 - 新增 Discord、Slack 和企业微信群机器人预设，保存失败时指出具体原因。
 - 可识别飞书、Lark 和企业微信官方机器人的业务错误。

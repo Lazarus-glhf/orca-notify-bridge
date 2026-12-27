@@ -94,31 +94,92 @@ sh cli/build.sh /path/to/output
 
 ## English
 
-`orca-notify` is an optional tool that lets Orca quick commands and local terminals change notification settings on a Windows x64 computer. Notifications work without it. The current version is 0.9.0.
+`orca-notify` is an optional companion to Orca Notify Bridge. It lets Orca quick commands change the notification settings on this Windows computer. The plugin does not include, download or install it, and notifications work without it.
 
-### Verify and install
+The current version is 0.9.0, for Windows x64 only. The tool itself did not change in Orca Notify Bridge 0.14.0 Preview 3. Its help and error messages are in Chinese.
 
-1. Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) and extract it to a new folder outside `%LOCALAPPDATA%\OrcaNotifyBridge`.
-2. Open PowerShell in that folder and verify the file. Continue only if the result is `True`.
+Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) from the GitHub pre-release `v0.14.0-preview.3`. The commands are listed in the [full guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md#phone-quick-commands).
+
+### Package contents
+
+```text
+orca-notify-0.9.0-windows-x64/
+├── orca-notify.exe
+├── README.md               This file
+├── LICENSE                 The tool's own code (MIT)
+├── LICENSE-Go.txt          Go standard library and runtime
+├── LICENSE-go-winio.txt    github.com/Microsoft/go-winio
+└── LICENSE-x-sys.txt       golang.org/x/sys
+```
+
+If you share or repackage the tool, keep `LICENSE` and the three third-party licenses. In the source repository, the first is at the top level and the others are in `bin/`.
+
+### Verify
+
+Extract the package to a new folder outside `%LOCALAPPDATA%\OrcaNotifyBridge`. Open PowerShell in that folder and run this command.
+
+```powershell
+(Get-FileHash .\orca-notify.exe -Algorithm SHA256).Hash -eq '1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe'
+```
+
+Continue only if the result is `True`. If it is `False`, do not run the tool. Download it again and repeat the check.
+
+On Linux or macOS, compare the value with `sha256sum orca-notify.exe` or `shasum -a 256 orca-notify.exe`.
+
+### Install or update
+
+1. If **Allow control by this user's local processes** is on, turn it off in **Rules → Quick commands** so that the file is not in use.
+2. Run this command in the extracted folder.
 
    ```powershell
-   (Get-FileHash .\orca-notify.exe -Algorithm SHA256).Hash -eq '1a8a59370922debda84d8fc9f867c6b9284b9f94a9270580a97204973f995ebe'
+   .\orca-notify.exe --install
    ```
 
-3. If local control is on, turn it off in **Rules → Quick commands**.
-4. Run `.\orca-notify.exe --install`. It prints nothing on success, copies the tool to `%LOCALAPPDATA%\OrcaNotifyBridge` and adds that folder to your user PATH.
-5. Click **Check again** in the sidebar, turn on local control, then quit and restart Orca completely.
+   It prints nothing on success. The tool is copied to `%LOCALAPPDATA%\OrcaNotifyBridge\orca-notify.exe`, and that folder is added to your user PATH.
+3. Return to the sidebar, click **Check again**, then turn on local control.
+4. Quit and restart Orca completely so that new terminals can find `orca-notify`.
 
-An original 0.9.0 tool that is already installed needs no update. See the [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md#phone-quick-commands) for the commands.
+If the plugin installed the original 0.9.0 tool earlier, you do not need to reinstall it. Your existing switch and mute settings still apply.
 
 ### Uninstall
 
-Turn off local control, then run `.\orca-notify.exe --uninstall` from the folder with the downloaded copy. It removes only its own files and the PATH entry it added. Remove any Orca quick commands yourself.
+1. Turn off local control in the sidebar. The current mute is kept.
+2. Run this command in the extracted folder.
 
-### Fix an install problem
+   ```powershell
+   .\orca-notify.exe --uninstall
+   ```
 
-Verify the downloaded tool and run `--install` again. If an install or uninstall still reports an invalid state, confirm that local control is off and that you are running the downloaded copy. Check `%LOCALAPPDATA%\OrcaNotifyBridge` for files you want to keep, move the whole folder elsewhere, then install again.
+   It prints nothing on success. The tool removes only the files it installed and the PATH entry it added.
+3. Remove any quick commands that you added to Orca.
 
-The plugin checks only that fixed location and verifies the SHA256 before every run. This detects damaged or replaced files. It cannot protect against malware already running under the same Windows account.
+Always install and uninstall with the downloaded copy, and keep the `.\` prefix. The installed tool cannot update or uninstall itself. If you deleted the extracted folder, download and verify the tool again.
 
-If you share the package, keep `LICENSE` and the three third-party license files.
+### When the plugin runs it
+
+- The plugin checks only the fixed location above. It does not search PATH or accept another path.
+- It verifies the SHA256 before every run and does not run a file that differs. Symbolic links and directory junctions are refused.
+- While local control is off, the plugin only reads and verifies the file. When you turn it on, and while it stays on, the plugin uses `--installed` to check the installation, `--bridge` to open the local pipe and `status` to test the connection.
+- Verification detects damaged or replaced files. It cannot protect against malware already running under the same Windows account.
+
+### Common problems
+
+| Sidebar message | What to do |
+| --- | --- |
+| The control tool was not found | Follow "Install or update". |
+| The installed tool failed verification | Run `--install` again with a verified original copy. |
+| The install record or user PATH is wrong | Run `--install` again with a verified original copy. |
+
+If `--install` or `--uninstall` reports `控制工具安装状态异常`, the installation is in an invalid state. First confirm that local control is off and that you are running the tool from the extracted folder. If the installed file does not match the install record, the tool will not overwrite or remove it. Check that `%LOCALAPPDATA%\OrcaNotifyBridge` contains nothing you want to keep, move the whole folder elsewhere, then install again.
+
+### Build from source
+
+You need Go 1.21 or later.
+
+```sh
+sh cli/build.sh /path/to/output
+```
+
+The output folder must already exist and be outside the repository. If you leave it out, a new temporary folder is used and the file path is printed.
+
+Your build may have a different SHA256 from the original, for example because of the Go version. The plugin will not run it in that case. When you release a new version of the tool, update the SHA256 in `src/control-tool.mjs`, the sidebar instructions and this file.

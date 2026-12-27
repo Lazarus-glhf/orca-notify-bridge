@@ -6,6 +6,7 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 - [Install from GitHub](#install-from-github)
 - [The sidebar and saving](#the-sidebar-and-saving)
+- [Language](#language)
 - [Send policies](#send-policies)
 - [Quiet hours and filters](#quiet-hours-and-filters)
 - [Message services](#message-services)
@@ -20,7 +21,7 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 ## Install from GitHub
 
-The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. This command installs the current `main` branch, which may differ from the preview package. To test a specific preview, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3).
+The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. This command installs the current `main` branch. Each new preview is synced to `main` after it is published, so `main` may be behind for a while. It is still a preview, not a stable release. To test a specific preview, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3).
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -34,20 +35,53 @@ The title, current status and main switch stay at the top. Settings are grouped 
 
 | Page | Contents |
 | --- | --- |
-| Overview | Setup checklist, send conditions, notification types, example, latest result, resend, preferences and language |
+| Overview | Setup guide, send conditions, notification types, example, latest result, resend, preferences and language |
 | Rules | Notification types, send policy, quiet hours and filters, Orca Bot and quick commands |
 | Message | Draft preview, reply and fields, notification style |
 | Service | Address, headers, outgoing data review, request preview, test and automatic retry |
 
-The main switch, notification types, Orca Bot mutes and local control save instantly. Other settings have their own save button.
+The main switch, notification types, Orca Bot mutes, local control and language save instantly. Automatic retry also saves instantly, after you confirm that your receiver supports it. The send policy, quiet hours and filters, reply and fields, notification style and message service each have their own save button.
 
 Drafts are kept when you change pages, and a dot marks a tab with unsaved changes. Save before you close the sidebar, because unsaved input may be lost. The Overview example uses saved settings, and the Message preview uses the current draft. Both are simulated and built offline.
 
 Press Esc, use the back button or click the current tab again to leave a subpage. If a confirmation or help section is open, Esc closes that first. When a tab has focus, the arrow keys, Home and End move between tabs.
 
-### The setup checklist
+### The setup guide
 
-The checklist appears on first use when no service is set up. You can skip it and open it again from the bottom of the Overview page. It stores only your progress and confirmations, with no service address or notification content. Setup is complete once you see a real notification on your receiver and confirm it. Changing the service resets the test confirmation.
+The guide appears on first use when no service is set up. It never sends a message, turns on notifications or changes a policy by itself.
+
+| Step | What completes it |
+| --- | --- |
+| 1. Save the message service | You click **Save target**. This turns the main switch off. |
+| 2. Test that messages arrive | You find the test message on your receiver and click **Received, continue**, or click **Skip the test**. |
+| 3. Check and turn on notifications | You click **Turn on notifications** and the current settings allow sending. |
+| 4. Receive the first real notification | You find a real notification on your receiver and click **I received it**. |
+
+- **Existing users** If a service is already saved when you upgrade, the guide stays closed. Click **Setup guide** at the bottom of the Overview page to open it. It uses your saved service and changes no settings.
+- **Confirming delivery** A successful response from the service does not complete a step. If nothing arrived, click **Not received** to see what to check. **I received it** appears only after the plugin has tried to send a real notification to the current service. If you restart Orca before confirming, wait for another one.
+- **Skipping** **Skip the test** applies only while the panel stays loaded and does not count as a confirmation. **Skip the guide for now** closes the guide. When you reopen it, your progress is kept. If you reopen a completed guide, it starts over.
+- **Saving the service again** Every save turns the main switch off and resets the test confirmation, so test again and turn notifications back on.
+- **What is stored** Only the guide status and whether you confirmed a test. No service address or notification content is included.
+
+## Language
+
+The setting is at the bottom of the Overview page and saves instantly.
+
+| Option | Result |
+| --- | --- |
+| Follow Orca (default) | Simplified Chinese when Orca uses Simplified or Traditional Chinese, and English for every other language |
+| 简体中文 | Always Simplified Chinese |
+| English | Always English |
+
+Orca provides its language only when the sidebar panel loads, so **Follow Orca** works like this.
+
+- **Before the first sync** The plugin uses English, including in notifications. If you upgraded and have never chosen a language, open the sidebar once to sync.
+- **After a sync** The plugin remembers the last result, Chinese or English, and keeps using it when the sidebar is closed or Orca restarts.
+- **After you change the Orca language** Reload the panel by closing and reopening Notify Bridge. Until then, the previous language stays in use.
+
+A language you choose yourself always takes priority and is kept after a restart. Switch back to **Follow Orca** at any time.
+
+The setting applies to the panel, status bar, built-in notification text and quick command results. Session titles, replies and custom templates stay as written. Changing the language does not cancel pending notifications.
 
 ## Send policies
 
@@ -84,7 +118,7 @@ On Linux, the plugin uses only tools already in `/usr/bin`. It never installs so
 
 When a target is saved and notifications are on, Windows uses one hidden PowerShell process to read the time of the last input. macOS and Linux run the tools above about once a second. Detection does not read keystrokes, pointer positions or window titles. Very short window switches may be missed. At startup, the time away from Orca is estimated from system idle time.
 
-If monitoring is unavailable, a notification waits at most the set time plus 30 seconds when late sending is on, or 30 seconds when it is off. Monitoring stops when you choose **Always send** or **Never send**, turn notifications off or disable the plugin.
+If monitoring is unavailable, a notification waits at most the set time plus 30 seconds when late sending is on, or 30 seconds when it is off. Monitoring stops when you choose **Always send** or **Never send**, set a temporary mute, turn notifications off or disable the plugin.
 
 ## Quiet hours and filters
 
@@ -172,7 +206,7 @@ Workspace names show up to 40 characters. Names with paths, credentials, markup 
 
 ### Device alias and service keyword
 
-Set a different **Device alias** on each computer to tell notifications apart. It appears at the start of the title by default, and you can move it to the end of the body. The plugin never reads the system host name.
+Set a different **Device alias** on each computer to tell notifications apart. It appears at the start of the title by default, for example `【Home】⚠️ Needs attention | Order export · 7A3F`, and you can move it to the end of the body. The plugin never reads the system host name.
 
 The service keyword is `Notify` by default and is added to the end of the body. Change it if your bot requires another keyword, or leave it empty to add nothing. Both values are limited to 24 characters and accept letters, digits, spaces, hyphens and underscores. Both are sent with notifications, so do not enter secrets.
 
@@ -295,11 +329,11 @@ Local control is off by default and supports only Windows x64. Verify and instal
 | Unmute | `orca-notify unmute` |
 
 - You can add minutes to an idle policy, as in `orca-notify mode orca 5`. `orca-notify mode never` pauses sending.
-- A mute can last up to 7 days. `orca-notify mute tomorrow-08:00` lasts until 8:00 tomorrow in the computer's local time. Muting cancels pending notifications, and messages during the mute are not sent later. A mute survives an Orca restart. Unmuting does not turn on the main switch.
+- A mute can last up to 7 days. Enter it in minutes or hours, such as `30m` or `2h`. `orca-notify mute tomorrow-08:00` lasts until 8:00 tomorrow in the computer's local time. Muting cancels pending notifications, and messages during the mute are not sent later. A mute survives an Orca restart. Unmuting does not turn on the main switch.
 - The desktop app must support `terminal.quick-commands.v1`, and the terminal must run locally on this Windows computer. SSH, WSL and container terminals are not supported. Folder and floating workspaces may not offer quick commands.
 - Control uses a local named pipe and opens no network port. While it is on, other programs run by the same Windows user can use it too. Run only one Orca instance per desktop session.
 - Commands and results contain no service address, headers or message text.
-- Turning local control off stops the pipe and keeps your notification settings.
+- Turning local control off stops the pipe and keeps your notification settings. To remove the tool, see the [control tool instructions](../cli/README.md#uninstall).
 
 ## Privacy details
 
@@ -312,7 +346,7 @@ Local control is off by default and supports only Windows x64. Verify and instal
 
 ## Known limits
 
-- Features added in 0.14.0 still need checks on real devices. These include the setup checklist, language following, idle detection on macOS and Linux, the three new services, resend and retry, and preference import.
+- Features added in 0.14.0 still need checks on real devices. These include the setup guide, language following, idle detection on macOS and Linux, the three new services, resend and retry, and preference import.
 - Existing 0.13.0 features were tested on Windows, but not with every service and channel. Send a test through your own service.
 - Reading replies and questions, Orca Bot ownership and local control work only on Windows.
 - "Sent" means that the service returned HTTP 2xx and no service error was recognized. Check the receiver or server records for final delivery.

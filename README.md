@@ -38,12 +38,14 @@ Turn off any older copy first to avoid duplicate notifications. To follow the `m
 
 ## Get your first notification
 
-On first use, a four-step checklist appears on the Overview page. It tracks your progress and takes you to the right settings. You stay in control of every send and every switch.
+On first use, a four-step setup guide appears on the Overview page. It tracks your progress and takes you to the right settings. You stay in control of every send and every switch.
 
-- [ ] **Connect a service.** On the Service page, choose a format, enter the HTTPS address and any required headers, review what will be sent, then click **Save target**.
-- [ ] **Test your receiver.** Click **Send test notification**, then look for a message marked as a simulated test on your phone or in your chat. You can skip this step.
-- [ ] **Turn on real notifications.** Saving a target turns the main switch off, so turn it on when you are ready.
-- [ ] **Receive a real notification.** Start a short new agent task, leave Orca idle for about 3 minutes after it ends, then confirm that the notification arrived.
+- [ ] **Save the message service.** On the Service page, choose a format, enter the HTTPS address and any required headers, review what will be sent, then click **Save target**. Every save turns the main switch off.
+- [ ] **Test that messages arrive.** Click **Send test notification**, look for a message marked "Simulated test" on your phone or in your chat, then click **Received, continue**. You can also choose **Skip the test**.
+- [ ] **Check and turn on notifications.** Review what will be sent, then click **Turn on notifications**.
+- [ ] **Receive the first real notification.** Start a short new agent task and leave Orca idle for about 3 minutes after it ends. When the notification arrives, click **I received it**.
+
+**Already using Notify Bridge?** If a service is already saved when you upgrade, the guide does not open by itself. To use it, click **Setup guide** at the bottom of the Overview page. You can also skip the whole guide and reopen it there.
 
 **A manual test uses the network immediately.** It bypasses the main switch, temporary mute, quiet hours, filters and send policy. It uses your saved service and style with simulated content, and it never retries.
 
@@ -95,9 +97,11 @@ The plugin runs as a trusted worker and may run local system tools or the Orca C
 
 ## Language
 
-The interface follows Orca by default. Simplified and Traditional Chinese both use the available Simplified Chinese interface. Every other language, or one that cannot be identified, uses English. You can choose a language yourself at the bottom of the Overview page.
+The default is **Follow Orca**. Simplified and Traditional Chinese both use the Simplified Chinese interface, and every other language uses English. You can choose Simplified Chinese or English yourself at the bottom of the Overview page.
 
-The language applies to the panel and built-in notification text. Your titles, replies and custom templates stay as written.
+Orca provides its language only when the Notify Bridge sidebar loads. Until the first sync, the plugin uses English. After that, it remembers the last result, Chinese or English. If you change the Orca language, reload the panel to update it.
+
+The language applies to the panel and built-in notification text. Your titles, replies and custom templates stay as written. See [Language](docs/guide.md#language) in the guide.
 
 ## Optional phone and terminal controls
 
@@ -114,6 +118,7 @@ Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orc
 | The test arrives, but real notifications do not | The main switch, notification types, send policy, mute, quiet hours and filters |
 | Notifications stay pending | Leave Orca idle for the full time, or choose **Always send** and save it |
 | Idle time cannot be detected | [Platform support](#platform-support), or use **Always send** |
+| The language is wrong | Reload the panel to sync with Orca, or [choose a language](#language) |
 | A real notification failed to send | The reason under Latest on the Overview page. You can resend it within 5 minutes. |
 
 **Recent activity and diagnostics** on the Overview page keeps up to 20 records in memory. Review the text yourself before sharing it. You can report a problem on [GitHub Issues](https://github.com/Lazarus-glhf/orca-notify-bridge/issues). Leave out service addresses, keys and notification content.

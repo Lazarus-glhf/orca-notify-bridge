@@ -8,8 +8,8 @@ Get Orca agent task notifications on your phone or in your team chat, through on
 
 ### New in Preview 3
 
-- **Four-step setup checklist** Connect a service, test it, turn on real notifications and confirm that one arrived. You can skip the checklist and return to it later.
-- **Language follows Orca** Simplified and Traditional Chinese use the Simplified Chinese interface. Other or unknown languages use English. You can still choose a language yourself.
+- **Four-step setup guide** Save a service, test it, turn on notifications and confirm that a real one arrived. You can skip the guide and return to it later.
+- **Language follows Orca** Simplified and Traditional Chinese use the Simplified Chinese interface, and other languages use English. You can still choose a language yourself.
 - **Bilingual documentation** The English and Chinese home pages and guides are included in the plugin package.
 
 The `orca-notify` control tool is unchanged at 0.9.0.
@@ -25,9 +25,14 @@ The `orca-notify` control tool is unchanged at 0.9.0.
 
 You need Orca 1.4.277 or later and an HTTPS service that can receive notifications.
 
-1. Extract the plugin to a new permanent folder.
-2. Add the folder in Orca under **Settings → Plugins → Development folders**, review the permissions and enable the plugin.
-3. Open Notify Bridge and follow the four steps on the Overview page.
+1. Turn off any older copy first to avoid duplicate notifications.
+2. Extract the plugin to a new permanent folder.
+3. Add the folder in Orca under **Settings → Plugins → Development folders**, review the permissions and enable the plugin.
+4. Open Notify Bridge and follow the four steps on the Overview page.
+
+If a service is already saved when you upgrade, the guide does not open by itself. Click **Setup guide** at the bottom of the Overview page if you want to use it.
+
+Saving a target always turns the main switch off, so turn notifications back on afterward.
 
 A manual test uses the network immediately and bypasses the main switch, mutes, quiet hours, filters and send policy. Real notifications follow all of these rules.
 
@@ -42,6 +47,7 @@ A manual test uses the network immediately and bypasses the main switch, mutes, 
 
 ### Before you use it
 
+- Orca provides its language only when the sidebar loads. When following Orca, the plugin uses English until the first sync, then remembers the last result, Chinese or English. Reload the panel after you change the Orca language.
 - Reading replies and questions, Orca Bot muting and local control require Windows.
 - Notifications may include the workspace name, session title, agent, status and time. A session title may contain part of your first message and can be turned off.
 - Reading replies, questions and approval titles is off by default. Sensitive data detection can miss things.
@@ -49,7 +55,7 @@ A manual test uses the network immediately and bypasses the main switch, mutes, 
 - "Sent" means that the service accepted the request. Check your receiver to confirm delivery.
 - A manual resend can cause a duplicate.
 
-Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.md), [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md) and [control tool instructions](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md).
+Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.md), [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md), [control tool instructions](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md) and [acceptance checklist](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/maintaining.zh-CN.md#预览版验收清单) (Chinese).
 
 ## 简体中文
 
@@ -59,8 +65,8 @@ Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.
 
 ### preview.3 更新
 
-- **四步清单**　依次连接服务、测试、开启真实通知，并确认收到。清单可以跳过，之后也能重新打开。
-- **语言跟随 Orca**　简体和繁体中文使用现有的简体中文界面，其他语言或无法识别时使用英文，也可手动选择。
+- **四步引导**　依次保存服务、测试、开启通知，并确认收到真实通知。引导可以跳过，之后也能重新打开。
+- **语言跟随 Orca**　简体和繁体中文都使用简体中文界面，其他语言使用英文，也可手动选择。
 - **双语文档**　插件包内附英文和简体中文的首页与指南。
 
 `orca-notify` 控制工具仍为 0.9.0，没有变化。
@@ -76,9 +82,14 @@ Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.
 
 需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。
 
-1. 将插件包解压到固定的新文件夹。
-2. 在 Orca 的 **Settings → Plugins → Development folders** 中添加该文件夹，核对权限后启用。
-3. 打开 Notify Bridge，按「概览」页的四步清单操作。
+1. 装过旧版时请先停用，避免重复提醒。
+2. 将插件包解压到固定的新文件夹。
+3. 在 Orca 的 **Settings → Plugins → Development folders** 中添加该文件夹，核对权限后启用。
+4. 打开 Notify Bridge，按「概览」页的四步引导操作。
+
+升级时若已保存过服务，引导不会自动显示。需要时可点击「概览」页底部的「使用引导」。
+
+每次保存目标都会关闭总开关，之后请重新开启通知。
 
 手动测试会立即联网，并绕过总开关、静音、免打扰、过滤和发送策略。真实通知遵守这些规则。
 
@@ -93,6 +104,7 @@ Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.
 
 ### 使用前请了解
 
+- Orca 只在侧栏载入时提供界面语言。跟随 Orca 时，插件在首次同步前使用英文，之后记住上一次的中文或英文。切换 Orca 语言后，请重新载入面板。
 - 读取回复与问题、Orca Bot 静音和本机控制需要 Windows。
 - 通知可能包含工作区名、会话标题、Agent、状态和时间。会话标题可能含首条消息片段，可以关闭。
 - 读取回复、问题和授权标题默认关闭。敏感信息识别可能漏判。
