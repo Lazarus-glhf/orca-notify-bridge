@@ -160,14 +160,14 @@ export function createDelivery({
     const result = await sendCard(item.card, item.destination, { fetch, signal, idempotencyKey: item.key });
     active = null;
     if (signal.aborted) {
-      settle(item.kind, null);
+      settle(item.kind, null, item.targetId);
       return '重发已取消，服务可能已收到请求';
     }
     // 期间有更新的失败时保留新的那条。
     if (!result.ok && !run.outdated && !failure && !expired(item)) {
       remember({ ...item, reason: sendReason(result) }, item.expiresAt);
     }
-    settle(item.kind, result);
+    settle(item.kind, result, item.targetId);
     return result.ok ? '' : result.message;
   }
 

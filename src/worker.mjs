@@ -6,11 +6,12 @@ import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
 import { configErrorCode } from './config-errors.mjs';
 import { createControl, localTime } from './control.mjs';
 import { createDelivery } from './delivery.mjs';
-import { VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
+import { REASONS, VERSION, createRecords, monitorState, sampleState, sendReason } from './diagnostics.mjs';
 import { idleSupport as defaultIdleSupport } from './desktop-idle.mjs';
 import { localBridge } from './local-bridge.mjs';
 import { createTracker } from './events.mjs';
 import { startMonitor as defaultStartMonitor } from './focus.mjs';
+import { createGuide } from './guide.mjs';
 import {
   AUTO_LANGUAGE, DEFAULT_LANGUAGE, EXAMPLES_EN, FALLBACK_LANGUAGE, LANGUAGES, LANGUAGE_MODES, languageOf,
   localize, restoreLanguage,
@@ -212,10 +213,20 @@ export function createWorker(orca, {
       }
     },
     onWait: ({ kind }, { message }) => setLast(`发送失败（${LABELS[kind]}）：${message}，稍后自动重试一次`),
-    settle(kind, result) {
-      records.add(now(), kind, result ? sendReason(result) : 'interrupted');
+    settle(kind, result, id) {
+      const code = result ? sendReason(result) : 'interrupted';
+      records.add(now(), kind, code);
+      guide.settle(id, REASONS[code]);
       if (result) setLast(outcomeText(kind, result, '：手动重发'));
       else postSnapshot();
+    },
+  });
+  const guide = createGuide({
+    storage: orca.storage, targetId: () => targetId, stopped, publish: postSnapshot,
+    enqueue(task) {
+      const run = queue.then(task);
+      queue = run.catch(() => {});
+      return run;
     },
   });
 
@@ -230,7 +241,7 @@ export function createWorker(orca, {
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
       policy: { ...policy }, content: { ...content }, ...bot, control: { ...state, error: say(state.error) },
       rules: { ...structuredClone(rules), ...(rulesDamaged && { damaged: true }) },
-      delivery: delivery.snapshot(),
+      delivery: delivery.snapshot(), guide: guide.snapshot(),
     };
   }
 
@@ -287,6 +298,7 @@ export function createWorker(orca, {
     if (job.recorded) return;
     job.recorded = true;
     records.add(now(), job.kind, code);
+    if (REASONS[code] !== 'dropped') guide.settle(job.targetId, REASONS[code]);
   }
 
   function discard(job, code) {
@@ -601,7 +613,7 @@ export function createWorker(orca, {
     const screened = needsBotCheck(output.kind);
     const filtered = needsFacts(rules);
     const job = {
-      round: output.id, session, kind: output.kind, at, limit, screened, filtered,
+      round: output.id, session, targetId, kind: output.kind, at, limit, screened, filtered,
       // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
       keep: (screened || filtered) && limit === null && output.kind !== 'attention',
       deadline: at + timeout,
@@ -629,6 +641,7 @@ export function createWorker(orca, {
       await settings.set(CONFIG_KEY, next);
       if (replacement !== undefined) {
         await delivery.revoke();
+        await guide.reset();
         if (replacement === null) await orca.secrets.delete(TARGET_KEY);
         else await orca.secrets.set(TARGET_KEY, JSON.stringify(replacement));
         target = replacement;
@@ -778,6 +791,7 @@ export function createWorker(orca, {
     try {
       const { ok, message } = await sendCard(card, destination, { fetch, signal: controller.signal });
       if (controller.signal.aborted) return refuse('测试已取消，服务可能已收到请求');
+      guide.attempt(params.id); // 更换目标会中止测试，因此这里仍是当前目标
       if (ok) return { ok: true };
       const advice = TEST_ADVICE.find(([prefix]) => message.startsWith(prefix))?.[1];
       return refuse([message, advice].filter(Boolean).join('，'));
@@ -1073,8 +1087,10 @@ export function createWorker(orca, {
     } catch {
       last = '读取设置失败';
     }
+    let fresh = false; // 确认没有保存过目标，读取失败时不算
     try {
       const raw = await orca.secrets.get(TARGET_KEY);
+      fresh = !raw;
       if (raw) {
         const saved = JSON.parse(raw);
         target = validateTarget({ ...saved, headers: JSON.stringify(saved.headers) });
@@ -1083,6 +1099,7 @@ export function createWorker(orca, {
     } catch {
       last = '读取目标失败，请重新配置';
     }
+    await guide.load(fresh);
     if (!target) config.enabled = false;
     if (!await control.load()) config.enabled = false;
   }
@@ -1138,6 +1155,10 @@ export function createWorker(orca, {
       handlePanel('notify.test', sendTest);
       handlePanel('notify.delivery', async (params) => {
         const error = await delivery.handle(params);
+        return { ok: !error, error, snapshot: snapshot() };
+      });
+      handlePanel('notify.guide', async (params) => {
+        const error = await guide.handle(params);
         return { ok: !error, error, snapshot: snapshot() };
       });
       handlePanel('notify.sample', sample);

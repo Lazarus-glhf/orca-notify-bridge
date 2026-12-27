@@ -18,9 +18,12 @@ export const LANGUAGE_MODES = Object.freeze([AUTO_LANGUAGE, ...LANGUAGES]);
 /** 从未保存或值无效时跟随 Orca。 */
 export const restoreLanguage = (value) => (LANGUAGE_MODES.includes(value) ? value : AUTO_LANGUAGE);
 
+// 只认简繁中文：zh，可带 Hans 或 Hant，再可带中文地区。zh-Latn 等其他标签不算。
+const CHINESE_LOCALE = /^zh(?:[-_]han[st])?(?:[-_](?:cn|sg|tw|mo|hk))?$/i;
+
 /** Orca 界面语言（BCP 47）对应的插件语言。简体和繁体中文都用简体文案，规则与 panel/i18n.js 一致。 */
 export const languageOf = (locale) => (
-  typeof locale === 'string' && /^zh(?:[-_]|$)/i.test(locale.trim()) ? DEFAULT_LANGUAGE : FALLBACK_LANGUAGE);
+  typeof locale === 'string' && CHINESE_LOCALE.test(locale.trim()) ? DEFAULT_LANGUAGE : FALLBACK_LANGUAGE);
 
 export const MESSAGES = Object.freeze({
   // 通知类型
@@ -112,6 +115,12 @@ export const MESSAGES = Object.freeze({
   请先确认接收端支持幂等键: 'Confirm that the receiver supports idempotency keys first',
   保存自动重试设置失败: 'Could not save the automatic retry setting',
   不支持该操作: 'Unsupported action',
+
+  // 使用引导
+  使用引导未在进行: 'The setup guide is not in progress',
+  请先发送一条测试通知: 'Send a test notification first',
+  还没有真实通知的发送记录: 'No real notification has been sent yet',
+  保存引导进度失败: 'Could not save the guide progress',
 
   // 测试通知
   '{0}，请检查机器人地址、安全设置和请求体格式': '{0}. Check the bot address, security settings and body format',

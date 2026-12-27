@@ -11,6 +11,8 @@
 
   const DEFAULT = "zh-CN"; // 原文语言
   const FALLBACK = "en"; // 不知道 Orca 的界面语言，或没有对应译文时使用
+  // 只认简繁中文：zh，可带 Hans 或 Hant，再可带中文地区。zh-Latn 等其他标签不算。
+  const CHINESE_LOCALE = /^zh(?:[-_]han[st])?(?:[-_](?:cn|sg|tw|mo|hk))?$/i;
 
   const EN = {
     // ---- 通用 ----
@@ -107,6 +109,76 @@
     "目标有未保存的修改，请先保存或放弃，再开启通知。":
       "The target has unsaved changes. Save or discard them before turning on notifications.",
     "请先保存推送目标，再开启通知。": "Save a target before turning on notifications.",
+
+    // ---- 使用引导 ----
+    "使用引导": "Setup guide",
+    "切换语言": "Language",
+    "开始接收通知": "Start receiving notifications",
+    "第 {0} 步，共 4 步": "Step {0} of 4",
+    "保存消息服务": "Save the message service",
+    "测试能否收到": "Test that messages arrive",
+    "核对并开启通知": "Check and turn on notifications",
+    "收到第一条真实通知": "Receive the first real notification",
+    "当前": "Current",
+    "未测试": "Not tested",
+    "去填写": "Enter details",
+    "返回服务页": "Back to Service",
+    "去测试": "Go to test",
+    "跳过测试": "Skip the test",
+    "开启通知": "Turn on notifications",
+    "已收到真实通知": "I received it",
+    "没收到": "Not received",
+    "查看规则": "View rules",
+    "打开诊断": "Open diagnostics",
+    "暂时跳过引导": "Skip the guide for now",
+    "收到了，继续": "Received, continue",
+    "服务页有未保存的修改。请先保存或放弃，再测试或开启。":
+      "The Service page has unsaved changes. Save or discard them before testing or turning on notifications.",
+    "填写地址后会列出将发送的内容，请核对后保存。保存不会发送消息，也不会开启通知。":
+      "After you enter an address, the content to be sent is listed. Check it, then save. Saving sends nothing and does not turn on notifications.",
+    "在服务页点击“发送测试通知”才会联网，只发送一条模拟通知，不会开启真实通知。":
+      "Nothing uses the network until you click “Send test notification” on the Service page. It sends one simulated notification and does not turn on real ones.",
+    "请核对以下内容。点击“开启通知”后才会发送真实通知。":
+      "Check the following. Real notifications are sent only after you click “Turn on notifications”.",
+    "总开关已开启，但当前设置下不会发送。": "Notifications are on, but nothing is sent with the current settings.",
+    "服务已接收真实通知，但不代表你已收到。请在接收端确认，不要与带“模拟测试”标记的消息混淆。":
+      "The service accepted a real notification, but that does not mean you received it. Check the receiving app, and do not confuse it with the message marked “Simulated test”.",
+    "真实通知发送失败，原因见“最近”。如果接收端其实已收到，也可以确认。":
+      "The real notification failed to send. See “Latest” for the reason. If it did arrive, you can still confirm it.",
+    "真实通知在发送途中被中断，服务可能已收到，请在接收端核对。":
+      "The real notification was interrupted while sending. The service may have received it, so check the receiving app.",
+    "请新开一个简短任务，完成后约 {0} 分钟内不要操作 Orca。":
+      "Start a new short task, then do not use Orca for about {0} min after it finishes.",
+    "请新开一个任务，并在它结束前至少 {0} 分钟不操作 Orca。":
+      "Start a new task and do not use Orca for at least {0} min before it finishes.",
+    "请新开一个简短任务，完成后约 {0} 分钟内不要操作电脑。":
+      "Start a new short task, then do not use the computer for about {0} min after it finishes.",
+    "请新开一个任务，并在它结束前至少 {0} 分钟不操作电脑。":
+      "Start a new task and do not use the computer for at least {0} min before it finishes.",
+    "请新开一个简短任务，完成后会立即发送。": "Start a new short task. The notification is sent as soon as it finishes.",
+    "开启后，任务通知会发送到 {0}。": "Once on, task notifications are sent to {0}.",
+    "开启后仍不会发送：{0}。": "Nothing will be sent even after turning on: {0}.",
+    "只跟踪开启后开始的任务。等待期间不要修改设置，否则待发通知会取消。":
+      "Only tasks started after turning on are tracked. Do not change settings while waiting, or the pending notification is canceled.",
+    "已启用过滤或 Orca Bot 静音，这个任务可能被拦截。":
+      "Filters or Orca Bot mutes are on, so this task may be blocked.",
+    "其他页有未保存的修改，以上按已保存的设置列出。":
+      "Other pages have unsaved changes. The list above uses the saved settings.",
+    "检查接收端的机器人、频道和手机通知权限。":
+      "Check the bot, the channel and the phone’s notification permission on the receiving side.",
+    "检查 Apprise 路由标签是否与服务端一致。没有匹配的渠道时，服务仍可能返回成功。":
+      "Check that the Apprise routing tags match the server. It may report success even when no channel matches.",
+    "机器人要求关键词时，检查是否与“通知样式”中的服务关键词一致。":
+      "If the bot requires a keyword, check that it matches the service keyword in “Notification style”.",
+    "未设置服务关键词。机器人要求关键词时，请在“通知样式”中填写。":
+      "No service keyword is set. If the bot requires one, enter it in “Notification style”.",
+    "请在接收端查找带“模拟测试”标记的消息，收到后再继续。":
+      "Look for the message marked “Simulated test” in the receiving app. Continue only after it arrives.",
+    "如果接收端其实已收到带“模拟测试”标记的消息，可以继续。否则请按上面的提示处理后重试。":
+      "If the message marked “Simulated test” did arrive, you can continue. Otherwise follow the advice above and try again.",
+    "引导进度未能确认保存，请重试。": "Could not confirm that the guide progress was saved. Try again.",
+    "已确认能收到真实通知，引导完成。": "Real notifications confirmed. The guide is complete.",
+    "已跳过引导，可在概览底部重新打开。": "Guide skipped. You can reopen it at the bottom of Overview.",
 
     // ---- 重新发送 ----
     "上次发送失败": "Last send failed",
@@ -770,6 +842,8 @@
     "目标未能确认生效，请检查后重试。": "Could not confirm that the target took effect. Check it and try again.",
     "目标已保存，总开关已关闭。请核对后手动开启。":
       "Target saved and notifications turned off. Check the settings, then turn them on again.",
+    "目标已保存，总开关已关闭。接下来可以发送测试通知。":
+      "Target saved and notifications turned off. You can now send a test notification.",
     "目标未能确认清除，请重试。": "Could not confirm that the target was cleared. Try again.",
     "目标仍存在，请重试清除。": "The target still exists. Try clearing it again.",
     "目标已清除，通知已关闭。": "Target cleared and notifications turned off.",
@@ -970,7 +1044,7 @@
     language: () => language,
     /** Orca 界面语言（BCP 47）对应的插件语言，规则与 src/i18n.mjs 一致。 */
     fromLocale: (value) => (
-      typeof value === "string" && /^zh(?:[-_]|$)/i.test(value.trim()) ? DEFAULT : FALLBACK),
+      typeof value === "string" && CHINESE_LOCALE.test(value.trim()) ? DEFAULT : FALLBACK),
     /** 日期格式用的区域。中文界面沿用浏览器设置。 */
     locale: () => (language === DEFAULT ? undefined : language),
     /** 连接两句话时的间隔，中文不留空格。 */

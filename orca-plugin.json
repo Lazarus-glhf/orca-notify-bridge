@@ -40,8 +40,8 @@
   ],
   "contributes": {
     "events": [{ "on": "agent.status.changed" }],
-    "commands": [{ "id": "toggle", "title": "Notify Bridge · 开启或关闭" }],
+    "commands": [{ "id": "toggle", "title": "Notify Bridge · Turn on or off" }],
     "panels": [{ "id": "notify", "title": "Notify Bridge", "icon": "bell", "entry": "panel/index.html" }],
-    "statusBarItems": [{ "id": "notify", "icon": "bell", "text": "Bridge · 关", "tooltip": "切换 Notify Bridge", "command": "toggle" }]
+    "statusBarItems": [{ "id": "notify", "icon": "bell", "text": "Bridge · Off", "tooltip": "Toggle Notify Bridge", "command": "toggle" }]
   }
 }

@@ -60,6 +60,17 @@ test('插件与 package 版本一致', async () => {
   assert.equal(pack.version, plugin.version);
 });
 
+test('首屏和插件清单的默认文字为英文，不读取系统语言', async () => {
+  assert.match(html, /<html lang="en">/);
+  assert.match(html, /<main id="panel"[^>]* data-waiting>/);
+  assert.match(css, /#panel\[data-waiting\] \{ visibility: hidden; \}/); // 中文原文在换成英文之前不显示
+  assert.match(js, /i18n\.set\(i18n\.fromLocale\(""\)\);[^\n]*\n\s*watchLocale\(\);\n\s*load\(\);/);
+  for (const source of [js, i18n]) assert.doesNotMatch(source, /navigator\.(?:language|userLanguage)/);
+
+  const { contributes } = JSON.parse(await readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8'));
+  assert.doesNotMatch(JSON.stringify(contributes), /\p{Script=Han}/u);
+});
+
 test('面板没有内联脚本、内联样式或外部资源', () => {
   assert.doesNotMatch(html, /<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)/i);
   assert.deepEqual(all(html, /\s(?:src|href)="([^"#][^"]*)"/g).sort(), ['i18n.js', 'panel.css', 'panel.js']);

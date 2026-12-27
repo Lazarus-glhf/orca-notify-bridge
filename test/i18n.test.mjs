@@ -148,8 +148,10 @@ test('Orca 为中文时默认中文，切换后只写入 language，重启保持
 // ---- 跟随 Orca ----
 
 const CHINESE_LOCALES = ['zh', 'zh-CN', 'zh-SG', 'zh-Hans', 'zh-Hans-CN', 'zh-TW', 'zh-HK', 'zh-MO', 'zh-Hant',
-  'zh-Hant-HK', 'ZH-tw', 'zh_CN'];
-const OTHER_LOCALES = ['en', 'en-US', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'zha', 'x-zh', ''];
+  'zh-Hant-HK', 'ZH-tw', 'zh_CN', 'zh_Hans_SG', 'zh-hant_MO', 'ZH_HANT_TW', ' zh-CN '];
+const OTHER_LOCALES = ['en', 'en-US', 'ja', 'ko', 'de', 'fr', 'pt-BR', 'zha', 'x-zh', '',
+  'zh-Latn', 'zh-Latn-CN', 'zh_Latn_pinyin', 'zh-Cyrl', 'zh-US', 'zh-Hans-US', 'zh-foo', 'zh-CN-foo', 'zh-CN-Hans',
+  'zh-', 'zh_', 'zh--CN', 'zh-Hans-', 'zhCN', 'zh CN', 'zh-Han', 'zh-CN\nen'];
 const languages = async (ctx) => {
   const { language, languageMode } = await ctx.snapshot();
   return [language, languageMode];
@@ -197,8 +199,18 @@ test('从未报告时用英文，报告后快照、状态栏、推送和通知�
   ctx.stop();
 });
 
+test('从未报告且未配置服务时，状态栏与插件清单的默认文字一致', async () => {
+  const { contributes } = JSON.parse(await readFile(new URL('../orca-plugin.json', import.meta.url), 'utf8'));
+  const ctx = await setup({ saved: { orcaLanguage: undefined }, target: null });
+  assert.equal(ctx.bars[0].text, contributes.statusBarItems[0].text);
+  assert.doesNotMatch(ctx.bars[0].tooltip, HAN);
+  ctx.stop();
+});
+
 test('手动选择优先于 Orca，切回跟随后用最近一次报告的语言，重启后保持', async () => {
-  for (const [manual, locale, followed] of [['zh-CN', 'en', 'en'], ['en', 'zh-TW', 'zh-CN']]) {
+  for (const [manual, locale, followed] of [
+    ['zh-CN', 'en', 'en'], ['zh-CN', 'zh-Latn', 'en'], ['en', 'zh-TW', 'zh-CN'],
+  ]) {
     const ctx = await setup({ saved: { language: manual, orcaLanguage: undefined } }); // 旧版本保存的选择
     assert.deepEqual(await languages(ctx), [manual, manual]);
     const posts = ctx.posts.length;
@@ -677,9 +689,9 @@ function literals(source) {
   return found;
 }
 
-test('规则、投递、回执、服务预设和偏好中的全部中文都有英文', async () => {
+test('规则、投递、回执、服务预设、偏好和引导中的全部中文都有英文', async () => {
   const units = ['分钟', '字']; // 只与数字一起显示，词典收录的是整个数值
-  for (const name of ['rules', 'delivery', 'receipt', 'services', 'preferences']) {
+  for (const name of ['rules', 'delivery', 'receipt', 'services', 'preferences', 'guide']) {
     const source = await readFile(new URL(`../src/${name}.mjs`, import.meta.url), 'utf8');
     const texts = literals(source.replace(/\/\*[\s\S]*?\*\//g, '')).filter((value) => HAN.test(value));
     assert.ok(texts.length > 0, name);

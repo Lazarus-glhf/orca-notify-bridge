@@ -1171,16 +1171,27 @@ panelTest('旧 worker 没有标签和测试接口时隐藏标签并停用测试�
   assert.equal(Object.hasOwn(p.writes()[0].params.target, 'tag'), false);
 });
 
-panelTest('未配置时引导到服务，拒绝开启', { target: null, config: { ...CONFIG, enabled: false } }, async (p) => {
-  await p.ready();
-  assert.match(await p.text('#overview-reason'), /尚未配置/);
-  await p.$('#enabled').click();
-  await p.expectText('#message', /请先保存推送目标/);
-  assert.equal(await p.$('#enabled').isChecked(), false);
-  assert.deepEqual(p.writes(), []);
-  await p.$('#setup button').click();
-  assert.deepEqual(await p.visiblePages(), ['service']);
-});
+// 旧 worker 没有 guide 字段，沿用原来的配置卡片。
+for (const [name, omit, entry, other] of [
+  ['使用引导', [], '#guide-service', '#setup'],
+  ['旧 worker 的配置卡片', ['guide'], '#setup button', '#guide'],
+]) {
+  panelTest(`未配置时引导到服务，拒绝开启：${name}`, {
+    target: null, config: { ...CONFIG, enabled: false }, omit,
+  }, async (p) => {
+    await p.ready();
+    assert.match(await p.text('#overview-reason'), /尚未配置/);
+    assert.equal(await p.$(other).isVisible(), false);
+    assert.equal(await p.$('#guide-open').isVisible(), false);
+    await p.$('#enabled').click();
+    await p.expectText('#message', /请先保存推送目标/);
+    assert.equal(await p.$('#enabled').isChecked(), false);
+    assert.deepEqual(p.writes(), []);
+    await p.$(entry).click();
+    assert.deepEqual(await p.visiblePages(), ['service']);
+    assert.equal(await p.focused(), 'target-title');
+  });
+}
 
 for (const [name, options, reason] of [
   ['总开关关闭', { config: { ...CONFIG, enabled: false } }, /总开关已关闭/],

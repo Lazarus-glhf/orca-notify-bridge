@@ -187,7 +187,8 @@ function fakeOrca(saved, target) {
     events: { on: register },
     commands: { register },
     panels: { handle: register, post() {} },
-    storage: area(new Map(Object.entries({ config: CONFIG, policy: POLICY, ...saved }))),
+    // 图片为中文，orcaLanguage 模拟 Orca 为中文界面，否则 worker 默认用英文。
+    storage: area(new Map(Object.entries({ config: CONFIG, policy: POLICY, orcaLanguage: 'zh-CN', ...saved }))),
     secrets: area(new Map(target ? [['target', JSON.stringify(target)]] : [])),
     host: { call: async () => undefined },
   };

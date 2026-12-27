@@ -52,6 +52,7 @@ async function openPanel({
   hooks = {},
   orcaLocale = 'zh-CN', // Orca 的界面语言，null 模拟不提供 locale 的 Orca
   systemLocale = 'en-US', // 操作系统语言，即 navigator.language，面板不应使用
+  lateHello = false, // 请求结束时不带来 hello，由用例调用 testHello
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -130,7 +131,7 @@ async function openPanel({
     const hooked = await hooks[method]?.(params);
     return adapt(hooked ?? await handlers.get(method)(params));
   });
-  await page.addInitScript(() => {
+  await page.addInitScript((late) => {
     // Orca 的插件 iframe 是 opaque origin，访问浏览器存储会抛错。
     for (const name of ['localStorage', 'sessionStorage']) {
       Object.defineProperty(window, name, {
@@ -162,7 +163,7 @@ async function openPanel({
           try {
             return await window.testRequest(method, params);
           } finally {
-            window.testHello();
+            if (!late) window.testHello();
           }
         },
         on: (name, handler) => { if (name === 'notify.changed') window.testPush = handler; },
@@ -173,7 +174,7 @@ async function openPanel({
       const panel = document.getElementById('panel');
       if (panel && !panel.hasAttribute('data-waiting')) window.testFirstLang ??= document.documentElement.lang;
     }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-waiting'] });
-  });
+  }, lateHello);
   post = (value) => {
     page.evaluate((next) => window.testPush?.(next), adapt(structuredClone(value))).catch(() => {});
   };
@@ -290,7 +291,7 @@ async function expectLanguage(p, language, mode) {
 
 for (const [orcaLocale, systemLocale, language] of [
   ['zh', 'en-US', 'zh-CN'], ['zh-CN', 'en-US', 'zh-CN'], ['zh-Hant', 'en-US', 'zh-CN'], ['zh-HK', 'ja-JP', 'zh-CN'],
-  ['en', 'zh-CN', 'en'], ['ja', 'zh-CN', 'en'], [null, 'zh-CN', 'en'],
+  ['en', 'zh-CN', 'en'], ['ja', 'zh-CN', 'en'], ['zh-Latn', 'zh-CN', 'en'], [null, 'zh-CN', 'en'],
 ]) {
   panelTest(`Orca 界面语言为 ${orcaLocale ?? '未知'}、系统语言为 ${systemLocale} 时使用 ${language}`, {
     orcaLocale, systemLocale,
@@ -340,21 +341,44 @@ panelTest('页面未重载时，收到新的 Orca 语言也会更新并保留草
   assert.equal(p.stored.has('language'), false);
 });
 
+panelTest('旧版本保存的中文选择优先于 Orca 语言', {
+  saved: { language: 'zh-CN' }, orcaLocale: 'zh-Latn',
+}, async (p) => {
+  await expectLanguage(p, 'zh-CN', 'zh-CN');
+  assert.equal(p.stored.get('language'), 'zh-CN');
+  assert.equal(p.stored.get('orcaLanguage'), 'en');
+});
+
+/** 快捷命令的复制按钮由脚本生成文字，没有快照时也须与界面语言一致。 */
+async function expectCopyLabels(p, language) {
+  const labels = await p.$('[data-copy-command]').evaluateAll((nodes) => (
+    nodes.map((node) => [node.getAttribute('aria-label'), node.previousElementSibling.dataset.command])));
+  assert.equal(labels.length, 8);
+  for (const [label, command] of labels) assert.equal(label, `${language === 'en' ? 'Copy' : '复制'} ${command}`);
+}
+
 let releaseSnapshot;
 panelTest('读取设置较慢时，hello 到达前先用英文，到达后立即用 Orca 的语言', {
   systemLocale: 'zh-CN',
   hooks: { 'notify.snapshot': () => new Promise((resolve) => { releaseSnapshot = () => resolve(); }) },
 }, async (p) => {
+  assert.equal(await p.lang(), 'en'); // 尚未显示时，页面原文已换成英文
+  assert.deepEqual(await p.chinese(), []);
+  await expectCopyLabels(p, 'en');
   await p.expectText('#summary', 'Reading settings…');
-  assert.equal(await p.$('#summary').isVisible(), true);
+  await eventually(async () => assert.equal(await p.$('#summary').isVisible(), true));
   assert.equal(await p.firstLang(), 'en');
   await p.page.evaluate(() => window.testHello());
   await p.expectText('#summary', '正在读取设置…');
   assert.equal(await p.lang(), 'zh-CN');
+  await expectCopyLabels(p, 'zh-CN');
   delete p.hooks['notify.snapshot'];
   releaseSnapshot();
   await p.ready();
   assert.equal(await p.lang(), 'zh-CN');
+  await expectCopyLabels(p, 'zh-CN');
+  await p.use('en');
+  await expectCopyLabels(p, 'en');
 });
 
 for (const [orcaLocale, language, summary, message] of [
@@ -366,11 +390,48 @@ for (const [orcaLocale, language, summary, message] of [
     await p.expectText('#message', message);
     assert.equal(await p.text('#summary'), summary);
     assert.equal(await p.firstLang(), language);
+    await expectCopyLabels(p, language);
+    if (language === 'en') assert.deepEqual(await p.chinese(), []);
     delete p.hooks['notify.snapshot'];
     await p.$('#retry').click();
     await expectLanguage(p, language, 'auto');
   });
 }
+
+panelTest('请求失败且 hello 未到达时用英文，不用系统语言，hello 到达后更新说明', {
+  orcaLocale: 'zh-TW', systemLocale: 'zh-CN', lateHello: true,
+  hooks: { 'notify.snapshot': () => { throw new Error('secret-detail'); } },
+}, async (p) => {
+  await p.expectText('#message', /^Could not read the settings/);
+  assert.equal(await p.text('#summary'), 'Settings unavailable');
+  assert.equal(await p.firstLang(), 'en');
+  assert.deepEqual(await p.chinese(), []);
+  await expectCopyLabels(p, 'en');
+  await p.page.evaluate(() => window.testHello());
+  await p.expectText('#message', /^无法读取设置/);
+  assert.equal(await p.text('#summary'), '设置不可用');
+  await expectCopyLabels(p, 'zh-CN');
+  delete p.hooks['notify.snapshot'];
+  await p.$('#retry').click();
+  await p.ready();
+  assert.equal(await p.lang(), 'zh-CN');
+  assert.equal(p.stored.get('orcaLanguage'), 'zh-CN');
+});
+
+panelTest('新用户的引导跟随 Orca 语言，手动选择优先', { orcaLocale: 'zh-Hant', target: null }, async (p) => {
+  await p.ready();
+  assert.equal(await p.text('#guide-title'), '开始接收通知');
+  await p.visit('fr');
+  await p.ready();
+  assert.equal(await p.text('#guide-title'), 'Start receiving notifications');
+  assert.equal(await p.text('#guide-progress'), 'Step 1 of 4');
+  await eventually(async () => assert.deepEqual(await p.chinese(), []));
+  await p.use('zh-CN');
+  await p.visit('en');
+  await p.ready();
+  assert.equal(await p.text('#guide-title'), '开始接收通知');
+  assert.equal(p.stored.has('guide'), false);
+});
 
 panelTest('报告 Orca 语言失败时仍可使用，按 Worker 已知的语言显示', {
   saved: { orcaLanguage: 'zh-CN' }, orcaLocale: 'en',

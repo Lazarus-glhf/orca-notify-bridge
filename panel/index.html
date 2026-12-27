@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -59,6 +59,38 @@
         <span>先配置消息服务，再开启通知。</span>
         <button class="primary" type="button" data-go="service" data-focus="target-title">去配置</button>
       </div>
+      <section id="guide" class="card fill" aria-labelledby="guide-title" hidden>
+        <div class="section-head">
+          <h2 id="guide-title" tabindex="-1">开始接收通知</h2>
+          <button id="guide-language" class="link" type="button" data-i18n="切换语言">语言 / Language</button>
+        </div>
+        <p id="guide-progress" class="muted num"></p>
+        <ol class="guide-steps">
+          <li id="guide-step-1"><span>保存消息服务</span> <span id="guide-state-1" class="muted"></span></li>
+          <li id="guide-step-2"><span>测试能否收到</span> <span id="guide-state-2" class="muted"></span></li>
+          <li id="guide-step-3"><span>核对并开启通知</span> <span id="guide-state-3" class="muted"></span></li>
+          <li id="guide-step-4"><span>收到第一条真实通知</span> <span id="guide-state-4" class="muted"></span></li>
+        </ol>
+        <p id="guide-text" class="spaced" role="status"></p>
+        <ul id="guide-facts" class="rules-list spaced" hidden></ul>
+        <p id="guide-note" class="notice" hidden></p>
+        <div class="actions">
+          <button id="guide-service" class="primary" type="button" data-go="service" data-focus="target-title" hidden>去填写</button>
+          <button id="guide-test" class="primary" type="button" data-go="service" data-focus="test-title" hidden>去测试</button>
+          <button id="guide-skip" type="button" hidden>跳过测试</button>
+          <button id="guide-enable" class="primary" type="button" hidden>开启通知</button>
+          <button id="guide-received" class="primary" type="button" hidden>已收到真实通知</button>
+          <button id="guide-missing" type="button" aria-expanded="false" aria-controls="guide-checks" hidden>没收到</button>
+          <button id="guide-policy" type="button" data-go="rules" data-view="policy" data-focus="policy-title" hidden>调整策略</button>
+          <button id="guide-filters" type="button" data-go="rules" data-focus="rules-title" hidden>查看规则</button>
+          <button id="guide-adjust-title" type="button" data-go="message" data-view="style" data-focus="style-show-title" hidden>调整标题</button>
+          <button id="guide-adjust-reply" type="button" data-go="message" data-view="content" data-focus="content-enabled" hidden>调整回复</button>
+          <button id="guide-diag" type="button" hidden>打开诊断</button>
+        </div>
+        <ul id="guide-checks" class="rules-list spaced" hidden></ul>
+        <button id="guide-dismiss" class="quiet spaced" type="button">暂时跳过引导</button>
+        <p id="guide-result" class="status" role="status"></p>
+      </section>
       <p id="overview-drafts" class="notice" hidden></p>
 
       <section id="overview-mute" class="card fill mute-card" aria-labelledby="overview-mute-title" hidden>
@@ -186,6 +218,7 @@
           <option value="en" lang="en">English</option>
         </select></label>
         <p id="language-result" class="status" role="status"></p>
+        <button id="guide-open" class="spaced" type="button" hidden>使用引导</button>
       </div>
     </div>
 
@@ -201,7 +234,7 @@
         </section>
 
         <section class="group" aria-labelledby="rules-title">
-          <h2 id="rules-title" class="group-title">通知规则</h2>
+          <h2 id="rules-title" class="group-title" tabindex="-1">通知规则</h2>
           <button id="open-policy" class="entry" type="button" data-open="policy">
             <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-clock"/></svg></span>
             <span class="entry-text">
@@ -926,13 +959,22 @@
 
       <section class="card" aria-labelledby="test-title">
         <div class="section-head">
-          <h2 id="test-title">测试通知</h2>
+          <h2 id="test-title" tabindex="-1">测试通知</h2>
           <span class="pill">模拟 · 会联网</span>
         </div>
         <p id="test-hint" class="muted"></p>
         <p id="test-note" class="notice" hidden></p>
         <button id="test-send" class="spaced" type="button" aria-describedby="test-hint test-note" disabled>发送测试通知</button>
         <p id="test-result" class="status" role="status"></p>
+        <div id="test-confirm" class="confirm" role="group" aria-labelledby="test-confirm-text" hidden>
+          <p id="test-confirm-text"></p>
+          <div class="actions">
+            <button id="test-received" type="button">收到了，继续</button>
+            <button id="test-missing" type="button" aria-expanded="false" aria-controls="test-checks">没收到</button>
+          </div>
+          <ul id="test-checks" class="rules-list spaced" hidden></ul>
+          <p id="test-confirm-result" class="status" role="status"></p>
+        </div>
       </section>
 
       <section id="auto-retry-section" class="card" aria-labelledby="auto-retry-title" hidden>

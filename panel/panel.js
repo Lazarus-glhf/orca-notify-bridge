@@ -273,15 +273,10 @@
   async function request(method, params) {
     const plugin = bridge();
     if (typeof plugin?.request !== "function") throw new Error("bridge unavailable");
-    try {
-      const result = await plugin.request(method, params);
-      localeKnown = true; // Orca 先发 hello，再按顺序答复请求
-      return result;
-    } catch (error) {
-      // 被限流时 hello 也可能没有发出。
-      if (error?.code !== "rate_limited") localeKnown = true;
-      throw error;
-    }
+    // 失败不能说明 hello 已到达，例如被限流或超时，此时仍等 theme。
+    const result = await plugin.request(method, params);
+    localeKnown = true; // Orca 先发 hello，再按顺序答复请求
+    return result;
   }
 
   // Orca 的界面语言，尚不知道时为空。hello 到达前 orca.locale 会退回操作系统语言，不能使用。
@@ -419,6 +414,7 @@
         known: false,
       } : { ...value.control, error: text(value.control.error), known: true },
       delivery: parseDelivery(value.delivery),
+      guide: parseGuide(value.guide),
     };
   }
 
@@ -1083,7 +1079,10 @@
     $("retry").disabled = busy;
     $("panel").setAttribute("aria-busy", String(busy));
     renderDrafts();
-    if (snapshot) renderTest();
+    if (snapshot) {
+      renderTest();
+      renderGuide();
+    }
     renderDelivery();
     renderReview();
   }
@@ -1219,8 +1218,13 @@
     scheduleMuteExpiry();
   }
 
-  function labelCopy(button) {
-    button.setAttribute("aria-label", t`复制 ${button.previousElementSibling.dataset.command}`);
+  // 与快照无关，读取设置前和失败时也须随语言更新。
+  function renderCopyButtons() {
+    const directCopy = window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
+    for (const button of document.querySelectorAll("[data-copy-command]")) {
+      button.textContent = t(directCopy ? "复制" : "选中");
+      button.setAttribute("aria-label", t`复制 ${button.previousElementSibling.dataset.command}`);
+    }
   }
 
   function renderControl() {
@@ -1245,11 +1249,6 @@
     $("control-error").hidden = !control.error;
     $("control-error").textContent = control.error;
     $("control-enabled").checked = control.enabled;
-    const directCopy = window.isSecureContext && typeof navigator.clipboard?.writeText === "function";
-    for (const button of document.querySelectorAll("[data-copy-command]")) {
-      button.textContent = t(directCopy ? "复制" : "选中");
-      labelCopy(button);
-    }
   }
 
   // 页头和概览只反映已保存的设置，不受草稿影响。
@@ -1307,7 +1306,7 @@
     $("summary").textContent = `${state} · ${detail}`;
     $("summary").dataset.state = !config.enabled ? "off" : reason ? "warn" : "on";
 
-    $("setup").hidden = configured;
+    $("setup").hidden = configured || snapshot.guide?.status === "active";
     $("overview-condition").textContent = conditionText(policy);
     $("overview-reason").textContent = reason || [policy.mode === "always" ? ""
       : t(policy.waitForIdle ? "达到条件后发送" : "未满时长就跳过，不补发"), rulesNote(snapshot)].filter(Boolean).join(" · ");
@@ -1393,6 +1392,32 @@
     $(id).hidden = !value;
   }
 
+  // 逐项说明会外发的内容。保存前按目标草稿列出，引导开启前按已保存的设置列出。
+  function sentLines(state) {
+    const { content, style, target } = state;
+    const sent = sentVars(state);
+    const hasTopic = style.showTitle && readsReply(content);
+    const absent = (name) => (name === "device" && !style.device) || (name === "topic" && !hasTopic);
+    const fields = SENT_NAMES.filter(([, names]) => names.some((name) => sent.has(name) && !absent(name)))
+      .map(([label]) => t(label));
+    const literals = literalSources(state).map((source) => t(source));
+    return {
+      fields: t`字段：${fields.join(t("、")) || t("仅模板中的固定文字")}。`,
+      session: t(!sent.has("session") ? "会话标题：不发送。"
+        : style.showTitle ? "会话标题：发送，历史标题可能含首条消息的片段。"
+          : "会话标题：不发送，以 Agent 或工作区名代替。"),
+      reply: !readsReply(content) ? t("回复：不读取。")
+        : carriesReply(state)
+          ? t`回复：${t(CONTENT_MODES[content.mode])}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
+          : t("回复：会在本机读取，当前模板不发送正文。"),
+      // 旧 worker 没有标签设置（tag 为 null），固定发送默认标签。
+      tag: t(target.preset !== "apprise" ? ""
+        : target.tag !== "" ? "路由标签：发送，由服务端据此选择渠道。"
+          : "路由标签：不发送，由服务端决定渠道，可能改变路由。"),
+      literal: literals.length ? t`固定文字：${literals.join(t("、"))}会原样发送。` : "",
+    };
+  }
+
   // 首次配置或更换地址时，在保存按钮上方列出将外发的内容。没有目标就无法开启，
   // 因此状态栏和快捷命令也绕不过这一步；已保存目标的用户不受影响。只显示主机名，不显示完整地址。
   function renderReview() {
@@ -1404,28 +1429,12 @@
       return;
     }
     const { content, style } = snapshot;
-    const state = { content, style, target: { preset: $("preset").value, template: draftTemplate() } };
-    const sent = sentVars(state);
-    const hasTopic = style.showTitle && readsReply(content);
-    const absent = (name) => (name === "device" && !style.device) || (name === "topic" && !hasTopic);
-    const fields = SENT_NAMES.filter(([, names]) => names.some((name) => sent.has(name) && !absent(name)))
-      .map(([label]) => t(label));
+    const lines = sentLines({ content, style, target: {
+      preset: $("preset").value, template: draftTemplate(), tag: usesTag() ? draftTag() : null,
+    } });
     $("review-target").textContent = t`开启通知后，以下内容会发送到 ${new URL(raw).host}。`;
-    $("review-fields").textContent = t`字段：${fields.join(t("、")) || t("仅模板中的固定文字")}。`;
-    $("review-session").textContent = t(!sent.has("session") ? "会话标题：不发送。"
-      : style.showTitle ? "会话标题：发送，历史标题可能含首条消息的片段。"
-        : "会话标题：不发送，以 Agent 或工作区名代替。");
-    $("review-reply").textContent = !readsReply(content) ? t("回复：不读取。")
-      : carriesReply(state)
-        ? t`回复：${t(CONTENT_MODES[content.mode])}，最多 ${content.maxChars} 字，可能含待回答的问题和授权标题，过滤可能遗漏敏感信息。`
-        : t("回复：会在本机读取，当前模板不发送正文。");
-    // 旧 worker 没有标签设置，固定发送默认标签。
-    const sendsTag = !usesTag() || draftTag() !== "";
-    showReviewLine("review-tag", t(state.target.preset !== "apprise" ? ""
-      : sendsTag ? "路由标签：发送，由服务端据此选择渠道。"
-        : "路由标签：不发送，由服务端决定渠道，可能改变路由。"));
-    const literals = literalSources(state).map((source) => t(source));
-    showReviewLine("review-literal", literals.length ? t`固定文字：${literals.join(t("、"))}会原样发送。` : "");
+    for (const name of ["fields", "session", "reply"]) $(`review-${name}`).textContent = lines[name];
+    for (const name of ["tag", "literal"]) showReviewLine(`review-${name}`, lines[name]);
     $("review-bot").textContent = t(Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
       ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。");
     $("review-draft").hidden = !isContentDirty() && !isStyleDirty();
@@ -1557,6 +1566,7 @@
       renderMute();
       renderControl();
     }
+    renderCopyButtons();
     updateControls();
   }
 
@@ -1641,6 +1651,7 @@
     i18n.set(i18n.fromLocale(orcaLocale()));
     render();
     $("summary").textContent = t(summary);
+    $("message").textContent = t(statuses.get("message")?.message ?? "");
   }
 
   const reveal = () => $("panel").removeAttribute("data-waiting");
@@ -1651,7 +1662,7 @@
       window.orca?.on?.("theme", () => {
         localeKnown = true;
         if (!snapshot) {
-          if (busy && !$("panel").hasAttribute("data-waiting")) showWithoutSnapshot("正在读取设置…");
+          if (!$("panel").hasAttribute("data-waiting")) showWithoutSnapshot(busy ? "正在读取设置…" : "设置不可用");
         } else if (!busy && snapshot.languageMode !== null && orcaLocale() !== reportedLocale) {
           reportLocale().then((value) => { if (value) applySnapshot(value); }).catch(() => {});
         }
@@ -1743,6 +1754,7 @@
       target.focus({ preventScroll: true });
       // 标题在页面顶部，直达具体开关时需滚动到可见处。
       if (target.matches("input")) target.scrollIntoView({ block: "nearest" });
+      else if (target === $("test-title")) target.scrollIntoView({ block: "start" });
     });
   }
 
@@ -2399,7 +2411,9 @@
         return;
       }
       resetForm();
-      showStatus("target-result", "目标已保存，总开关已关闭。请核对后手动开启。", "ok");
+      showStatus("target-result", snapshot.guide?.status === "active"
+        ? "目标已保存，总开关已关闭。接下来可以发送测试通知。"
+        : "目标已保存，总开关已关闭。请核对后手动开启。", "ok");
     });
     if (field && !$(field).closest("[hidden]")) {
       $(field).setAttribute("aria-invalid", "true");
@@ -2476,11 +2490,14 @@
     if (busy || testing || !snapshot || testProblem()) return;
     const { host, id } = snapshot.target;
     testing = true;
+    setHelp($("test-missing"), false);
     updateControls();
     showStatus("test-result", msg`正在向 ${host} 发送…`);
+    let accepted = false;
     try {
       const result = await request("notify.test", { id });
-      if (result?.ok === true) {
+      accepted = result?.ok === true;
+      if (accepted) {
         showStatus("test-result", msg`${host} 已接收请求，但不代表手机已收到，请在手机上确认。`, "ok");
       } else {
         const error = text(result?.error);
@@ -2490,9 +2507,240 @@
       showStatus("test-result", "未能确认测试结果，请先查看手机，再决定是否重试。", "error");
     } finally {
       testing = false;
+      testAttempt = { id, accepted };
+      showStatus("test-confirm-result");
       updateControls();
     }
     relay("test-result");
+  });
+
+  // ---- 使用引导 ----
+  // 步骤由快照推导，worker 只保存是否显示和测试是否已确认。引导只负责说明和跳转，
+  // 发送测试、开启通知和确认收到都须由用户点击。
+
+  const GUIDE_STEPS = [1, 2, 3, 4];
+  const GUIDE_REAL = {
+    sent: "服务已接收真实通知，但不代表你已收到。请在接收端确认，不要与带“模拟测试”标记的消息混淆。",
+    failed: "真实通知发送失败，原因见“最近”。如果接收端其实已收到，也可以确认。",
+    unknown: "真实通知在发送途中被中断，服务可能已收到，请在接收端核对。",
+  };
+  let testAttempt = null; // 最近一次测试的目标标识和服务是否接收，仅用于显示确认按钮
+  let guideSkipped = ""; // 用户跳过测试时的目标标识
+
+  // 旧 worker 没有此字段，返回 null 时沿用原来的配置卡片。
+  function parseGuide(value) {
+    if (!["active", "off", "dismissed", "done"].includes(value?.status) || typeof value.tested !== "boolean") return null;
+    return {
+      status: value.status, tested: value.tested, real: Object.hasOwn(GUIDE_REAL, value.real) ? value.real : "",
+    };
+  }
+
+  function guideStep() {
+    const { configured, config, guide, target } = snapshot;
+    if (!configured) return 1;
+    if (guide.real) return 4;
+    if (!guide.tested && !config.enabled && guideSkipped !== target.id) return 2;
+    return silence(snapshot) ? 3 : 4;
+  }
+
+  // 按已保存的策略说明怎样等到第一条真实通知。
+  function guideWait({ mode, orcaMinutes, systemMinutes, waitForIdle }) {
+    if (mode === "orca") {
+      return waitForIdle ? t`请新开一个简短任务，完成后约 ${orcaMinutes} 分钟内不要操作 Orca。`
+        : t`请新开一个任务，并在它结束前至少 ${orcaMinutes} 分钟不操作 Orca。`;
+    }
+    if (mode === "system") {
+      return waitForIdle ? t`请新开一个简短任务，完成后约 ${systemMinutes} 分钟内不要操作电脑。`
+        : t`请新开一个任务，并在它结束前至少 ${systemMinutes} 分钟不操作电脑。`;
+    }
+    return t("请新开一个简短任务，完成后会立即发送。");
+  }
+
+  // 服务已接收但没有收到时的检查项。
+  const missingChecks = ({ target, style }) => [
+    "检查接收端的机器人、频道和手机通知权限。",
+    target.preset === "apprise" && "检查 Apprise 路由标签是否与服务端一致。没有匹配的渠道时，服务仍可能返回成功。",
+    style.keyword ? "机器人要求关键词时，检查是否与“通知样式”中的服务关键词一致。"
+      : "未设置服务关键词。机器人要求关键词时，请在“通知样式”中填写。",
+  ].filter(Boolean).map((line) => t(line));
+
+  // 文字未变时不改写，避免后台推送引起重复播报。
+  function write(id, value) {
+    if ($(id).textContent !== value) $(id).textContent = value;
+  }
+
+  function writeList(id, lines) {
+    const list = $(id);
+    if ([...list.children].map((item) => item.textContent).join("\n") === lines.join("\n")) return;
+    list.replaceChildren(...lines.map((line) => {
+      const item = document.createElement("li");
+      item.textContent = line;
+      return item;
+    }));
+  }
+
+  // 焦点所在的控件被收起时交给附近的标题，其他时候不移动焦点。
+  function keepFocus(id, fallbacks, update) {
+    const held = $(id).contains(document.activeElement) ? document.activeElement : null;
+    update();
+    if (!held?.closest("[hidden]")) return;
+    fallbacks.map($).find((node) => !node.closest("[hidden]"))?.focus({ preventScroll: true });
+  }
+
+  function renderGuide() {
+    const { guide, target } = snapshot;
+    const active = guide?.status === "active";
+    $("guide-open").hidden = !guide || active;
+    for (const id of ["guide-open", "guide-enable", "guide-received", "guide-dismiss", "test-received"]) {
+      $(id).setAttribute("aria-disabled", String(busy));
+    }
+    keepFocus("test-confirm", ["test-title"], () => {
+      $("test-confirm").hidden = !active || guide.tested || testing || isDirty() || testAttempt?.id !== target.id;
+      write("test-confirm-text", t(testAttempt?.accepted
+        ? "请在接收端查找带“模拟测试”标记的消息，收到后再继续。"
+        : "如果接收端其实已收到带“模拟测试”标记的消息，可以继续。否则请按上面的提示处理后重试。"));
+      writeList("test-checks", missingChecks(snapshot));
+    });
+    keepFocus("guide", ["guide-title", "tab-overview"], () => {
+      $("guide").hidden = !active;
+      if (guide) renderGuideSteps();
+    });
+  }
+
+  function renderGuideSteps() {
+    const { guide, config, configured, policy, target, rules } = snapshot;
+    const step = guideStep();
+    const draft = configured && step < 4 && isDirty();
+    const off = step > 2 && !config.enabled;
+    const real = step === 4 && guide.real !== "";
+    const waiting = step === 4 && !real;
+    // 开启后仍会阻止发送的原因，开启前就说明。
+    const blocked = step > 2 ? silence({ ...snapshot, config: { ...config, enabled: true } }) : "";
+    const filtered = step > 2 && (Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
+      || Boolean(rules) && Object.keys(RULE_FILTERS).some((name) => rules[name].mode !== "off"));
+
+    write("guide-progress", t`第 ${step} 步，共 4 步`);
+    for (const index of GUIDE_STEPS) {
+      const skipped = (index === 2 && !guide.tested) || (index === 3 && off);
+      write(`guide-state-${index}`, index > step ? "" : t(index === step ? "当前" : !skipped ? "已完成"
+        : index === 2 ? "未测试" : "已关闭"));
+      if (index === step) $(`guide-step-${index}`).setAttribute("aria-current", "step");
+      else $(`guide-step-${index}`).removeAttribute("aria-current");
+    }
+
+    write("guide-text", draft ? t("服务页有未保存的修改。请先保存或放弃，再测试或开启。")
+      : step === 1 ? t("填写地址后会列出将发送的内容，请核对后保存。保存不会发送消息，也不会开启通知。")
+        : step === 2 ? t("在服务页点击“发送测试通知”才会联网，只发送一条模拟通知，不会开启真实通知。")
+          : step === 3 ? t(off ? "请核对以下内容。点击“开启通知”后才会发送真实通知。" : "总开关已开启，但当前设置下不会发送。")
+            : real ? t(GUIDE_REAL[guide.real]) : guideWait(policy));
+
+    const facts = off && !draft;
+    if (facts) {
+      const lines = sentLines(snapshot);
+      writeList("guide-facts", [
+        t`开启后，任务通知会发送到 ${target.host}。`, t`策略：${conditionText(policy)}`,
+        lines.fields, lines.session, lines.reply, lines.tag, lines.literal,
+      ].filter(Boolean));
+    } else writeList("guide-facts", []);
+    $("guide-facts").hidden = !facts;
+
+    const notes = [
+      blocked && (off ? t`开启后仍不会发送：${blocked}。` : t`${blocked}。`),
+      waiting && t("只跟踪开启后开始的任务。等待期间不要修改设置，否则待发通知会取消。"),
+      filtered && t("已启用过滤或 Orca Bot 静音，这个任务可能被拦截。"),
+      facts && (isPolicyDirty() || isFiltersDirty() || isContentDirty() || isStyleDirty())
+        && t("其他页有未保存的修改，以上按已保存的设置列出。"),
+    ].filter(Boolean);
+    write("guide-note", notes.join(i18n.gap()));
+    $("guide-note").hidden = !notes.length;
+
+    write("guide-service", t(step === 1 ? "去填写" : "返回服务页"));
+    for (const [name, shown] of Object.entries({
+      service: step === 1 || draft,
+      test: step === 2 && !draft,
+      skip: step === 2 && !draft,
+      enable: facts,
+      received: real,
+      missing: real,
+      policy: step === 3 || waiting,
+      filters: filtered || blocked !== "",
+      "adjust-title": facts,
+      "adjust-reply": facts,
+      diag: step === 4,
+    })) $(`guide-${name}`).hidden = !shown;
+    writeList("guide-checks", missingChecks(snapshot));
+    if (!real) setHelp($("guide-missing"), false);
+  }
+
+  // 只提交动作和当前目标标识，返回是否已保存。
+  async function saveGuide(action, statusId) {
+    const failed = "引导进度未能确认保存，请重试。";
+    const { id } = snapshot.target;
+    let saved = false;
+    await exclusive(async () => {
+      showStatus(statusId, "正在保存…");
+      try {
+        const result = await request("notify.guide", { action, id });
+        if (result?.snapshot) applySnapshot(result.snapshot);
+        saved = result?.ok === true;
+        if (saved) showStatus(statusId);
+        else showStatus(statusId, sentence(result, failed), "error");
+      } catch {
+        showStatus(statusId, failed, "error");
+      }
+    });
+    return saved;
+  }
+
+  for (const id of ["test-missing", "guide-missing"]) {
+    $(id).addEventListener("click", () => setHelp($(id), $(id).getAttribute("aria-expanded") !== "true"));
+  }
+
+  $("test-received").addEventListener("click", async () => {
+    if (busy || !snapshot || !await saveGuide("tested", "test-confirm-result") || page !== "service") return;
+    show("overview", "", true);
+    $("guide-title").focus({ preventScroll: true });
+  });
+
+  // 只在面板中进入下一步，不发送也不开启。
+  $("guide-skip").addEventListener("click", () => {
+    if (!snapshot) return;
+    guideSkipped = snapshot.target.id;
+    renderGuide();
+  });
+
+  $("guide-enable").addEventListener("click", () => {
+    if (!busy && snapshot) setFlag("enabled", true);
+  });
+
+  $("guide-received").addEventListener("click", async () => {
+    if (busy || !snapshot || !await saveGuide("received", "guide-result")) return;
+    showStatus("message", "已确认能收到真实通知，引导完成。", "ok");
+  });
+
+  $("guide-dismiss").addEventListener("click", async () => {
+    if (busy || !snapshot || !await saveGuide("dismiss", "guide-result")) return;
+    showStatus("message", "已跳过引导，可在概览底部重新打开。", "ok");
+  });
+
+  $("guide-open").addEventListener("click", async () => {
+    if (busy || !snapshot) return;
+    guideSkipped = "";
+    if (!await saveGuide("resume", "message") || page !== "overview") return;
+    $("guide-title").focus({ preventScroll: true });
+    $("guide-title").scrollIntoView({ block: "start" });
+  });
+
+  $("guide-language").addEventListener("click", () => {
+    $("language").focus({ preventScroll: true });
+    $("language").scrollIntoView({ block: "nearest" });
+  });
+
+  $("guide-diag").addEventListener("click", () => {
+    $("diag").open = true;
+    const summary = $("diag").querySelector("summary");
+    summary.focus({ preventScroll: true });
+    summary.scrollIntoView({ block: "start" });
   });
 
   // ---- 失败后手动重发与自动重试 ----
@@ -2721,7 +2969,6 @@
 
   for (const button of document.querySelectorAll("[data-copy-command]")) {
     const command = button.previousElementSibling;
-    labelCopy(button);
     button.addEventListener("click", async () => {
       const value = command.dataset.command;
       if (window.isSecureContext && typeof navigator.clipboard?.writeText === "function") {
@@ -3108,6 +3355,7 @@
   });
   for (const node of [$("top"), ...savebars]) chrome.observe(node);
 
+  i18n.set(i18n.fromLocale("")); // 页面原文为中文，知道 Orca 的语言之前一律用英文
   watchLocale();
   load();
 })();
