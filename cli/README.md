@@ -2,9 +2,9 @@
 
 `orca-notify` 是 Orca Notify Bridge 的可选附件，让 Orca 快捷命令可以调整这台 Windows 电脑的通知设置。插件不含此工具，也不会自动下载或安装。不安装不影响通知。
 
-当前版本为 0.9.0，仅支持 Windows x64。工具本身没有随 Orca Notify Bridge 0.14.0 预览版 preview.1 更新。
+当前版本为 0.9.0，仅支持 Windows x64。工具本身没有随 Orca Notify Bridge 0.14.0 预览版 preview.2 更新。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip)。该链接对应 GitHub 预发布 `v0.14.0-preview.1`。
+下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip)。该链接对应 GitHub 预发布 `v0.14.0-preview.2`。
 
 ## 工具包内容
 

@@ -1,21 +1,27 @@
-# Orca Notify Bridge 0.14.0 预览版（preview.1）
+# Orca Notify Bridge 0.14.0 预览版（preview.2）
 
-> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.1`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
+> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.2`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
 
 Orca Notify Bridge 将 Orca 的 Agent 任务通知发送到你配置的一个 HTTPS 服务，支持 Apprise、飞书卡片、Discord、Slack、企业微信群机器人和自定义 JSON。
 
-*GitHub preview build for testing. New features are awaiting verification on real devices. The interface defaults to Simplified Chinese and can be switched to English at the bottom of the Overview page. See the [English quick start](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md#quick-start).*
+*GitHub preview build for testing. New features are awaiting verification on real devices. The interface defaults to Simplified Chinese and can be switched to English at the bottom of the Overview page. See the [English quick start](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md#quick-start).*
+
+## 本次更新
+
+使用虚构的 Demo 和订单导出示例，并更新了展示图片和回归保护。真实通知行为和控制工具不变，新增功能仍待实机验收。
+
+*This preview uses fictional Demo and order export examples, with updated gallery images and regression safeguards. Actual notification behavior and the control tool are unchanged. New features are still awaiting verification on real devices.*
 
 ## 下载
 
 | 文件 | 用途 |
 | --- | --- |
-| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
-| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知。版本没有变化 |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知。版本没有变化 |
 
 普通通知只需要插件包。
 
-## 主要变化
+## 0.14.0 主要变化
 
 - **免打扰与过滤**　可设定时免打扰，用规则预设收窄通知类型，并按工作区或 Agent 只通知或不通知。默认全部关闭，被拦截的通知不补发。
 - **更多服务**　新增 Discord、Slack 和企业微信群机器人预设，只接受官方 Webhook 地址。保存失败时会指出具体原因。
@@ -37,7 +43,7 @@ Orca Notify Bridge 将 Orca 的 Agent 任务通知发送到你配置的一个 HT
 
 请按手边已有的平台和通知渠道选测，无需全部具备。测试通知使用模拟内容，反馈时无需提供服务地址或密钥。
 
-详细说明见 [README](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md)，测试项目见[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/README.md#预览版验收清单)，控制工具的校验和安装方法见[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.1/cli/README.md)。
+详细说明见 [README](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md)，测试项目见[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/README.md#预览版验收清单)，控制工具的校验和安装方法见[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.2/cli/README.md)。
 
 ## 使用前请了解
 

@@ -1,17 +1,17 @@
-# Orca Notify Bridge 0.14.0 预览版（preview.1）
+# Orca Notify Bridge 0.14.0 预览版（preview.2）
 
-> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.1`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
+> 本版是供测试的 GitHub 预览版，对应预发布标签 `v0.14.0-preview.2`。新增功能待实机验收。清单和文件名只接受 `X.Y.Z`，因此其中的版本显示为 `0.14.0`。
 
 Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向你配置的一个 HTTPS 服务发送 JSON，由服务端转发到手机等渠道。默认在连续 3 分钟没有操作 Orca 后才发送。
 
 需要 Orca 1.4.277 或更新版本，完整功能仅支持 Windows，macOS 和 Linux 的支持范围见[授权与已知限制](#授权与已知限制)。普通通知不需要独立的 `orca-notify` 控制工具，也无需安装 npm 依赖。
 
-[English quick start](#quick-start) · [GitHub 预发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.1) · [验收清单](#预览版验收清单)
+[English quick start](#quick-start) · [GitHub 预发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.2) · [验收清单](#预览版验收清单)
 
 | 下载 | 用途 |
 | --- | --- |
-| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
-| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知 |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip) | 控制工具，可选，仅 Windows x64，用于从手机或终端调整通知 |
 
 ## 界面预览
 
@@ -40,13 +40,13 @@ Orca 的任务通知插件。Agent 需要处理、正常结束或失败时，向
 
 Orca Notify Bridge sends Orca agent task notifications to one HTTPS service that you configure.
 
-**Preview** This is a GitHub preview build for testing, under the pre-release tag `v0.14.0-preview.1`. Its new features are awaiting verification on real devices. The manifest and file names show `0.14.0` because they only accept `X.Y.Z`.
+**Preview** This is a GitHub preview build for testing, under the pre-release tag `v0.14.0-preview.2`. Its new features are awaiting verification on real devices. The manifest and file names show `0.14.0` because they only accept `X.Y.Z`. This preview uses fictional Demo and order export examples, with updated gallery images and regression safeguards. Actual notification behavior and the control tool are unchanged.
 
 **Requirements** Orca 1.4.277 or later, and an HTTPS service that can receive notifications, such as an existing Apprise endpoint or a Discord, Slack or WeCom group bot webhook. The plugin does not provide a push service. Full functionality requires Windows.
 
 The interface defaults to Simplified Chinese. The steps below give the Chinese labels with English translations, which may differ slightly from the wording in the English interface.
 
-1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. In Orca, open Settings → Plugins → Development folders, add the folder, review the permissions and enable the plugin. To switch the interface, choose English at the bottom of the 概览 (Overview) page.
+1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. In Orca, open Settings → Plugins → Development folders, add the folder, review the permissions and enable the plugin. To switch the interface, choose English at the bottom of the 概览 (Overview) page.
 2. Open the Notify Bridge sidebar and go to 服务 (Service). Choose Apprise, 飞书卡片 (Feishu card), Discord, Slack, 企业微信 (WeCom) or 自定义 JSON (custom JSON), then enter the HTTPS URL and any required headers.
 3. Review the outgoing data listed above 保存目标 (Save target), then click that button.
 4. Click 发送测试通知 (Send test notification) and check that a message marked as a simulated test arrives on your phone or other receiver. A success message in the sidebar only means that the service accepted the request.
@@ -88,6 +88,10 @@ The separate `orca-notify` CLI is optional and Windows x64 only. You need it onl
 **许可**　本项目自有代码采用 [MIT 许可](LICENSE)，版权归 2026 Lazarus-glhf。控制工具包含的第三方组件沿用各自的许可，全文在源码仓库的 `bin/` 目录和控制工具包中。
 
 ## 0.14.0 预览版的变化
+
+preview.2 使用虚构的 Demo 和订单导出示例，并更新了展示图片和回归保护。真实通知行为和控制工具不变。
+
+0.14.0 的功能变化如下。
 
 - 新增[免打扰与过滤](#免打扰与过滤)，包括定时免打扰、规则预设、工作区过滤和 Agent 过滤，默认全部关闭。
 - 「服务」页新增 Discord、Slack 和企业微信群机器人预设，保存失败时指出具体原因。
@@ -154,7 +158,7 @@ The separate `orca-notify` CLI is optional and Windows x64 only. You need it onl
 
 本机控制是可选功能，仅支持 Windows x64，默认关闭，自 0.9.0 起提供。它使用独立的 `orca-notify` 控制工具，不安装也能正常投递通知。工具版本仍为 0.9.0，与以前随插件提供的原版完全相同，已安装的可直接使用，设置继续有效。手机只需通过 Orca 现有连接执行终端快捷命令，无需打开浏览器或调用 AI。
 
-1. 尚未安装时，下载独立工具包 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-0.9.0-windows-x64.zip)，解压到新建的文件夹，按[控制工具说明](cli/README.md)核对 SHA256，再在该文件夹的 PowerShell 中运行 `.\orca-notify.exe --install`。工具会复制到 `%LOCALAPPDATA%\OrcaNotifyBridge` 并加入当前用户的 PATH。完全退出 Orca，再从开始菜单启动。
+1. 尚未安装时，下载独立工具包 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-0.9.0-windows-x64.zip)，解压到新建的文件夹，按[控制工具说明](cli/README.md)核对 SHA256，再在该文件夹的 PowerShell 中运行 `.\orca-notify.exe --install`。工具会复制到 `%LOCALAPPDATA%\OrcaNotifyBridge` 并加入当前用户的 PATH。完全退出 Orca，再从开始菜单启动。
 2. 在 PC 侧栏「规则 → 快捷命令」点击「重新检测」。检测通过后，开启「允许本机当前用户进程控制」，再次点击「重新检测」测试本机管道。在新建的 Windows PowerShell 中运行 `orca-notify status`，确认终端也能找到工具。若找不到，请重启启动 Orca 的父进程，必要时重新登录 Windows。
 3. 手机连接这台电脑后，进入普通 Git 项目工作区，选择「更多 → 快捷命令 → 新建快捷命令」。选择「终端命令」，设为「全局」并开启「追加 Enter」。在侧栏展开「手动添加到 Orca」，复制需要的模板，逐条添加一次。建议先添加「查看状态」和「静音 1 小时」。
 4. 以后点选命令即可在独立终端查看结果。菜单是静态的，查看当前设置请点「查看状态」。终端标签可能需要手动关闭。
@@ -187,7 +191,7 @@ The separate `orca-notify` CLI is optional and Windows x64 only. You need it onl
 
 ## 从 GitHub 安装
 
-[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需 GitHub 登录或额外授权。以下命令安装 `main` 分支当前的版本，不一定包含本预览版。测试 preview.1 时，请下载[预发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.1)的插件包并[从本地文件夹安装](#从本地文件夹安装)。需要 `main` 分支时，在运行 Orca 的 Windows 电脑上打开 PowerShell，运行以下命令。
+[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需 GitHub 登录或额外授权。以下命令安装 `main` 分支当前的版本，不一定包含本预览版。测试 preview.2 时，请下载[预发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.2)的插件包并[从本地文件夹安装](#从本地文件夹安装)。需要 `main` 分支时，在运行 Orca 的 Windows 电脑上打开 PowerShell，运行以下命令。
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -197,7 +201,7 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 
 ## 从本地文件夹安装
 
-1. 使用 Orca 1.4.277 或更新版本。将[插件包](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.1/orca-notify-bridge-0.14.0.zip)解压到固定的新文件夹，确认目录根部有 `orca-plugin.json`。
+1. 使用 Orca 1.4.277 或更新版本。将[插件包](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.2/orca-notify-bridge-0.14.0.zip)解压到固定的新文件夹，确认目录根部有 `orca-plugin.json`。
 2. 在 Settings → Plugins → Development folders 中添加该目录，检查权限并启用 Orca Notify Bridge。这个受信任的 Worker 会读取任务状态和工作区列表，在需要计时的策略下调用本机 PowerShell 或系统工具判断不活跃时长，并向你指定的 HTTPS 地址提交请求。
 3. 如曾装过旧版通知插件，先关闭旧版，避免重复提醒。
 4. 打开 Notify Bridge 侧栏。通知总开关默认关闭，可在侧栏或状态栏切换。
@@ -422,7 +426,7 @@ Discord、Slack 和企业微信预设只发送标题和正文，不会提及任�
 
 ## 校验与打包
 
-以下命令在源码仓库中运行，需要 Python 3 和 Git，不联网，也不修改仓库。内容取自已提交的 Git 树，未提交的改动不会进入候选包，因此请先提交再校验。脚本的版本参数只接受 `X.Y.Z`，这里使用 `0.14.0`，不要写成 `0.14.0-preview.1`。预览标识只用于 GitHub 标签 `v0.14.0-preview.1`。脚本不会创建标签或发布。
+以下命令在源码仓库中运行，需要 Python 3 和 Git，不联网，也不修改仓库。内容取自已提交的 Git 树，未提交的改动不会进入候选包，因此请先提交再校验。脚本的版本参数只接受 `X.Y.Z`，这里使用 `0.14.0`，不要写成 `0.14.0-preview.2`。预览标识只用于 GitHub 标签 `v0.14.0-preview.2`。脚本不会创建标签或发布。
 
 ```bash
 # 只校验版本、许可、权限、文件类型和引用
