@@ -146,7 +146,7 @@ test('AOT 宿主和正式聊天记录', async () => {
 });
 
 test('Chat 预览被截断时，重核要求主机不变', async () => {
-  const text = '报表检查。'.repeat(60);
+  const text = '订单检查。'.repeat(60);
   const chat = { ...row, kind: 'chat', hostId: 'local', lastAssistantMessage: text.slice(0, 200) };
   const read = transcript({ kind: 'chat', source: 'chat', entries: [{ kind: 'message', role: 'assistant', text }] });
   for (const [change, expected] of [[{}, text], [{ hostId: 'ssh:other' }, ''], [{ hostId: undefined }, '']]) {
