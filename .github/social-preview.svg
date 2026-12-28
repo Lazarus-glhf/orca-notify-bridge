@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">Orca Notify Bridge</title>
+  <desc id="desc">A silver-blue orca fin breaking dark water beneath a white signal dot. Know when your agent needs you.</desc>
+  <defs>
+    <!-- Scene -->
+    <linearGradient id="night" gradientUnits="userSpaceOnUse" x1="240" y1="0" x2="1040" y2="640">
+      <stop offset="0" stop-color="#030508"/><stop offset=".5" stop-color="#050910"/><stop offset="1" stop-color="#081427"/>
+    </linearGradient>
+    <radialGradient id="moonlight" gradientUnits="userSpaceOnUse" cx="1000" cy="290" r="500">
+      <stop offset="0" stop-color="#1d4c69" stop-opacity=".42"/><stop offset=".5" stop-color="#123149" stop-opacity=".16"/><stop offset="1" stop-color="#0a1a35" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Everything below uses the 512-unit coordinates of icon.svg -->
+    <linearGradient id="body" gradientUnits="userSpaceOnUse" x1="335" y1="216" x2="184" y2="331">
+      <stop offset="0" stop-color="#a9d6e8"/><stop offset=".45" stop-color="#4c86a3"/><stop offset="1" stop-color="#17364a"/>
+    </linearGradient>
+    <linearGradient id="sink" gradientUnits="userSpaceOnUse" x1="0" y1="240" x2="0" y2="364">
+      <stop offset="0" stop-color="#03070c" stop-opacity="0"/><stop offset="1" stop-color="#03070c" stop-opacity=".5"/>
+    </linearGradient>
+    <linearGradient id="edge" gradientUnits="userSpaceOnUse" x1="0" y1="80" x2="0" y2="364">
+      <stop offset="0" stop-color="#ffffff"/><stop offset=".6" stop-color="#e6f8ff" stop-opacity=".9"/><stop offset="1" stop-color="#8fd3ea" stop-opacity=".25"/>
+    </linearGradient>
+    <linearGradient id="ribbon" gradientUnits="userSpaceOnUse" x1="56" y1="0" x2="456" y2="0">
+      <stop offset="0" stop-color="#3b6b88"/><stop offset=".4" stop-color="#8cc3da"/><stop offset=".7" stop-color="#f2fcff"/><stop offset="1" stop-color="#5f93ad"/>
+    </linearGradient>
+    <linearGradient id="depth" gradientUnits="userSpaceOnUse" x1="0" y1="346" x2="0" y2="450">
+      <stop offset="0" stop-color="#4c86a3" stop-opacity=".7"/><stop offset=".45" stop-color="#4c86a3" stop-opacity=".28"/><stop offset="1" stop-color="#4c86a3" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo" gradientUnits="userSpaceOnUse" cx="376" cy="164" r="84">
+      <stop offset=".3" stop-color="#9fe3f8" stop-opacity=".42"/><stop offset="1" stop-color="#9fe3f8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="reach" gradientUnits="userSpaceOnUse" cx="350" cy="360" r="480">
+      <stop offset="0" stop-color="#fff"/><stop offset=".4" stop-color="#fff" stop-opacity=".6"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="wide" filterUnits="userSpaceOnUse" x="-260" y="0" width="1060" height="620"><feGaussianBlur stdDeviation="20"/></filter>
+    <filter id="soft" filterUnits="userSpaceOnUse" x="-260" y="0" width="1060" height="620"><feGaussianBlur stdDeviation="8"/></filter>
+    <filter id="fine" filterUnits="userSpaceOnUse" x="-260" y="0" width="1060" height="620"><feGaussianBlur stdDeviation="1.2"/></filter>
+    <mask id="fade" maskUnits="userSpaceOnUse" x="-200" y="300" width="1060" height="260">
+      <rect x="-200" y="300" width="1060" height="260" fill="url(#reach)"/>
+    </mask>
+    <clipPath id="inside"><path d="M408 364C330 326 310 142 194 82C183 76 174 86 179 98C222 172 222 290 124 362C164 344 196 326 248 326C320 326 350 364 408 364Z"/></clipPath>
+    <clipPath id="water"><path d="M-160 368C-80 372 -20 404 56 404C136 404 164 350 248 350C338 350 358 402 456 384C540 369 600 396 700 400V560H-160Z"/></clipPath>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#night)"/>
+  <rect width="1280" height="640" fill="url(#moonlight)"/>
+
+  <!-- Artwork: change only this transform to move or resize it -->
+  <g id="artwork" transform="translate(584 -20) scale(1.35)">
+    <!-- Open water, continuing the icon wave to both sides -->
+    <g id="open-water" mask="url(#fade)">
+      <g clip-path="url(#water)">
+        <rect x="-160" y="340" width="860" height="220" fill="url(#depth)"/>
+        <path d="M-160 368C-80 372 -20 404 56 404C136 404 164 350 248 350C338 350 358 402 456 384C540 369 600 396 700 400" stroke="#dff6ff" stroke-width="18" opacity=".5" filter="url(#soft)"/>
+      </g>
+      <path d="M-160 368C-80 372 -20 404 56 404C136 404 164 350 248 350C338 350 358 402 456 384C540 369 600 396 700 400" stroke="#ffffff" stroke-width="1.3" opacity=".8"/>
+    </g>
+
+    <!-- Fin, lit from the signal dot -->
+    <g id="fin" clip-path="url(#inside)" stroke-linecap="round">
+      <path d="M408 364C330 326 310 142 194 82C183 76 174 86 179 98C222 172 222 290 124 362C164 344 196 326 248 326C320 326 350 364 408 364Z" fill="url(#body)"/>
+      <path d="M408 364C330 326 310 142 194 82" stroke="#a9e0f3" stroke-width="104" opacity=".7" filter="url(#wide)"/>
+      <path d="M408 364C330 326 310 142 194 82" stroke="#f0fbff" stroke-width="40" opacity=".95" filter="url(#soft)"/>
+      <rect x="100" y="60" width="330" height="310" fill="url(#sink)"/>
+      <path d="M179 98C222 172 222 290 124 362" stroke="#b5e0f0" stroke-width="4" opacity=".6" filter="url(#fine)"/>
+    </g>
+    <path d="M408 364C330 326 310 142 194 82" stroke="url(#edge)" stroke-width="1.4" stroke-linecap="round"/>
+
+    <path id="wave" fill="url(#ribbon)" d="M56 404C136 404 164 350 248 350C338 350 358 402 456 384C384 440 330 404 252 404C180 404 142 436 56 404Z"/>
+
+    <circle cx="376" cy="164" r="84" fill="url(#halo)"/>
+    <circle id="dot" cx="376" cy="164" r="34" fill="#f6fdff"/>
+  </g>
+
+  <g id="copy" font-family="'Liberation Sans', Arial, Helvetica, sans-serif">
+    <text font-size="108" font-weight="700" letter-spacing="-3.5" fill="#f5fafc">
+      <tspan x="76" y="256">Orca Notify</tspan>
+      <tspan x="76" y="366">Bridge</tspan>
+    </text>
+    <text x="80" y="436" font-size="37" fill="#c3d3dc">Know when your agent needs you.</text>
+  </g>
+</svg>
