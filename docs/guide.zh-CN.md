@@ -21,7 +21,7 @@
 
 ## 从 GitHub 安装
 
-[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需登录 GitHub。以下命令安装 `main` 分支当前的版本。新预览版会在发布后同步到 `main`，同步前 `main` 可能较旧。它仍是预览版，不是正式版。测试指定的预览版时，请使用[发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3)的 ZIP。
+[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需登录 GitHub。以下命令安装 `main` 分支当前的内容，可能与 0.14.0 发布版不同。需要固定使用 0.14.0 时，请下载[发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)的 ZIP。
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -346,8 +346,8 @@ Apprise 需要认证时，把服务分配的完整认证头填入请求头 JSON�
 
 ## 已知限制
 
-- 0.14.0 的新增功能仍待实机验收，包括四步引导、语言跟随、macOS 和 Linux 的不活跃检测、三种新服务、重发与重试、偏好导入。
-- 0.13.0 的原有功能曾在 Windows 上实测，但没有逐一验证所有服务和下游渠道。请用自己的服务发送测试确认。
+- macOS 和 Linux 的不活跃检测效果取决于系统和桌面环境。请在自己的电脑上确认，或改用「永远发送」。
+- 没有逐一验证所有服务和下游渠道。请用自己的服务发送测试确认。
 - 读取回复与问题、Orca Bot 归属查询和本机控制只支持 Windows。
 - 「已发送」表示服务返回 HTTP 2xx，且没有识别到业务错误。最终送达情况请查看接收端或服务端记录。
 - 敏感信息识别可能漏判。

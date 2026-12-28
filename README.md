@@ -1,4 +1,4 @@
-# Orca Notify Bridge 0.14.0 Preview 3
+# Orca Notify Bridge 0.14.0
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -6,9 +6,7 @@
 
 [Install](#install) · [First notification](#get-your-first-notification) · [Services](#supported-services) · [Privacy](#privacy-and-permissions) · [Troubleshooting](#troubleshooting) · [Full guide](docs/guide.md)
 
-![Notify Bridge cover with three simulated notifications](images/cover.png)
-
-> **Preview release** This build is published as the GitHub pre-release `v0.14.0-preview.3`. The plugin itself reports version `0.14.0`. There is no stable release yet, and the plugin is not listed in a marketplace. Features added in 0.14.0 are still awaiting checks on real devices.
+![Notify Bridge cover with an orca fin above a wave and one simulated alert](images/cover.png)
 
 ## When it helps
 
@@ -20,17 +18,17 @@
 
 ## See it in Orca
 
-| Overview and messages | Rules and quiet hours | Service setup |
+| Idle time and message example | Quiet hours | Request body preview |
 | --- | --- | --- |
-| [![Overview page and message preview](images/overview.png)](images/overview.png) | [![Notification rules and quiet hours](images/rules.png)](images/rules.png) | [![Service settings, request preview and test notification](images/services.png)](images/services.png) |
+| [![Notify Bridge overview with alerts set to send after Orca is idle for 3 minutes, and a message example](images/overview.png)](images/overview.png) | [![Scheduled quiet hours set for 22:00 to 08:00, Monday to Friday](images/rules.png)](images/rules.png) | [![Request body preview showing the JSON for a needs attention notification](images/services.png)](images/services.png) |
 
-The images show the real panel in Simplified Chinese with simulated data.
+The images show the real panel with simulated data.
 
 ## Install
 
 You need Orca 1.4.277 or later and an HTTPS service that can receive notifications. The plugin does not include a push service.
 
-1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
+1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
 2. In Orca, open **Settings → Plugins → Development folders** and add that folder.
 3. Review the permissions, enable the plugin, then open **Notify Bridge** in the sidebar.
 
@@ -107,7 +105,7 @@ The language applies to the panel and built-in notification text. Your titles, r
 
 Notifications work without the `orca-notify` command-line tool. Install it only if you want to change notification settings from Orca quick commands on your phone or from a terminal. It supports Windows x64.
 
-Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip), then follow the [control tool instructions](cli/README.md).
+Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip), then follow the [control tool instructions](cli/README.md).
 
 ## Troubleshooting
 
@@ -133,14 +131,14 @@ Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orc
 | Linux GNOME Wayland | No | Yes | Yes |
 | Other Linux Wayland | No | No | Yes |
 
-Reading replies and questions, Orca Bot muting and local control require Windows. Linux idle detection needs [system tools](docs/guide.md#idle-detection) that are already installed. Idle detection on macOS and Linux has not yet been checked on real devices.
+Reading replies and questions, Orca Bot muting and local control require Windows. Linux idle detection needs [system tools](docs/guide.md#idle-detection) that are already installed. Results on macOS and Linux depend on your system and desktop environment, so check idle detection on your own computer first.
 
 ## More information
 
 - [Full guide](docs/guide.md) for message styles, templates, Orca Bot, retries and preferences
 - [Control tool](cli/README.md)
 - [Maintenance and acceptance checklist](docs/maintaining.zh-CN.md) (Chinese)
-- [Release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3)
+- [Release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)
 
 ## License
 

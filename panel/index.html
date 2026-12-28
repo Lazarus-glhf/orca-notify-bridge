@@ -33,7 +33,31 @@
   <main id="panel" aria-busy="true" data-waiting>
     <div id="top" class="top">
       <header>
-        <span class="mark" aria-hidden="true"><svg class="icon"><use href="#i-bell"/></svg></span>
+        <svg width="34" height="34" viewBox="0 0 512 512" aria-hidden="true">
+          <defs>
+            <linearGradient id="mark-tile" gradientUnits="userSpaceOnUse" x1="96" y1="0" x2="416" y2="512">
+              <stop offset="0" stop-color="#11161e"/><stop offset=".45" stop-color="#070b13"/><stop offset="1" stop-color="#0a1a35"/>
+            </linearGradient>
+            <linearGradient id="mark-edge" gradientUnits="userSpaceOnUse" x1="420" y1="0" x2="92" y2="512">
+              <stop offset="0" stop-color="#e6f7ff" stop-opacity=".42"/><stop offset=".45" stop-color="#e6f7ff" stop-opacity=".05"/><stop offset="1" stop-color="#8fd3ea" stop-opacity=".18"/>
+            </linearGradient>
+            <linearGradient id="mark-fin" gradientUnits="userSpaceOnUse" x1="335" y1="216" x2="184" y2="331">
+              <stop offset="0" stop-color="#ffffff"/><stop offset=".22" stop-color="#dff5fd"/><stop offset=".58" stop-color="#86bdd6"/><stop offset="1" stop-color="#3b6b88"/>
+            </linearGradient>
+            <linearGradient id="mark-wave" gradientUnits="userSpaceOnUse" x1="56" y1="0" x2="456" y2="0">
+              <stop offset="0" stop-color="#3b6b88"/><stop offset=".4" stop-color="#8cc3da"/><stop offset=".7" stop-color="#f2fcff"/><stop offset="1" stop-color="#5f93ad"/>
+            </linearGradient>
+            <radialGradient id="mark-halo" gradientUnits="userSpaceOnUse" cx="376" cy="164" r="84">
+              <stop offset=".3" stop-color="#9fe3f8" stop-opacity=".42"/><stop offset="1" stop-color="#9fe3f8" stop-opacity="0"/>
+            </radialGradient>
+          </defs>
+          <rect width="512" height="512" rx="112" fill="url(#mark-tile)"/>
+          <rect x="2" y="2" width="508" height="508" rx="110" fill="none" stroke="url(#mark-edge)" stroke-width="4"/>
+          <path fill="url(#mark-fin)" d="M408 364C330 326 310 142 194 82C183 76 174 86 179 98C222 172 222 290 124 362C164 344 196 326 248 326C320 326 350 364 408 364Z"/>
+          <path fill="url(#mark-wave)" d="M56 404C136 404 164 350 248 350C338 350 358 402 456 384C384 440 330 404 252 404C180 404 142 436 56 404Z"/>
+          <circle cx="376" cy="164" r="84" fill="url(#mark-halo)"/>
+          <circle cx="376" cy="164" r="34" fill="#f6fdff"/>
+        </svg>
         <div class="heading">
           <h1>Notify Bridge</h1>
           <div class="summary-line">

@@ -9,7 +9,7 @@
 - [测试](#测试)
 - [构建控制工具](#构建控制工具)
 - [重新生成展示图片](#重新生成展示图片)
-- [预览版验收清单](#预览版验收清单)
+- [验收清单](#验收清单)
 - [版本变化](#版本变化)
 
 ## 文档与链接
@@ -18,8 +18,9 @@
 
 - 随包文档之间使用相对链接，在主分支、迭代分支和解压后的插件包中都指向同一版本的文件。
 - `cli/README.md` 会单独放入控制工具包，`RELEASE_NOTES.md` 用于 GitHub 发布页。两者引用仓库文件时使用带标签的完整网址。
-- 所有带标签的仓库链接须使用同一个预发布标签。标签创建并上传附件后，这些网址才能打开。
-- 新预览版发布后再同步到 `main`。目前仍未发布正式版，文档中请勿写成正式发布。
+- 所有带标签的仓库链接须使用同一个标签，0.14.0 使用 `v0.14.0`。标签创建并上传附件后，这些网址才能打开。
+- 展示图片的标题、说明和替代文字一律使用英文，两份首页保持一致，不描述具体布局或配色。
+- 新版本发布后再同步到 `main`。
 
 打包脚本会检查相对链接、标题锚点、标签和附件名称，不联网。
 
@@ -27,27 +28,32 @@
 
 需要 Python 3 和 Git，不联网，也不修改仓库。内容取自已提交的 Git 树，未提交的改动不会进入候选包，请先提交再校验。
 
-脚本的版本参数只接受 `X.Y.Z`，这里使用 `0.14.0`。预览标识只用于 GitHub 标签 `v0.14.0-preview.3`。脚本不会创建标签或发布。
+脚本的版本参数只接受 `X.Y.Z`，这里使用 `0.14.0`，对应的 GitHub 标签为 `v0.14.0`。脚本不会创建标签或发布。
 
 ```bash
 # 只校验版本、许可、权限、文件类型、引用和文档链接
-npm run release:check -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.2
+npm run release:check -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.3
 
 # 校验后生成两个 ZIP
-npm run release:build -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.2 \
+npm run release:build -- --ref HEAD --version 0.14.0 --base v0.14.0-preview.3 \
   --exe /仓库外/orca-notify.exe --out /仓库外/输出目录
 ```
 
-`--base` 用于确认第三方许可与基线逐字节相同，这里使用上一个预览版的标签，本机仓库中须已有该标签。`--ref` 也接受标签或树 ID。输出目录会得到以下文件，已有内容不同的同名文件时停止，不覆盖。
+`--base` 用于确认第三方许可与基线逐字节相同，这里使用最后一个预览版的标签，本机仓库中须已有该标签。`--ref` 也接受标签或树 ID。输出目录会得到以下文件，已有内容不同的同名文件时停止，不覆盖。
 
-- `orca-notify-bridge-0.14.0.zip`，插件运行所需的文件、双语文档和展示图片，根部即为 `orca-plugin.json`。
+- `orca-notify-bridge-0.14.0.zip`，插件运行所需的文件、双语文档、插件图标和展示图片，根部即为 `orca-plugin.json`。
 - `orca-notify-0.9.0-windows-x64.zip`，独立控制工具、说明、项目许可和第三方许可。只接受 SHA256 与原版一致的 exe。
 - `MANIFEST.json`，Git 树 ID 和包内每个文件的 SHA256。
 - `SHA256SUMS`，以上三个文件的校验值，可用 `sha256sum -c SHA256SUMS` 核对。
 
 相同的 Git 树和 exe 会生成逐字节相同的结果。
 
-插件包只收录清单中 `cover` 和 `screenshots` 声明的 `images/*.png`。缺少声明的图片、`images/` 中有其他文件，或图片的格式、尺寸、体积不符时，校验不通过。
+`images/` 只存放清单声明的 PNG，图片总计不超过 8 MiB：
+
+- 顶层 `icon` 固定为 `images/icon.png`，按 512×512 生成，不超过 256 KiB。
+- `cover` 和 `screenshots` 共四张英文展示图片，均为 1600×1000。封面不超过 1 MiB，每张截图不超过 1.5 MiB。
+
+缺少声明的图片、`images/` 中有其他文件，或图片的格式、尺寸、体积不符时，校验不通过。根目录的 `icon.svg` 只用于生成图片，不进入插件包。
 
 ## 测试
 
@@ -70,7 +76,7 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 ## 重新生成展示图片
 
-修改面板后，可用已有的 playwright-core 和 Chrome 重新生成封面与三张截图。需要安装中文字体和彩色 emoji 字体，推荐 Noto Sans CJK SC 和 Noto Color Emoji。
+修改 `icon.svg` 或面板后，用已有的 playwright-core 和 Chrome 重新生成插件图标、封面与三张截图，并将更新后的图片一并提交。展示图片使用英文界面，无需中文字体。通知示例含 emoji，仍需安装彩色 emoji 字体，推荐 Noto Color Emoji。
 
 ```bash
 PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome \
@@ -79,9 +85,16 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 脚本打开真实的 `panel/index.html`，使用固定时间、内存中的模拟设置和保留域名 `notify.example.test`，不联网，也不发送通知。页面报错、内容缺失或图片超出限制时停止，不写入图片。更换 Chrome 或字体版本后，文字边缘可能略有差异。
 
-## 预览版验收清单
+脚本不会更新面板中的图标。更换图案时，还需手动同步以下两处，保持图形一致，再重新生成图片：
 
-以下项目均待实机验收。请按手边已有的平台和通知渠道选测，无需全部具备，未测的项目留空即可。
+- `panel/index.html` 页头内联的 SVG。
+- 清单 `contributes.panels[0].icon` 中内联的单色图标。它是一个 JSON 对象，`path` 为 SVG 路径数据，`mode` 为 `fill`，`viewBox` 为 `0 0 24 24`，不引用外部文件。
+
+状态栏继续使用 Orca 内置的 `bell` 图标，无需同步。
+
+## 验收清单
+
+本清单是实机回归的空白模板，不记录测试结果。请按手边已有的平台和通知渠道选测，无需全部具备，未测的项目留空即可。
 
 「发送测试通知」使用模拟内容。服务地址和密钥由你在自己的侧栏中填写，反馈时无需提供。请记录系统、Orca 版本和所用服务，勿公开地址、密钥或通知内容。
 
@@ -111,7 +124,7 @@ PLAYWRIGHT_CORE=/绝对路径/playwright-core CHROME_BIN=/usr/bin/google-chrome 
 
 ## 版本变化
 
-### 0.14.0 预览版
+### 0.14.0
 
 - preview.3 新增四步引导，语言默认跟随 Orca，并提供双语首页和指南。
 - preview.2 更新通知示例和展示图片。

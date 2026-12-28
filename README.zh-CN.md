@@ -1,4 +1,4 @@
-# Orca Notify Bridge 0.14.0 预览版 3
+# Orca Notify Bridge 0.14.0
 
 [English](README.md) · **简体中文**
 
@@ -6,9 +6,7 @@
 
 [安装](#安装) · [收到第一条通知](#收到第一条通知) · [支持的服务](#支持的服务) · [隐私和权限](#隐私和权限) · [排障](#排障) · [完整指南](docs/guide.zh-CN.md)
 
-![Notify Bridge 封面和三条模拟通知](images/cover.png)
-
-> **预览版** 本版以 GitHub 预发布 `v0.14.0-preview.3` 提供，插件内显示的版本为 `0.14.0`。目前没有正式版，也没有上架插件市场。0.14.0 的新增功能仍待实机验收。
+![Notify Bridge cover with an orca fin above a wave and one simulated alert](images/cover.png)
 
 ## 适合这些时候
 
@@ -20,17 +18,17 @@
 
 ## 界面预览
 
-| 概览与消息 | 规则与免打扰 | 消息服务 |
+| Idle time and message example | Quiet hours | Request body preview |
 | --- | --- | --- |
-| [![概览页和消息预览](images/overview.png)](images/overview.png) | [![规则页和免打扰设置](images/rules.png)](images/rules.png) | [![服务配置、请求体预览和测试通知](images/services.png)](images/services.png) |
+| [![Notify Bridge overview with alerts set to send after Orca is idle for 3 minutes, and a message example](images/overview.png)](images/overview.png) | [![Scheduled quiet hours set for 22:00 to 08:00, Monday to Friday](images/rules.png)](images/rules.png) | [![Request body preview showing the JSON for a needs attention notification](images/services.png)](images/services.png) |
 
-图片取自真实的简体中文面板，内容均为模拟数据。
+The images show the real panel with simulated data.
 
 ## 安装
 
 需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。插件不提供推送服务。
 
-1. 下载 [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
+1. 下载 [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
 2. 在 Orca 中打开 **Settings → Plugins → Development folders**，添加该文件夹。
 3. 核对权限并启用插件，再从侧栏打开 **Notify Bridge**。
 
@@ -107,7 +105,7 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 
 不安装 `orca-notify` 命令行工具，也能正常收发通知。需要用手机上的 Orca 快捷命令或终端调整通知设置时，再安装它。工具仅支持 Windows x64。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
+下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
 
 ## 排障
 
@@ -133,14 +131,14 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 | Linux GNOME Wayland | 不支持 | 支持 | 支持 |
 | 其他 Linux Wayland | 不支持 | 不支持 | 支持 |
 
-读取回复与问题、Orca Bot 静音和本机控制需要 Windows。Linux 的不活跃检测依赖[系统中已有的工具](docs/guide.zh-CN.md#各系统的不活跃检测)。macOS 和 Linux 的检测尚未实机验证。
+读取回复与问题、Orca Bot 静音和本机控制需要 Windows。Linux 的不活跃检测依赖[系统中已有的工具](docs/guide.zh-CN.md#各系统的不活跃检测)。macOS 和 Linux 的检测效果取决于系统和桌面环境，请先在自己的电脑上确认。
 
 ## 更多说明
 
 - [完整指南](docs/guide.zh-CN.md)，包括通知样式、模板、Orca Bot、重试和偏好
 - [控制工具说明](cli/README.md)
 - [维护说明和验收清单](docs/maintaining.zh-CN.md)
-- [发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3)
+- [发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)
 
 ## 许可
 

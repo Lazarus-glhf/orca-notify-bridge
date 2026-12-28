@@ -5,26 +5,27 @@
   "name": "Orca Notify Bridge",
   "version": "0.14.0",
   "license": "MIT",
-  "description": "Preview 3. Orca agent notifications on your phone or in team chat. 预览版 preview.3，通过一个 HTTPS 服务把任务通知发到手机或群聊，支持 Apprise、飞书卡片、Discord、Slack、企业微信和自定义 JSON。完整功能需要 Windows。",
+  "description": "Get Orca agent notifications on your phone or in team chat through one HTTPS service you choose. Supports Apprise, Feishu cards, Discord, Slack, WeCom and custom JSON. Some features require Windows.",
+  "icon": "images/icon.png",
   "cover": {
     "path": "images/cover.png",
-    "alt": "Notify Bridge 封面，右侧是插件生成的三条模拟通知，分别为需要处理、已完成和执行失败"
+    "alt": "Notify Bridge cover with an orca fin above a wave and one simulated alert"
   },
   "screenshots": [
     {
       "path": "images/overview.png",
-      "alt": "浅色主题下的概览页和消息页，显示发送条件、通知类型、消息示例和草稿预览",
-      "caption": "在概览查看发送条件和最近结果，在消息页预览通知内容。图中为模拟数据。"
+      "alt": "Notify Bridge overview with alerts set to send after Orca is idle for 3 minutes, and a message example",
+      "caption": "Set how long Orca must be idle before a notification is sent, and see a message example. Shown with simulated data."
     },
     {
       "path": "images/rules.png",
-      "alt": "深色主题下的规则页和免打扰与过滤页，显示通知类型开关和 22:00 至次日 08:00 的免打扰设置",
-      "caption": "按类型开关通知，设置定时免打扰、工作区过滤和 Agent 过滤。图中为模拟数据。"
+      "alt": "Scheduled quiet hours set for 22:00 to 08:00, Monday to Friday",
+      "caption": "Choose the hours and days when no notifications are sent. Shown with simulated data."
     },
     {
       "path": "images/services.png",
-      "alt": "浅色主题下的服务页，左侧是保存前的外发内容核对，右侧是请求体预览、测试通知和自动重试",
-      "caption": "保存服务前核对外发内容，保存后可预览请求体并发送测试通知。图中为模拟数据。"
+      "alt": "Request body preview showing the JSON for a needs attention notification",
+      "caption": "Preview the request body on your computer before anything is sent. Shown with simulated data."
     }
   ],
   "engines": { "orca": ">=1.4.277" },
@@ -41,7 +42,16 @@
   "contributes": {
     "events": [{ "on": "agent.status.changed" }],
     "commands": [{ "id": "toggle", "title": "Notify Bridge · Turn on or off" }],
-    "panels": [{ "id": "notify", "title": "Notify Bridge", "icon": "bell", "entry": "panel/index.html" }],
+    "panels": [{
+      "id": "notify",
+      "title": "Notify Bridge",
+      "icon": {
+        "path": "M20.36 18.05C16.07 15.96 14.97 5.84 8.59 2.54C7.99 2.21 7.49 2.76 7.77 3.42C10.13 7.49 10.13 13.98 4.74 17.94C6.94 16.95 8.7 15.96 11.56 15.96C15.52 15.96 17.17 18.05 20.36 18.05ZM1 20.25C5.4 20.25 6.94 17.28 11.56 17.28C16.51 17.28 17.61 20.14 23 19.15C19.04 22.23 16.07 20.25 11.78 20.25C7.82 20.25 5.73 22.01 1 20.25ZM20.5 7.05A1.9 1.9 0 1 1 16.7 7.05A1.9 1.9 0 1 1 20.5 7.05Z",
+        "mode": "fill",
+        "viewBox": "0 0 24 24"
+      },
+      "entry": "panel/index.html"
+    }],
     "statusBarItems": [{ "id": "notify", "icon": "bell", "text": "Bridge · Off", "tooltip": "Toggle Notify Bridge", "command": "toggle" }]
   }
 }

@@ -21,7 +21,7 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 ## Install from GitHub
 
-The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. This command installs the current `main` branch. Each new preview is synced to `main` after it is published, so `main` may be behind for a while. It is still a preview, not a stable release. To test a specific preview, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0-preview.3).
+The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. This command installs the current `main` branch, which may differ from the 0.14.0 release. To install exactly 0.14.0, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0).
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -346,8 +346,8 @@ Local control is off by default and supports only Windows x64. Verify and instal
 
 ## Known limits
 
-- Features added in 0.14.0 still need checks on real devices. These include the setup guide, language following, idle detection on macOS and Linux, the three new services, resend and retry, and preference import.
-- Existing 0.13.0 features were tested on Windows, but not with every service and channel. Send a test through your own service.
+- Idle detection on macOS and Linux depends on your system and desktop environment. Check it on your own computer, or use **Always send**.
+- Not every service and channel behind it has been tested individually. Send a test through your own service.
 - Reading replies and questions, Orca Bot ownership and local control work only on Windows.
 - "Sent" means that the service returned HTTP 2xx and no service error was recognized. Check the receiver or server records for final delivery.
 - Sensitive data detection can miss things.

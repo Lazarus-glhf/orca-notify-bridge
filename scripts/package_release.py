@@ -51,6 +51,10 @@ MAX_SCREENSHOTS = 3
 MAX_COVER_BYTES = 1024 * 1024
 MAX_SCREENSHOT_BYTES = 1536 * 1024
 MAX_IMAGES_BYTES = 8 * 1024 * 1024
+# 可选的插件图标，清单中直接写路径。体积和尺寸按 Orca 官方要求，体积计入图片总上限。
+ICON_PATH = 'images/icon.png'
+MIN_ICON_SIDE = 128
+MAX_ICON_BYTES = 256 * 1024
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 SAFE_PATH = re.compile(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\Z')
@@ -112,7 +116,7 @@ def text(files, name):
 
 
 def gallery(files):
-    """返回 ({清单声明的图片路径: 字节上限}, 问题列表)。没有声明图片也有效。"""
+    """返回 ({清单声明的图片路径: (字节上限, 是否为图标)}, 问题列表)。没有声明图片也有效。"""
     try:
         plugin = json.loads(text(files, 'orca-plugin.json'))
     except ValueError:
@@ -138,11 +142,26 @@ def gallery(files):
         elif item['path'] in images:
             problems.append(f'重复声明的图片：{item["path"]}')
         else:
-            images[item['path']] = limit
+            images[item['path']] = (limit, False)
+    if 'icon' in plugin:
+        if plugin['icon'] != ICON_PATH:
+            problems.append(f'icon 须为 {ICON_PATH!r}，实为 {plugin["icon"]!r}')
+        elif ICON_PATH in images:
+            problems.append(f'重复声明的图片：{ICON_PATH}')
+        else:
+            images[ICON_PATH] = (MAX_ICON_BYTES, True)
     return images, problems
 
 
-def png_problem(data):
+def size_problem(size, icon):
+    actual = f'尺寸为 {size[0]}x{size[1]}'
+    if icon:
+        valid = size[0] == size[1] and size[0] >= MIN_ICON_SIDE
+        return '' if valid else f'{actual}，图标应为边长至少 {MIN_ICON_SIDE} 的正方形'
+    return '' if size == IMAGE_SIZE else f'{actual}，应为 {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}'
+
+
+def png_problem(data, icon=False):
     """检查 PNG 的结构、校验和与尺寸，有效时返回空字符串。"""
     if not data.startswith(PNG_SIGNATURE):
         return '不是 PNG'
@@ -159,8 +178,9 @@ def png_problem(data):
             if kind != b'IHDR' or length != 13:
                 return 'PNG 数据损坏'
             size = tuple(int.from_bytes(body[at:at + 4], 'big') for at in (0, 4))
-            if size != IMAGE_SIZE:
-                return f'尺寸为 {size[0]}x{size[1]}，应为 {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}'
+            problem = size_problem(size, icon)
+            if problem:
+                return problem
         if kind == b'IEND':
             return '' if end == len(data) else 'PNG 末尾有多余数据'
         position = end
@@ -170,13 +190,13 @@ def png_problem(data):
 def check_images(files, images):
     problems = [f'{IMAGE_DIR} 中有未声明的文件：{name}' for name in sorted(files)
                 if name.startswith(IMAGE_DIR) and name not in images]
-    for name, limit in images.items():
+    for name, (limit, icon) in images.items():
         if name not in files:
             problems.append(f'缺少清单声明的图片：{name}')
             continue
         if len(files[name]) > limit:
             problems.append(f'图片超过 {limit // 1024} KiB：{name}')
-        problem = png_problem(files[name])
+        problem = png_problem(files[name], icon)
         if problem:
             problems.append(f'图片无效：{name}，{problem}')
     if sum(len(files.get(name, b'')) for name in images) > MAX_IMAGES_BYTES:

@@ -1,12 +1,10 @@
-# Orca Notify Bridge 0.14.0 Preview 3
+# Orca Notify Bridge 0.14.0
 
 **English** · [简体中文](#简体中文)
 
 Get Orca agent task notifications on your phone or in your team chat, through one HTTPS service that you choose.
 
-> **Preview release** The GitHub tag is `v0.14.0-preview.3`, and the plugin reports version `0.14.0`. There is no stable release yet, and the plugin is not listed in a marketplace. New features are awaiting checks on real devices.
-
-### New in Preview 3
+### Highlights
 
 - **Four-step setup guide** Save a service, test it, turn on notifications and confirm that a real one arrived. You can skip the guide and return to it later.
 - **Language follows Orca** Simplified and Traditional Chinese use the Simplified Chinese interface, and other languages use English. You can still choose a language yourself.
@@ -18,8 +16,8 @@ The `orca-notify` control tool is unchanged at 0.9.0.
 
 | File | Purpose |
 | --- | --- |
-| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip) | The plugin, required |
-| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) | Optional phone and terminal controls, Windows x64 only |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) | The plugin, required |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip) | Optional phone and terminal controls, Windows x64 only |
 
 ### Install
 
@@ -55,15 +53,13 @@ A manual test uses the network immediately and bypasses the main switch, mutes, 
 - "Sent" means that the service accepted the request. Check your receiver to confirm delivery.
 - A manual resend can cause a duplicate.
 
-Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.md), [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.md), [control tool instructions](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md) and [acceptance checklist](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/maintaining.zh-CN.md#预览版验收清单) (Chinese).
+Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/README.md), [guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/docs/guide.md), [control tool instructions](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/cli/README.md) and [acceptance checklist](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/docs/maintaining.zh-CN.md#验收清单) (Chinese).
 
 ## 简体中文
 
 通过你选定的一个 HTTPS 服务，在手机或团队群聊中接收 Orca 的 Agent 任务通知。
 
-> **预览版** GitHub 标签为 `v0.14.0-preview.3`，插件内显示的版本为 `0.14.0`。目前没有正式版，也没有上架插件市场。新增功能仍待实机验收。
-
-### preview.3 更新
+### 主要更新
 
 - **四步引导**　依次保存服务、测试、开启通知，并确认收到真实通知。引导可以跳过，之后也能重新打开。
 - **语言跟随 Orca**　简体和繁体中文都使用简体中文界面，其他语言使用英文，也可手动选择。
@@ -75,8 +71,8 @@ Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.
 
 | 文件 | 用途 |
 | --- | --- |
-| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
-| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0-preview.3/orca-notify-0.9.0-windows-x64.zip) | 可选的手机和终端控制工具，仅 Windows x64 |
+| [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) | 插件，必需 |
+| [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip) | 可选的手机和终端控制工具，仅 Windows x64 |
 
 ### 安装
 
@@ -112,4 +108,4 @@ Read the [home page](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.
 - 「已发送」表示服务接收了请求，是否送达请以接收端为准。
 - 手动重发可能造成重复通知。
 
-详见[首页](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/README.zh-CN.md)、[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/guide.zh-CN.md)、[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/cli/README.md)和[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0-preview.3/docs/maintaining.zh-CN.md#预览版验收清单)。
+详见[首页](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/README.zh-CN.md)、[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/docs/guide.zh-CN.md)、[控制工具说明](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/cli/README.md)和[验收清单](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.0/docs/maintaining.zh-CN.md#验收清单)。

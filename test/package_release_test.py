@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -67,14 +68,14 @@ def png(width=1600, height=1000):
             + chunk(b'IEND', b''))
 
 
-COVER, SHOT = 'images/cover.png', 'images/overview.png'
+COVER, SHOT, ICON = 'images/cover.png', 'images/overview.png', 'images/icon.png'
 DOCS = ['LICENSE', 'README.md', 'README.zh-CN.md', 'cli/README.md',
         'docs/guide.md', 'docs/guide.zh-CN.md', 'docs/maintaining.zh-CN.md']
 REPO = 'https://github.com/Lazarus-glhf/orca-notify-bridge'
 
 
 def add_gallery(files, **changes):
-    """在清单中声明一张封面和一张截图，changes 可替换清单字段。"""
+    """在清单中声明一张封面和一张截图，changes 可替换清单字段。含 icon 时一并加入图标文件。"""
     plugin = json.loads(files['orca-plugin.json'])
     plugin.update({
         'cover': {'path': COVER, 'alt': '封面'},
@@ -82,6 +83,8 @@ def add_gallery(files, **changes):
         **changes,
     })
     files.update({'orca-plugin.json': json.dumps(plugin).encode(), COVER: png(), SHOT: png()})
+    if 'icon' in changes:
+        files[ICON] = png(512, 512)
 
 
 class ReleaseTest(unittest.TestCase):
@@ -210,6 +213,80 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(limit=name), mock.patch.object(release, name, limit):
                 self.rejected_gallery(message)
 
+    def accepted_icon(self, data):
+        shutil.rmtree(self.repo / 'images', ignore_errors=True)
+        files = sample()
+        add_gallery(files, icon=ICON)
+        files[ICON] = data
+        release.check(self.repo, self.tree(files))
+
+    def test_declared_icon_is_packaged_with_checksums(self):
+        files = sample()
+        add_gallery(files, icon=ICON)
+        out = self.temp / 'icon'
+        release.build(self.repo, self.tree(files), self.exe, out)
+        package = f'orca-notify-bridge-{VERSION}.zip'
+        with zipfile.ZipFile(out / package) as archive:
+            self.assertEqual([name for name in archive.namelist() if name.startswith('images/')],
+                             [COVER, ICON, SHOT])
+            self.assertEqual(archive.read(ICON), files[ICON])
+        manifest = json.loads((out / 'MANIFEST.json').read_text(encoding='utf-8'))
+        contents = next(item for item in manifest['packages'] if item['file'] == package)['contents']
+        self.assertIn({'path': ICON, 'size': len(files[ICON]), 'sha256': release.sha256(files[ICON])},
+                      contents)
+        self.assertIn(f'{release.sha256((out / package).read_bytes())}  {package}\n',
+                      (out / 'SHA256SUMS').read_text())
+
+    def test_rejects_invalid_icon_declaration(self):
+        for icon in (None, '', False, 1, [ICON], {'path': ICON}, 'bell', '/images/icon.png',
+                     './images/icon.png', 'images/../images/icon.png', 'images/icon.svg',
+                     'images/other.png', ICON + '\n', 'https://example.test/icon.png'):
+            with self.subTest(icon=icon):
+                self.rejected_gallery("icon 须为 'images/icon.png'", icon=icon)
+        self.rejected_gallery('重复声明的图片：images/icon.png', icon=ICON,
+                              cover={'path': ICON, 'alt': '封面'})
+
+    def test_rejects_missing_and_undeclared_icon(self):
+        self.rejected_gallery('缺少清单声明的图片：images/icon.png', lambda f: f.pop(ICON), icon=ICON)
+        self.rejected_gallery('未声明的文件：images/icon.png', lambda f: f.update({ICON: png(512, 512)}))
+
+    def test_checks_icon_content_and_dimensions(self):
+        valid = png(512, 512)
+        for data in (valid, png(128, 128)):
+            self.accepted_icon(data)
+        for message, data in (
+                ('不是 PNG', b'text'),
+                ('末尾有多余数据', valid + b'MZ'),
+                ('数据不完整', valid[:-12]),
+                ('数据损坏', valid[:-1] + bytes([valid[-1] ^ 1])),
+                ('尺寸为 127x127', png(127, 127)),
+                ('尺寸为 512x256', png(512, 256)),
+                ('尺寸为 1600x1000', png())):
+            with self.subTest(message=message):
+                self.rejected_gallery(f'图片无效：images/icon.png，.*{message}',
+                                      lambda f: f.update({ICON: data}), icon=ICON)
+
+    def test_icon_rules_do_not_apply_to_other_images(self):
+        # 规则取决于声明的字段，不取决于文件名。
+        def replace(files):
+            files.pop(COVER)
+            files[ICON] = png(512, 512)
+        self.rejected_gallery('尺寸为 512x512，应为 1600x1000', replace,
+                              cover={'path': ICON, 'alt': '封面'})
+
+    def test_icon_size_limits(self):
+        icon = png(512, 512)
+        self.assertEqual(release.MAX_ICON_BYTES, 256 * 1024)
+        with mock.patch.object(release, 'MAX_ICON_BYTES', len(icon)):
+            self.accepted_icon(icon)
+        with mock.patch.object(release, 'MAX_ICON_BYTES', len(icon) - 1):
+            self.rejected_gallery('图片超过 .*icon', icon=ICON)
+        total = 2 * len(png()) + len(icon)
+        with mock.patch.object(release, 'MAX_IMAGES_BYTES', total):
+            self.accepted_icon(icon)
+        with mock.patch.object(release, 'MAX_IMAGES_BYTES', total - 1):
+            self.rejected_gallery('图片总大小超过', icon=ICON)
+
     def test_rejects_symlink_in_tree(self):
         self.tree(sample())
         oid = self.git('rev-parse', ':README.md')
@@ -306,12 +383,25 @@ class ReleaseTest(unittest.TestCase):
 
 
 class ManifestGalleryTest(unittest.TestCase):
-    def test_real_manifest_declares_valid_gallery(self):
-        images, problems = release.gallery(
-            {'orca-plugin.json': (ROOT / 'orca-plugin.json').read_bytes()})
+    def check_gallery(self, plugin, extra=None):
+        """核对清单声明的全部图片，extra 可替代仓库中的文件。"""
+        files = {'orca-plugin.json': json.dumps(plugin).encode(), **(extra or {})}
+        images, problems = release.gallery(files)
         self.assertEqual(problems, [])
-        self.assertEqual(list(images), [
-            'images/cover.png', 'images/overview.png', 'images/rules.png', 'images/services.png'])
+        declared = [item['path'] for item in (plugin['cover'], *plugin['screenshots'])]
+        declared += [plugin['icon']] if 'icon' in plugin else []
+        self.assertEqual(sorted(images), sorted(declared))
+        for name in images:
+            if name not in files:
+                files[name] = (ROOT / name).read_bytes()
+        self.assertEqual(release.check_images(files, images), [])
+
+    def test_real_manifest_declares_valid_gallery(self):
+        plugin = json.loads((ROOT / 'orca-plugin.json').read_bytes())
+        self.check_gallery(plugin)
+        # 无论当前清单是否声明图标，两种写法都须有效。
+        self.check_gallery({key: value for key, value in plugin.items() if key != 'icon'})
+        self.check_gallery({**plugin, 'icon': ICON}, {ICON: png(512, 512)})
 
 
 class DocumentLinksTest(unittest.TestCase):
@@ -324,6 +414,30 @@ class DocumentLinksTest(unittest.TestCase):
         self.assertEqual(release.check_links(files, version), [])
         self.assertIn('](README.zh-CN.md)', files['README.md'].decode())
         self.assertIn('](README.md)', files['README.zh-CN.md'].decode())
+
+    def test_real_documents_describe_the_stable_release(self):
+        version = json.loads((ROOT / 'orca-plugin.json').read_bytes())['version']
+        names = [name for name in (*release.PLUGIN_DOCS, 'RELEASE_NOTES.md') if name.endswith('.md')]
+        tagged = re.compile(re.escape(REPO) + r'/(?:releases/(?:tag|download)|blob)/([\w.-]+)')
+        # 只匹配预发布措辞，通知和请求体的 preview、预览仍可使用。
+        prerelease = re.compile(r'preview[ .-]?\d|preview release|pre-?release|预览版|预发布', re.I)
+        for name in (*names, 'orca-plugin.json'):
+            with self.subTest(name=name):
+                content = (ROOT / name).read_text(encoding='utf-8')
+                self.assertLessEqual(set(tagged.findall(content)), {f'v{version}'})
+                if name != 'docs/maintaining.zh-CN.md':  # 维护文档保留预览版历史和基线标签
+                    self.assertIsNone(prerelease.search(content))
+
+    def test_gallery_text_is_english_and_consistent(self):
+        han = re.compile(r'[\u3400-\u9fff]')
+        plugin = json.loads((ROOT / 'orca-plugin.json').read_bytes())
+        shown = [plugin['cover'], *plugin['screenshots']]
+        self.assertIsNone(han.search(json.dumps([plugin['description'], shown], ensure_ascii=False)))
+        expected = [(item['alt'], item['path']) for item in shown]
+        for name in release.HOME_DOCS:
+            with self.subTest(name=name):
+                content = (ROOT / name).read_text(encoding='utf-8')
+                self.assertEqual(re.findall(r'!\[([^\]]*)\]\(([^)]+)\)', content), expected)
 
 
 class PinnedHashTest(unittest.TestCase):
