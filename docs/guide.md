@@ -21,13 +21,17 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 ## Install from GitHub
 
-The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. This command installs the current `main` branch, which may differ from the 0.14.0 release. To install exactly 0.14.0, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0).
+Try the Orca plugin directory first. Open [Orca Notify Bridge by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, install from GitHub with the Orca CLI as described here. A [manual ZIP install](../README.md#install) is the third option.
+
+The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. Keep Orca running. This command uses Orca's own CLI, not the optional `orca-notify` tool. It installs the current `main` branch, which may differ from the 0.14.0 release. To install exactly 0.14.0, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0).
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
 ```
 
-The first install returns `approval_required`. Check the publisher, repository and permissions, then run the full command that Orca gives you with `--approve`. You can also install from a Git URL in Settings → Plugins. Enter `https://github.com/Lazarus-glhf/orca-notify-bridge.git` and choose `main`. Turn off any copy loaded from a local folder first to avoid duplicates.
+The first install returns `approval_required`. Check the publisher, repository and permissions, then run the full command that Orca gives you with `--approve`. You can also install from a Git URL in Settings → Plugins. Enter `https://github.com/Lazarus-glhf/orca-notify-bridge.git` and choose `main`.
+
+Keep only one copy enabled. Turn off any other copy first to avoid duplicate notifications. A copy loaded from a local folder keeps separate settings, so check your setup after switching.
 
 ## The sidebar and saving
 

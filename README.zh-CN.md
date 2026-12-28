@@ -6,6 +6,31 @@
 
 [安装](#安装) · [收到第一条通知](#收到第一条通知) · [支持的服务](#支持的服务) · [隐私和权限](#隐私和权限) · [排障](#排障) · [完整指南](docs/guide.zh-CN.md)
 
+## 安装
+
+需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。插件不提供推送服务。
+
+**1. Orca 插件目录（首选）**　打开 [Orca Notify Bridge（发布者 Lazarus-glhf）](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge)，核对权限后在 Orca 中安装。如果目录尚未收录，请使用下面的命令。
+
+**2. Orca CLI**　保持 Orca 运行，执行以下命令，跟随 `main` 分支安装：
+
+```powershell
+orca plugin install Lazarus-glhf/orca-notify-bridge@main
+```
+
+如果返回 `approval_required`，请[核对并批准安装](docs/guide.zh-CN.md#从-github-安装)。这里用的是 Orca 自带的 `orca` 命令，不是可选的 `orca-notify` 工具。
+
+<details>
+<summary><strong>3. 手动安装 ZIP（可选）</strong></summary>
+
+1. 下载 [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
+2. 在 Orca 中打开 **Settings → Plugins → Development folders**，添加该文件夹。
+3. 核对权限并启用插件。
+
+</details>
+
+**只启用一份插件。** 请先停用其他副本，避免重复提醒。从本地文件夹加载的副本使用独立的设置，切换后请重新核对配置。然后从侧栏打开 **Notify Bridge**。
+
 ![Notify Bridge cover with an orca fin above a wave and one simulated alert](images/cover.png)
 
 ## 适合这些时候
@@ -23,16 +48,6 @@
 | [![Notify Bridge overview with alerts set to send after Orca is idle for 3 minutes, and a message example](images/overview.png)](images/overview.png) | [![Scheduled quiet hours set for 22:00 to 08:00, Monday to Friday](images/rules.png)](images/rules.png) | [![Request body preview showing the JSON for a needs attention notification](images/services.png)](images/services.png) |
 
 The images show the real panel with simulated data.
-
-## 安装
-
-需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。插件不提供推送服务。
-
-1. 下载 [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
-2. 在 Orca 中打开 **Settings → Plugins → Development folders**，添加该文件夹。
-3. 核对权限并启用插件，再从侧栏打开 **Notify Bridge**。
-
-装过旧版时请先停用，避免重复提醒。需要跟随 `main` 分支时，参见[从 GitHub 安装](docs/guide.zh-CN.md#从-github-安装)。
 
 ## 收到第一条通知
 

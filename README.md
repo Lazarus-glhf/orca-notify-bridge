@@ -6,6 +6,31 @@
 
 [Install](#install) · [First notification](#get-your-first-notification) · [Services](#supported-services) · [Privacy](#privacy-and-permissions) · [Troubleshooting](#troubleshooting) · [Full guide](docs/guide.md)
 
+## Install
+
+You need Orca 1.4.277 or later and an HTTPS service that can receive notifications. The plugin does not include a push service.
+
+**1. Orca plugin directory (try this first).** Open [Orca Notify Bridge by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, use the command below.
+
+**2. Orca CLI.** With Orca running, use this command to follow the `main` branch:
+
+```powershell
+orca plugin install Lazarus-glhf/orca-notify-bridge@main
+```
+
+If it returns `approval_required`, [review and approve the install](docs/guide.md#install-from-github). This is Orca's own `orca` command, not the optional `orca-notify` tool.
+
+<details>
+<summary><strong>3. Manual ZIP (optional)</strong></summary>
+
+1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
+2. In Orca, open **Settings → Plugins → Development folders** and add that folder.
+3. Review the permissions and enable the plugin.
+
+</details>
+
+**Keep only one copy enabled.** Turn off any other copy first to avoid duplicate notifications. A copy loaded from a local folder keeps separate settings, so check your setup after switching. Then open **Notify Bridge** in the sidebar.
+
 ![Notify Bridge cover with an orca fin above a wave and one simulated alert](images/cover.png)
 
 ## When it helps
@@ -23,16 +48,6 @@
 | [![Notify Bridge overview with alerts set to send after Orca is idle for 3 minutes, and a message example](images/overview.png)](images/overview.png) | [![Scheduled quiet hours set for 22:00 to 08:00, Monday to Friday](images/rules.png)](images/rules.png) | [![Request body preview showing the JSON for a needs attention notification](images/services.png)](images/services.png) |
 
 The images show the real panel with simulated data.
-
-## Install
-
-You need Orca 1.4.277 or later and an HTTPS service that can receive notifications. The plugin does not include a push service.
-
-1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
-2. In Orca, open **Settings → Plugins → Development folders** and add that folder.
-3. Review the permissions, enable the plugin, then open **Notify Bridge** in the sidebar.
-
-Turn off any older copy first to avoid duplicate notifications. To follow the `main` branch, see [Install from GitHub](docs/guide.md#install-from-github).
 
 ## Get your first notification
 
