@@ -1,4 +1,4 @@
-# Orca Notify Bridge 0.14.0
+# Notify Bridge for Orca 0.14.1
 
 [English](README.md) · **简体中文**
 
@@ -10,7 +10,7 @@
 
 需要 Orca 1.4.277 或更新版本，以及一个可接收通知的 HTTPS 服务。插件不提供推送服务。
 
-**1. Orca 插件目录（首选）**　打开 [Orca Notify Bridge（发布者 Lazarus-glhf）](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge)，核对权限后在 Orca 中安装。如果目录尚未收录，请使用下面的命令。
+**1. Orca 插件目录（首选）**　打开 [Notify Bridge for Orca（发布者 Lazarus-glhf）](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge)，核对权限后在 Orca 中安装。如果目录尚未收录，请使用下面的命令。
 
 **2. Orca CLI**　保持 Orca 运行，执行以下命令，跟随 `main` 分支安装：
 
@@ -23,7 +23,7 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 <details>
 <summary><strong>3. 手动安装 ZIP（可选）</strong></summary>
 
-1. 下载 [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
+1. 下载 [orca-notify-bridge-0.14.1.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-bridge-0.14.1.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
 2. 在 Orca 中打开 **Settings → Plugins → Development folders**，添加该文件夹。
 3. 核对权限并启用插件。
 
@@ -120,7 +120,7 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 
 不安装 `orca-notify` 命令行工具，也能正常收发通知。需要用手机上的 Orca 快捷命令或终端调整通知设置时，再安装它。工具仅支持 Windows x64。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
+下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
 
 ## 排障
 
@@ -153,7 +153,7 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 - [完整指南](docs/guide.zh-CN.md)，包括通知样式、模板、Orca Bot、重试和偏好
 - [控制工具说明](cli/README.md)
 - [维护说明和验收清单](docs/maintaining.zh-CN.md)
-- [发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)
+- [发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1)
 
 ## 许可
 

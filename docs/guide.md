@@ -21,9 +21,9 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 ## Install from GitHub
 
-Try the Orca plugin directory first. Open [Orca Notify Bridge by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, install from GitHub with the Orca CLI as described here. A [manual ZIP install](../README.md#install) is the third option.
+Try the Orca plugin directory first. Open [Notify Bridge for Orca by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, install from GitHub with the Orca CLI as described here. A [manual ZIP install](../README.md#install) is the third option.
 
-The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. Keep Orca running. This command uses Orca's own CLI, not the optional `orca-notify` tool. It installs the current `main` branch, which may differ from the 0.14.0 release. To install exactly 0.14.0, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0).
+The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. Keep Orca running. This command uses Orca's own CLI, not the optional `orca-notify` tool. It installs the current `main` branch, which may differ from the 0.14.1 release. To install exactly 0.14.1, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1).
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main

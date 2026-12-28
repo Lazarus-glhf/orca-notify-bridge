@@ -31,7 +31,7 @@ VERSION = '1.2.3'
 
 def sample():
     plugin = {
-        'id': release.PLUGIN_ID, 'version': VERSION, 'license': 'MIT',
+        'id': release.PLUGIN_ID, 'name': 'Sample', 'version': VERSION, 'license': 'MIT',
         'engines': {'orca': release.MIN_ORCA}, 'main': 'src/worker.mjs',
         'capabilities': [{'kind': kind} for kind in release.CAPABILITIES],
         'contributes': {'panels': [{'entry': 'panel/index.html'}]},
@@ -341,6 +341,26 @@ class ReleaseTest(unittest.TestCase):
         self.rejected('完整的 MIT', lambda f: f.update(
             {'LICENSE': f['LICENSE'].replace(b'free of charge', b'for a fee')}))
         self.rejected('版权行', lambda f: f.update({'LICENSE': f['LICENSE'].replace(b'2026', b'2025')}))
+
+    def test_rejects_reserved_display_names(self):
+        def problems(name):
+            files = sample()
+            files['orca-plugin.json'] = json.dumps(
+                {**json.loads(files['orca-plugin.json']), 'name': name}).encode()
+            return release.check_metadata(files)[1]
+        for name in ('Orca', 'Orca Notify Bridge', 'ORCA notify', ' orca-notify',
+                     'Official Orca Bridge', 'The official  ORCA Bridge'):
+            with self.subTest(name=name):
+                self.assertEqual(problems(name), [f'插件显示名称为 Orca 目录保留名称：{name!r}'])
+        for name in (None, '', ' ', 1):
+            with self.subTest(name=name):
+                self.assertEqual(problems(name), [f'插件显示名称无效：{name!r}'])
+        for name in ('Notify Bridge for Orca', 'Orcatopia', 'Official Orcatopia'):
+            with self.subTest(name=name):
+                self.assertEqual(problems(name), [])
+        plugin = json.loads((ROOT / 'orca-plugin.json').read_bytes())
+        self.assertEqual(plugin['name'], 'Notify Bridge for Orca')
+        self.assertEqual(problems(plugin['name']), [])
 
     def test_rejects_changed_third_party_license(self):
         base = self.tree(sample())

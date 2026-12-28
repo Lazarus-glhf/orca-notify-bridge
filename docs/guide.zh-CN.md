@@ -21,9 +21,9 @@
 
 ## 从 GitHub 安装
 
-请优先使用 Orca 插件目录。打开 [Orca Notify Bridge（发布者 Lazarus-glhf）](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge)，核对权限后在 Orca 中安装。如果目录尚未收录，再按本节说明用 Orca CLI 从 GitHub 安装。第三种方式是[手动安装 ZIP](../README.zh-CN.md#安装)。
+请优先使用 Orca 插件目录。打开 [Notify Bridge for Orca（发布者 Lazarus-glhf）](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge)，核对权限后在 Orca 中安装。如果目录尚未收录，再按本节说明用 Orca CLI 从 GitHub 安装。第三种方式是[手动安装 ZIP](../README.zh-CN.md#安装)。
 
-[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需登录 GitHub。请保持 Orca 运行。以下命令使用 Orca 自带的 CLI，不是可选的 `orca-notify` 工具，会安装 `main` 分支当前的内容，可能与 0.14.0 发布版不同。需要固定使用 0.14.0 时，请下载[发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)的 ZIP。
+[源码仓库](https://github.com/Lazarus-glhf/orca-notify-bridge)是公开的，安装无需登录 GitHub。请保持 Orca 运行。以下命令使用 Orca 自带的 CLI，不是可选的 `orca-notify` 工具，会安装 `main` 分支当前的内容，可能与 0.14.1 发布版不同。需要固定使用 0.14.1 时，请下载[发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1)的 ZIP。
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main

@@ -476,7 +476,7 @@ h1 { font-size: 76px; }
 .shot { position: absolute; right: 96px; bottom: 74px; border-radius: ${SCENES.alert.radius * ALERT_SCALE}px; }
 .note { position: absolute; right: 96px; bottom: 34px; }
 `, `${surface('dark', { x: 270, y: -104, scale: 1.95 }, finArt())}
-<div class="copy" data-block><h1 data-fit>Orca Notify Bridge</h1><p class="text">Know when your agents need you.</p></div>
+<div class="copy" data-block><h1 data-fit>Notify Bridge for Orca</h1><p class="text">Know when your agents need you.</p></div>
 ${image(alert, 'shot')}
 <p class="note" data-block>Sample data</p>`);
 

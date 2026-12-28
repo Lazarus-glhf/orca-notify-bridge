@@ -25,6 +25,8 @@ import zlib
 ROOT = Path(__file__).resolve().parent.parent
 
 PLUGIN_ID = 'notify-bridge'
+# Orca 插件目录保留的显示名称：以单词 Orca 开头，或含有 Official Orca。
+RESERVED_NAME = re.compile(r'^\s*orca\b|official\s+orca\b', re.I | re.A)
 MIN_ORCA = '>=1.4.277'
 CAPABILITIES = ['agent:read', 'history:read', 'workspace:read', 'storage:own', 'secrets:own']
 COPYRIGHT = 'Copyright (c) 2026 Lazarus-glhf'
@@ -296,6 +298,11 @@ def check_metadata(files, expected=None):
 
     if plugin.get('id') != PLUGIN_ID:
         problems.append(f'插件 id 应为 {PLUGIN_ID}')
+    name = plugin.get('name')
+    if not isinstance(name, str) or not name.strip():
+        problems.append(f'插件显示名称无效：{name!r}')
+    elif RESERVED_NAME.search(name):
+        problems.append(f'插件显示名称为 Orca 目录保留名称：{name!r}')
     if plugin.get('engines') != {'orca': MIN_ORCA}:
         problems.append(f'最低 Orca 版本应为 {MIN_ORCA}')
     if plugin.get('capabilities') != [{'kind': kind} for kind in CAPABILITIES]:
@@ -505,7 +512,7 @@ def parse_args(argv):
     common.add_argument('--ref', default='HEAD', help='提交、标签或树 ID，默认 HEAD')
     common.add_argument('--version', help='要求插件版本等于此值')
     common.add_argument('--base', help='要求第三方许可与此引用一致')
-    parser = argparse.ArgumentParser(description='校验并打包 Orca Notify Bridge 发布候选')
+    parser = argparse.ArgumentParser(description='校验并打包 Notify Bridge for Orca 发布候选')
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('check', parents=[common], help='只校验候选 Git 树')
     builder = commands.add_parser('build', parents=[common], help='校验后生成两个 ZIP')

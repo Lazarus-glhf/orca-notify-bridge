@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none" role="img" aria-labelledby="title desc">
-  <title id="title">Orca Notify Bridge</title>
+  <title id="title">Notify Bridge for Orca</title>
   <desc id="desc">A silver-blue orca fin breaking dark water beneath a white signal dot. Know when your agent needs you.</desc>
   <defs>
     <!-- Scene -->
@@ -73,9 +73,9 @@
   </g>
 
   <g id="copy" font-family="'Liberation Sans', Arial, Helvetica, sans-serif">
-    <text font-size="108" font-weight="700" letter-spacing="-3.5" fill="#f5fafc">
-      <tspan x="76" y="256">Orca Notify</tspan>
-      <tspan x="76" y="366">Bridge</tspan>
+    <text font-size="96" font-weight="700" letter-spacing="-3.5" fill="#f5fafc">
+      <tspan x="76" y="268">Notify Bridge</tspan>
+      <tspan x="76" y="366">for Orca</tspan>
     </text>
     <text x="80" y="436" font-size="37" fill="#c3d3dc">Know when your agent needs you.</text>
   </g>

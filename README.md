@@ -1,4 +1,4 @@
-# Orca Notify Bridge 0.14.0
+# Notify Bridge for Orca 0.14.1
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -10,7 +10,7 @@
 
 You need Orca 1.4.277 or later and an HTTPS service that can receive notifications. The plugin does not include a push service.
 
-**1. Orca plugin directory (try this first).** Open [Orca Notify Bridge by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, use the command below.
+**1. Orca plugin directory (try this first).** Open [Notify Bridge for Orca by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, use the command below.
 
 **2. Orca CLI.** With Orca running, use this command to follow the `main` branch:
 
@@ -23,7 +23,7 @@ If it returns `approval_required`, [review and approve the install](docs/guide.m
 <details>
 <summary><strong>3. Manual ZIP (optional)</strong></summary>
 
-1. Download [orca-notify-bridge-0.14.0.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-bridge-0.14.0.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
+1. Download [orca-notify-bridge-0.14.1.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-bridge-0.14.1.zip) and extract it to a new permanent folder. Check that `orca-plugin.json` is at the top level.
 2. In Orca, open **Settings → Plugins → Development folders** and add that folder.
 3. Review the permissions and enable the plugin.
 
@@ -120,7 +120,7 @@ The language applies to the panel and built-in notification text. Your titles, r
 
 Notifications work without the `orca-notify` command-line tool. Install it only if you want to change notification settings from Orca quick commands on your phone or from a terminal. It supports Windows x64.
 
-Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.0/orca-notify-0.9.0-windows-x64.zip), then follow the [control tool instructions](cli/README.md).
+Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-0.9.0-windows-x64.zip), then follow the [control tool instructions](cli/README.md).
 
 ## Troubleshooting
 
@@ -153,7 +153,7 @@ Reading replies and questions, Orca Bot muting and local control require Windows
 - [Full guide](docs/guide.md) for message styles, templates, Orca Bot, retries and preferences
 - [Control tool](cli/README.md)
 - [Maintenance and acceptance checklist](docs/maintaining.zh-CN.md) (Chinese)
-- [Release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.0)
+- [Release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1)
 
 ## License
 
