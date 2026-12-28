@@ -287,6 +287,42 @@ class ReleaseTest(unittest.TestCase):
         with mock.patch.object(release, 'MAX_IMAGES_BYTES', total - 1):
             self.rejected_gallery('图片总大小超过', icon=ICON)
 
+    def test_social_preview_is_allowed_but_not_packaged(self):
+        files = sample()
+        files[release.SOCIAL_PATH] = png(1280, 640)
+        out = self.temp / 'social'
+        with mock.patch.object(release, 'MAX_SOCIAL_BYTES', len(files[release.SOCIAL_PATH])):
+            release.build(self.repo, self.tree(files), self.exe, out)
+        packages = sorted(out.glob('*.zip'))
+        self.assertEqual(len(packages), 2)
+        for package in packages:
+            with self.subTest(package=package.name), zipfile.ZipFile(package) as archive:
+                self.assertFalse([name for name in archive.namelist()
+                                  if '.github' in name or 'social-preview' in name])
+
+    def test_rejects_invalid_social_preview(self):
+        path, valid = release.SOCIAL_PATH, png(1280, 640)
+        for message, data in (
+                ('不是 PNG', b'text'),
+                ('末尾有多余数据', valid + b'MZ'),
+                ('数据不完整', valid[:-12]),
+                ('数据损坏', valid[:-1] + bytes([valid[-1] ^ 1])),
+                ('尺寸为 640x1280，应为 1280x640', png(640, 1280)),
+                ('尺寸为 1600x1000，应为 1280x640', png())):
+            with self.subTest(message=message):
+                self.rejected(f'图片无效：{re.escape(path)}，.*{message}', lambda f: f.update({path: data}))
+        self.assertEqual(release.MAX_SOCIAL_BYTES, 1_000_000)
+        with mock.patch.object(release, 'MAX_SOCIAL_BYTES', len(valid) - 1):
+            self.rejected(f'图片超过 .*{re.escape(path)}', lambda f: f.update({path: valid}))
+
+    def test_social_preview_exception_is_limited_to_its_path(self):
+        for path in ('social-preview.png', '.github/other.png', '.github/Social-Preview.png',
+                     '.github/images/social-preview.png', 'docs/social-preview.png'):
+            with self.subTest(path=path):
+                self.rejected(f'未知二进制文件：{re.escape(path)}',
+                              lambda f: f.update({path: png(1280, 640)}))
+                (self.repo / path).unlink()
+
     def test_rejects_symlink_in_tree(self):
         self.tree(sample())
         oid = self.git('rev-parse', ':README.md')

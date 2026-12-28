@@ -43,7 +43,7 @@ PLUGIN_DIRS = {'src/': ('.mjs',), 'panel/': ('.html', '.css', '.js', '.svg')}
 REQUIRED = PLUGIN_DOCS + ('cli/main.go',) + tuple(f'bin/{name}' for name in CLI_LICENSES)
 BINARY_SUFFIXES = ('.exe', '.dll', '.com', '.scr', '.msi', '.node', '.so', '.dylib', '.zip')
 
-# 展示图片是仓库中唯一允许的二进制文件，且必须由清单逐一声明。上限与 render_gallery.mjs 一致。
+# 除下方的社交预览图外，仓库只允许展示图片这一种二进制文件，且必须由清单逐一声明。上限与 render_gallery.mjs 一致。
 IMAGE_DIR = 'images/'
 IMAGE_PATH = re.compile(r'images/[a-z0-9]+(?:-[a-z0-9]+)*\.png\Z')
 IMAGE_SIZE = (1600, 1000)
@@ -55,6 +55,10 @@ MAX_IMAGES_BYTES = 8 * 1024 * 1024
 ICON_PATH = 'images/icon.png'
 MIN_ICON_SIDE = 128
 MAX_ICON_BYTES = 256 * 1024
+# 可选的 GitHub 社交预览图，只留在仓库中，不进入任何 ZIP。
+SOCIAL_PATH = '.github/social-preview.png'
+SOCIAL_SIZE = (1280, 640)
+MAX_SOCIAL_BYTES = 1_000_000
 PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 SAFE_PATH = re.compile(r'[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\Z')
@@ -153,15 +157,15 @@ def gallery(files):
     return images, problems
 
 
-def size_problem(size, icon):
+def size_problem(size, icon, expected):
     actual = f'尺寸为 {size[0]}x{size[1]}'
     if icon:
         valid = size[0] == size[1] and size[0] >= MIN_ICON_SIDE
         return '' if valid else f'{actual}，图标应为边长至少 {MIN_ICON_SIDE} 的正方形'
-    return '' if size == IMAGE_SIZE else f'{actual}，应为 {IMAGE_SIZE[0]}x{IMAGE_SIZE[1]}'
+    return '' if size == expected else f'{actual}，应为 {expected[0]}x{expected[1]}'
 
 
-def png_problem(data, icon=False):
+def png_problem(data, icon=False, expected=IMAGE_SIZE):
     """检查 PNG 的结构、校验和与尺寸，有效时返回空字符串。"""
     if not data.startswith(PNG_SIGNATURE):
         return '不是 PNG'
@@ -178,7 +182,7 @@ def png_problem(data, icon=False):
             if kind != b'IHDR' or length != 13:
                 return 'PNG 数据损坏'
             size = tuple(int.from_bytes(body[at:at + 4], 'big') for at in (0, 4))
-            problem = size_problem(size, icon)
+            problem = size_problem(size, icon, expected)
             if problem:
                 return problem
         if kind == b'IEND':
@@ -225,6 +229,13 @@ def check_files(files):
             continue
         if name in images:
             continue  # 已由 check_images 按 PNG 检查
+        if name == SOCIAL_PATH:
+            if len(data) > MAX_SOCIAL_BYTES:
+                problems.append(f'图片超过 {MAX_SOCIAL_BYTES} 字节：{name}')
+            problem = png_problem(data, expected=SOCIAL_SIZE)
+            if problem:
+                problems.append(f'图片无效：{name}，{problem}')
+            continue
         try:
             data.decode('utf-8')
             is_text = b'\0' not in data
