@@ -26,6 +26,9 @@ export const languageOf = (locale) => (
   typeof locale === 'string' && CHINESE_LOCALE.test(locale.trim()) ? DEFAULT_LANGUAGE : FALLBACK_LANGUAGE);
 
 export const MESSAGES = Object.freeze({
+  '事项通知设置读取失败，已关闭事项通知': 'Could not read item settings. Item notifications are off.',
+  '清除配对失败': 'Could not remove the pairing',
+  '配对失败，请检查直连链接和主机状态': 'Pairing failed. Check the direct link and host availability.',
   // 通知类型
   需要处理: 'Needs attention',
   正常结束: 'Completed',
@@ -371,6 +374,9 @@ export const MESSAGES = Object.freeze({
 
 /** 内置通知和回执中的固定文字。参数可能是用户输入，填充后不再翻译。 */
 export const LABELS = Object.freeze({
+  '事项 #{0}': 'Item #{0}',
+  '在 Orca Bot 中查看事项 #{0}': 'View item #{0} in Orca Bot',
+  等我处理: 'Needs you',
   本轮已结束: 'Turn ended',
   待你确认: 'Needs your confirmation',
   已完成: 'Done',

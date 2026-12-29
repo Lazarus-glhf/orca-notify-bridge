@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { createTracker } from '../src/events.mjs';
+import { createItemFeed } from '../src/bot-items.mjs';
 
 const T0 = 1_700_000_000_000;
 const SSH0 = 5_000_000; // 与本地时钟相差很大的 SSH 时钟
@@ -239,4 +240,52 @@ test('无效输入返回 null', () => {
   ];
   for (const input of inputs) assert.equal(track(input), null);
   assert.equal(track(ev('done', 1, { outcome: 'success' })), null);
+});
+
+test('原生事项提问与旧列表交错时不漏发，重连重放不重复，断线期间完成只发一次', async () => {
+  const uid = '052e581b-26b8-45e2-83af-f5fc4353d128';
+  const row = { uid, number: 7, owner: { botId: 'b' }, title: 'private', status: 'working' };
+  const ask = {
+    type: 'notification', notificationEpoch: 'epoch', notificationSeq: 3,
+    notificationId: 'bot-item-ask:' + uid + ':42', paneKey: 'bot-item:' + uid,
+    body: 'private',
+  };
+  const sent = [];
+  const subscribe = createItemFeed({
+    showTitle: () => false,
+    notify(item) { if (item.kind) sent.push(item); },
+  });
+  let stream;
+  let history = [];
+  let race = true;
+  const socket = {
+    closed: new Promise(() => {}),
+    async request(method, params, emit) {
+      if (method === 'notifications.subscribe') {
+        stream = emit;
+        return { epoch: 'epoch' };
+      }
+      if (method === 'runtime.clientEvents.subscribe') return {};
+      if (method === 'notifications.getMissedSince') return { notifications: history };
+      if (method === 'bots.roster') return { bots: [{ id: 'b', name: 'Demo', agent: 'codex' }] };
+      if (method !== 'bots.items.owner.list') throw new Error(method);
+      const items = [{ ...row }];
+      if (race) {
+        race = false;
+        row.status = 'needs_you';
+        stream(ask);
+      }
+      return { items };
+    },
+  };
+  const listen = () => subscribe(socket, new AbortController().signal);
+  await listen();
+  history = [ask];
+  await listen();
+  assert.deepEqual(sent.map((item) => item.kind), ['attention']);
+  Object.assign(row, { status: 'done', closedAt: T0 });
+  await listen();
+  await listen();
+  assert.deepEqual(sent.map((item) => item.kind), ['attention', 'success']);
+  assert.doesNotMatch(JSON.stringify(sent), /private/);
 });
