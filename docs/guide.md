@@ -13,6 +13,7 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 - [Notification styles](#notification-styles)
 - [Message content](#message-content)
 - [Orca Bot notifications](#orca-bot-notifications)
+- [Item alerts](#item-alerts)
 - [Resend and automatic retry](#resend-and-automatic-retry)
 - [Export and import preferences](#export-and-import-preferences)
 - [Phone quick commands](#phone-quick-commands)
@@ -23,7 +24,7 @@ Start with the [home page](../README.md#install) to install the plugin and set i
 
 Try the Orca plugin directory first. Open [Notify Bridge for Orca by Lazarus-glhf](https://orca.dev/plugins/Lazarus-glhf/orca-notify-bridge), review the permissions and install it in Orca. If it is not listed yet, install from GitHub with the Orca CLI as described here. A [manual ZIP install](../README.md#install) is the third option.
 
-The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. Keep Orca running. This command uses Orca's own CLI, not the optional `orca-notify` tool. It installs the current `main` branch, which may differ from the 0.14.1 release. To install exactly 0.14.1, use the ZIP on the [release page](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1).
+The [source repository](https://github.com/Lazarus-glhf/orca-notify-bridge) is public, so you do not need to sign in to GitHub. Keep Orca running. This command uses Orca's own CLI, not the optional `orca-notify` tool. It installs the current `main` branch, which may differ from a published release. For the fixed version described in this guide, use [`orca-notify-bridge-0.15.0.zip`](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.15.0/orca-notify-bridge-0.15.0.zip) from the [0.15.0 release](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0).
 
 ```powershell
 orca plugin install Lazarus-glhf/orca-notify-bridge@main
@@ -44,7 +45,7 @@ The title, current status and main switch stay at the top. Settings are grouped 
 | Message | Draft preview, reply and fields, notification style |
 | Service | Address, headers, outgoing data review, request preview, test and automatic retry |
 
-The main switch, notification types, Orca Bot mutes, local control and language save instantly. Automatic retry also saves instantly, after you confirm that your receiver supports it. The send policy, quiet hours and filters, reply and fields, notification style and message service each have their own save button.
+The main switch, notification types, Orca Bot mutes, item alert switches, local control and language save instantly. The heartbeat interval has its own save button. Automatic retry also saves instantly, after you confirm that your receiver supports it. The send policy, quiet hours and filters, reply and fields, notification style and message service each have their own save button.
 
 Drafts are kept when you change pages, and a dot marks a tab with unsaved changes. Save before you close the sidebar, because unsaved input may be lost. The Overview example uses saved settings, and the Message preview uses the current draft. Both are simulated and built offline.
 
@@ -189,6 +190,15 @@ Use a normalized HTTPS address with a lowercase domain, no default port, no user
 | Canceled | Off | cancelled | warning | orange |
 | Outcome unconfirmed | Off | neutral | info | blue |
 
+The Default column applies to session notifications. [Item alerts](#item-alerts) have their own switches and use these values. For them, `{{workspace}}` is the Bot name and `{{code}}` is the item number.
+
+| Item alert | event | type | color |
+| --- | --- | --- | --- |
+| Item created | created | info | blue |
+| Item done | completed | success | green |
+| Item canceled | cancelled | warning | orange |
+| The other five | attention | warning | orange |
+
 ### Service errors
 
 Some services report an error inside an HTTP 2xx response. The plugin checks the return code for these official addresses and shows a service error when it is not zero.
@@ -281,13 +291,81 @@ The plugin uses only the ownership fields that Orca returns. The workspace and p
 
 Each query takes at most 5 seconds. With queueing and one repeat, a notification can be delayed by up to 10 seconds. Muting questions and approvals can also delay the same reminders from standalone sessions. Repeated core Bot replies are not merged. Workers whose parent is recorded only by terminal handle are treated as the core Bot. A core session in Home that was given a task by another Bot session is treated as a Worker.
 
+These mutes apply only to sessions. They do not affect [item alerts](#item-alerts).
+
+## Item alerts
+
+Orca Bots can create items for you to follow up. Open **Rules → Orca Bot → Item alerts** to be told about them. This requires Orca for Windows and a CLI that can list Bots and their items. There are eight alerts in three groups. Each has its own switch, and all are off by default.
+
+| Group | Alert | When it notifies | Counts as, for the rule preset only |
+| --- | --- | --- | --- |
+| Needs my action | Choice needed | An item waits for you to pick an option | Needs attention |
+| Needs my action | Text reply needed | An item waits for a written reply | Needs attention |
+| Needs my action | Handed to me | A Bot explicitly hands an item to you | Needs attention |
+| Needs my action | Remind again when a snooze ends | A snooze has ended and the item still needs you. Sent once per snooze. | Needs attention |
+| Item progress | Item created | A Bot creates an item | Completed |
+| Item progress | Item done | A Bot marks an item as done | Completed |
+| Item progress | Item canceled | A Bot cancels an item | Canceled |
+| Problems | Paused by a usage limit | Orca explicitly reports that a usage limit paused the item | Needs attention |
+
+**The eight switches are independent of the "Notification types" switches.** Those switches, such as "Completed", "Canceled" and "Needs attention", apply only to sessions. For example, "Item canceled" can be sent while the "Canceled" type is off, and turning off "Needs attention" does not stop "Choice needed".
+
+The last column matters only for the [rule preset](#quiet-hours-and-filters). "Needs attention only" and "Failed and Needs attention only" both leave out "Item created", "Item done" and "Item canceled". With no extra limit, the preset blocks none of the eight.
+
+- **Only Bot actions count** for items handed over, done or canceled. Your own changes do not trigger these alerts.
+- **Done and canceled** apply only to items that the plugin has already seen open.
+- **Usage limits** are never guessed from an item that has stopped or from its text.
+
+Alerts depend on the items that a Bot records. If a Bot only chats and never creates items, check **Track tasks and questions** for that Bot in Orca.
+
+The main switch, temporary mute, quiet hours, send policy, rule preset and filters all apply. In a workspace filter, item alerts match only the Bot name and not a workspace ID. The agent filter uses the Bot's agent.
+
+**The three session mutes do not affect item alerts, and item alerts do not change the mutes.** If a Bot asks a question in a session and also waits on an item, you may get both a session notification and an item alert. Turn off the one you do not need.
+
+### When items are checked
+
+- **Heartbeat off (default)** The plugin checks only after Orca reports that a session is done, waiting or blocked. Several reports close together are combined. Opening the panel, changing settings, turning an alert on or restarting never starts a check. **Timely alerts are not guaranteed in this mode.**
+- **Heartbeat on** The plugin also checks on a timer. The interval counts from the end of the last check, and checks never overlap. The default is 120 seconds, and you can enter a whole number from 30 to 3600 and click **Save interval**. A shorter interval runs the Orca CLI more often. After repeated failures, the wait grows until a check succeeds.
+- **When a snooze ends** There is no separate timer. The plugin notices it at the next check.
+- **While paused** Item checks stop when the current settings do not allow sending, for example when the main switch is off, during a temporary mute, or when the rule preset leaves out every alert you turned on. Checks continue during quiet hours, but alerts found then are skipped for good.
+
+The status on the Item alerts page shows whether the plugin is waiting for updates, using the heartbeat, paused or unable to complete the last check. A failed check never shows the error text or any item content.
+
+### What can be missed
+
+- A session update is not an item update. With the heartbeat off, an item that changes by itself is found only after the next session is done, waiting or blocked.
+- Changes between two checks can be missed, for example an item that is created and finished in between.
+- Changes made while the plugin is restarting or turned off are not sent later. After a restart, an item must be seen open again before its end can be reported.
+- The plugin removes duplicates, so a state that was already reported is not sent again at each check.
+- Each item is checked again just before sending. If it was handled, changed or can no longer be read, nothing is sent.
+- Only Bots on this computer that are not paused are checked. Bots on other hosts are skipped.
+
+### What is read and sent
+
+When any alert is on, the plugin runs the Orca CLI on this computer to read the Bot list, the items of each Bot and the details of items it needs to check. The results include titles, questions, options and other fields. The panel, status and diagnostics never show this content.
+
+- **Always included in built-in styles** The alert status and item number. The Bot name, agent and time follow your style and field settings.
+- **Title** Sent only when **Show session title** is on.
+- **Question and options** Sent only for "Choice needed" and "Text reply needed", and only when both **Read this turn's reply** and **Show replies and pending items** are on. Several questions are listed together with their options. If you have answered only some of them, the alert says so. The usual length limit and [sensitive data](#sensitive-data) checks apply.
+- **Never sent** Notes and attachments.
+
+The title and reply switches are the same global ones that apply to sessions. When they are off, the content is still read locally for checking but is not sent.
+
+### Shared Bots
+
+**We strongly recommend using item alerts only with personal Bots that you trust.** For a Bot shared with a team, the Orca CLI may return teammates' items and questions.
+
+Before alerting you, the plugin checks the item's creation event and remembers the result in memory. It skips items if it cannot read that event or finds evidence of another member. A creation event can omit who the item is for. In that case, the plugin treats the item as yours unless it finds evidence of another member elsewhere.
+
+**Full separation is not guaranteed**, so an alert could still send a teammate's content to your message service. If you use shared Bots, leave item alerts off. Turning off the title and reply switches keeps that text out of alerts, but it is still read locally and you may still be alerted about a teammate's item.
+
 ## Resend and automatic retry
 
 **Manual resend** After a real notification fails, click **Resend…** on the Overview page and confirm. The original content goes to the same target.
 
 - Only the latest failure is kept, for up to 5 minutes. Another failure does not extend that time.
 - It expires early if you change settings or the service, mute notifications, restart the plugin or the task changes status.
-- A resend skips idle detection. The main switch, notification types, mutes and filters still apply.
+- A resend skips idle detection. The main switch, notification types, mutes and filters still apply. An item alert follows its own switch instead of the notification types, and the item is checked again first.
 - The service may have received the first request, so a resend can cause a duplicate.
 
 **Automatic retry** This is off by default and can be turned on from the Service page. First make sure your receiver removes duplicates by the `Idempotency-Key` header. The plugin cannot verify that for you.
@@ -303,7 +381,7 @@ In **Overview → Export and import preferences**, copy the JSON. Paste it on an
 
 | Included | Left out |
 | --- | --- |
-| Five notification types | Main switch, temporary mute, Orca Bot mutes and local control |
+| Five notification types | Main switch, temporary mute, Orca Bot mutes, item alerts and local control |
 | Send policy, minutes and late sending | Quiet hours and filters |
 | Built-in style preset and alias position | Custom style text, device alias, service keyword and session title switch |
 | Extraction, length, detection, built-in fields and time zone | Both reply reading switches |
@@ -311,7 +389,7 @@ In **Overview → Export and import preferences**, copy the JSON. Paste it on an
 
 Importing replaces only the included settings and clears pending notifications. If the main switch is on, new settings apply immediately. If you use a custom style, the preset and alias position stay the same.
 
-The import is refused if the main switch is on, your current settings send nothing and the import would resume sending. Turn the main switch off first. Unknown, missing, repeated or invalid fields cause the whole import to be rejected. A preview is valid for 10 minutes and must be repeated if settings change. If an import fails partway, the previous settings are restored.
+The import is refused if the main switch is on, session notifications are fully stopped (the policy is "Never send" or all five types are off) and the import would resume them. Item alert switches are not considered. Turn the main switch off first. Unknown, missing, repeated or invalid fields cause the whole import to be rejected. A preview is valid for 10 minutes and must be repeated if settings change. If an import fails partway, the previous settings are restored.
 
 ## Phone quick commands
 
@@ -346,12 +424,15 @@ Local control is off by default and supports only Windows x64. Verify and instal
 - **Diagnostics** Up to 20 records stay in memory and are cleared when the plugin restarts. They contain no notification content, titles, paths, session IDs or service details.
 - **Reading replies** The plugin runs the Orca CLI locally. The workspace list may include the last message of other panes, and only the matching session is used.
 - **Orca Bot ownership** If any mute is on, the plugin runs `orca worktree ps --limit 2000 --json` before relevant notifications. The result may contain prompts, replies and tool arguments from other workspaces, even when reply reading is off. Only the ownership, host, status and time fields are used, in memory. The rest is never saved or sent. Nothing is queried when all three mutes are off.
+- **Bot items** If any item alert is on, the plugin reads Bot items through the local Orca CLI, including titles, questions and options. For [shared Bots](#shared-bots), this may include teammates' content. See [what is read and sent](#what-is-read-and-sent).
 - **Local processes** Depending on the features you use, the plugin runs PowerShell, macOS or Linux system tools, the Orca CLI or `orca-notify`.
 
 ## Known limits
 
 - Idle detection on macOS and Linux depends on your system and desktop environment. Check it on your own computer, or use **Always send**.
 - Not every service and channel behind it has been tested individually. Send a test through your own service.
-- Reading replies and questions, Orca Bot ownership and local control work only on Windows.
+- Reading replies and questions, Orca Bot ownership, item alerts and local control work only on Windows.
+- With the heartbeat off, item alerts depend on session updates and can be late or missed. Changes made while the plugin is off are not sent later.
+- In a [shared Bot](#shared-bots), only items identified as a teammate's are filtered out. Ownership data can be incomplete, so full separation is not guaranteed.
 - "Sent" means that the service returned HTTP 2xx and no service error was recognized. Check the receiver or server records for final delivery.
 - Sensitive data detection can miss things.

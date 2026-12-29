@@ -39,7 +39,13 @@ const CONTROL = {
 };
 const WRITES = ['notify.configure', 'notify.policy', 'notify.content', 'notify.style'];
 const PAGES = ['overview', 'rules', 'message', 'service'];
-const VIEWS = { policy: 'rules', filters: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
+const VIEWS = {
+  policy: 'rules', filters: 'rules', bot: 'rules', items: 'rules', commands: 'rules', content: 'message', style: 'message',
+};
+const PARENTS = { items: 'bot' }; // 入口在另一个子页中的页面
+const ITEM_KINDS = ['choice', 'reply', 'assigned', 'snooze', 'created', 'done', 'canceled', 'usage']; // 按页面顺序
+const allItems = (value) => Object.fromEntries(ITEM_KINDS.map((field) => [field, value]));
+const ITEMS = { ...allItems(false), poll: false, interval: 120 };
 // Orca Bot 页每个开关下的一句话说明，按 CONFIG 中已开启的类型。
 const EFFECTS = {
   reply: '核心 Bot 正常结束时通知，仅提醒状态。',
@@ -103,6 +109,8 @@ async function openPanel({
   fetch = async () => { throw new Error('测试不应联网'); }, // 只能传入假实现
   style, noTimeZone = false, // 模拟不支持选择时间标准的旧 worker
   idle, // 检测支持代码，不随运行测试的电脑变化；省略时模拟没有此字段的旧 worker
+  // 模拟 worker 的事项通知 { settings, available, state }，不读取真实事项。省略时原样使用 worker 的快照。
+  items,
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -159,6 +167,7 @@ async function openPanel({
       ...Object.fromEntries(Object.entries(next).filter(([key]) => !omit.includes(key))),
       target: Object.fromEntries(Object.entries(next.target).filter(([key]) => !omitTarget.includes(key))),
       ...(noTimeZone && { content: { ...next.content, timeZone: undefined } }),
+      ...(items && { itemSettings: { ...items.settings }, itemAvailable: items.available, itemState: items.state }),
       platform, idle, ...(control && { control: state }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
@@ -167,6 +176,10 @@ async function openPanel({
     calls.push({ method, params });
     const hooked = await hooks[method]?.(params);
     if (hooked !== undefined) return adapt(hooked);
+    if (items && method === 'notify.bot' && params.key === 'itemSettings') {
+      items.settings = { ...items.settings, [params.field]: params.value };
+      return adapt({ ok: true, snapshot: await orca.handlers.get('notify.snapshot')() });
+    }
     return adapt(await orca.handlers.get(method)(params));
   });
   await page.addInitScript(() => {
@@ -190,24 +203,30 @@ async function openPanel({
 
   const $ = (selector) => page.locator(selector);
   const text = async (selector) => (await $(selector).textContent()).trim();
+  const open = async (name) => {
+    const owner = VIEWS[name];
+    if (!await $(`#page-${owner}`).isVisible()) await $(`#tab-${owner}`).click();
+    if (await $(`#view-${name}`).isVisible()) return;
+    if (PARENTS[name]) await open(PARENTS[name]);
+    else {
+      while (!await $(`#home-${owner}`).isVisible()) {
+        await $(`#page-${owner} .view:not([hidden]) [data-back]`).click();
+      }
+    }
+    await $(`#open-${name}`).click();
+    assert.equal(await $(`#view-${name}`).isVisible(), true);
+  };
   return {
-    page, calls, hooks, problems, $, text, command: (cmd) => command(cmd),
+    page, calls, hooks, problems, $, text, command: (cmd) => command(cmd), items,
+    /** 模拟其他窗口更改设置后，worker 推送新的快照。 */
+    push: async () => orca.post('notify.changed', await orca.handlers.get('notify.snapshot')()),
     setTool: (state) => { tool = state; },
     writes: () => calls.filter(({ method }) => WRITES.includes(method)),
     handle: (method, params) => orca.handlers.get(method)(params),
     snapshot: async () => adapt(await orca.handlers.get('notify.snapshot')()),
     tab: (name) => $(`#tab-${name}`).click(),
     /** 像用户一样进入二级页面：切到所属标签，必要时先返回，再点入口。 */
-    open: async (name) => {
-      const owner = VIEWS[name];
-      if (!await $(`#page-${owner}`).isVisible()) await $(`#tab-${owner}`).click();
-      if (await $(`#view-${name}`).isVisible()) return;
-      if (!await $(`#home-${owner}`).isVisible()) {
-        await $(`#page-${owner} .view:not([hidden]) [data-back]`).click();
-      }
-      await $(`#open-${name}`).click();
-      assert.equal(await $(`#view-${name}`).isVisible(), true);
-    },
+    open,
     scrollY: () => page.evaluate(() => window.scrollY),
     /** 用同一份存储重启 worker，再重新打开面板。 */
     restart: async () => {
@@ -707,6 +726,394 @@ for (const colorScheme of ['light', 'dark']) {
     await fits('三项全开');
   });
 }
+
+// ---- 事项通知 ----
+
+/** 每个用例使用独立的模拟状态。 */
+const itemState = (settings = {}, state = 'off', available = true) => (
+  { settings: { ...ITEMS, ...settings }, available, state });
+const itemCalls = (p) => p.calls.filter(({ method, params }) => method === 'notify.bot' && params.key === 'itemSettings')
+  .map(({ params }) => params);
+
+panelTest('事项通知默认全关，各项独立即时保存，不改会话静音，入口显示摘要，重新打开后保留', {
+  items: itemState(),
+}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await p.text('#items-entry'), '未开启');
+  assert.equal(await p.text('#bot-entry'), '跟随全局通知设置');
+  await p.open('items');
+  assert.equal(await p.focused(), 'items-title');
+  for (const field of [...ITEM_KINDS, 'poll']) {
+    assert.equal(await p.$(`#item-${field}`).isChecked(), false, field);
+  }
+  assert.equal(await p.$('#items-note').isVisible(), false);
+  assert.match(await p.text('#item-state'), /未开启任何类别，不查询/);
+  // 只有暂缓到期需要说明，其余各行不重复套话。
+  for (const field of ITEM_KINDS) {
+    assert.equal(await p.$(`#item-${field}-effect`).isVisible(), field === 'snooze', field);
+  }
+  assert.match(await p.text('#item-snooze-effect'), /仍需你处理时提醒一次.*心跳关闭时.*下次会话更新/);
+
+  p.items.state = 'events';
+  await p.$('#item-choice').focus();
+  await p.page.keyboard.press('Space');
+  await p.expectText('#item-choice-result', '已保存。');
+  await eventually(async () => assert.equal(await p.focused(), 'item-choice'));
+  assert.match(await p.text('#item-state'), /等待会话更新，不定时查询/);
+  await p.$('#item-created').click();
+  await p.expectText('#item-created-result', '已保存。');
+  assert.equal(await p.text('#item-choice-result'), ''); // 只保留最近一次结果
+  assert.deepEqual(itemCalls(p), [
+    { key: 'itemSettings', field: 'choice', value: true }, { key: 'itemSettings', field: 'created', value: true },
+  ]);
+  assert.equal(await p.$('#item-reply').isChecked(), false);
+  const saved = await p.snapshot();
+  assert.deepEqual([saved.muteBotReplies, saved.muteBotWorkers, saved.muteBotAttention], [false, false, false]);
+  assert.deepEqual(saved.config, CONFIG);
+
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.focused(), 'open-items');
+  assert.equal(await p.text('#items-entry'), '选择、创建');
+  await p.page.reload();
+  await p.ready();
+  await p.tab('rules');
+  assert.equal(await p.text('#bot-entry'), '跟随全局通知设置 · 事项通知已开启');
+  await p.open('items');
+  assert.equal(await p.$('#item-created').isChecked(), true);
+  assert.equal(await p.$('#item-choice').isChecked(), true);
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('八项事项通知逐项开关，每次只提交一个字段，不影响其他项', { items: itemState({}, 'events') }, async (p) => {
+  await p.ready();
+  await p.open('items');
+  const checked = () => Promise.all(ITEM_KINDS.map((field) => p.$(`#item-${field}`).isChecked()));
+  const toggle = async (field) => {
+    await eventually(async () => assert.equal(await p.$(`#item-${field}`).isEnabled(), true));
+    await p.$(`#item-${field}`).focus();
+    await p.page.keyboard.press('Space');
+    await p.expectText(`#item-${field}-result`, '已保存。');
+  };
+  for (const [index, field] of ITEM_KINDS.entries()) {
+    await toggle(field);
+    assert.deepEqual(await checked(), ITEM_KINDS.map((_, other) => other <= index), field);
+  }
+  assert.deepEqual(itemCalls(p), ITEM_KINDS.map((field) => ({ key: 'itemSettings', field, value: true })));
+  assert.equal(await p.text('#items-entry'), '已开启 8 项');
+  for (const field of ['choice', 'reply', 'created', 'done', 'canceled']) await toggle(field);
+  assert.equal(await p.text('#items-entry'), '转交、暂缓到期、用量限制');
+  assert.deepEqual((await p.snapshot()).config, CONFIG);
+  assert.deepEqual(p.writes(), []);
+});
+
+panelTest('只有旧的五个字段时，原有选择保留且可修改，新增各项停用并说明', {
+  items: { settings: { created: true, choice: false, reply: true, poll: true, interval: 300 }, available: true, state: 'polling' },
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  assert.equal(await p.text('#items-entry'), '回复、创建 · 每 300 秒');
+  assert.equal(await p.$('#items-note').isVisible(), false);
+  for (const field of ITEM_KINDS) {
+    const old = ['created', 'choice', 'reply'].includes(field);
+    assert.equal(await p.$(`#item-${field}`).isEnabled(), old, field);
+    assert.equal(await p.$(`#item-${field}`).isChecked(), ['created', 'reply'].includes(field), field);
+    assert.equal(await p.text(`#item-${field}-effect`), old ? '' : '当前版本不支持', field);
+  }
+  assert.equal(await p.$('#item-interval').inputValue(), '300');
+  await p.$('#item-choice').click();
+  await p.expectText('#item-choice-result', '已保存。');
+  assert.equal(await p.text('#items-entry'), '选择、回复、创建 · 每 300 秒');
+});
+
+panelTest('事项通知子页返回 Orca Bot，再返回规则，切换标签后仍停留在原处', { items: itemState() }, async (p) => {
+  await p.ready();
+  for (const leave of ['button', 'escape']) {
+    await p.open('items');
+    assert.equal((await p.$('#view-items [data-back]').textContent()).trim(), 'Orca Bot');
+    if (leave === 'button') await p.$('#view-items [data-back]').click();
+    else await p.page.keyboard.press('Escape');
+    assert.equal(await p.$('#view-bot').isVisible(), true);
+    assert.equal(await p.focused(), 'open-items');
+  }
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.$('#home-rules').isVisible(), true);
+  assert.equal(await p.focused(), 'open-bot');
+  await p.open('items');
+  await p.tab('service');
+  await p.tab('rules');
+  assert.equal(await p.$('#view-items').isVisible(), true);
+  await p.tab('rules');
+  assert.equal(await p.$('#home-rules').isVisible(), true);
+  assert.deepEqual(itemCalls(p), []); // 打开和切换页面不写入
+});
+
+panelTest('心跳默认收起且关闭，说明仅由会话更新触发；开启后可改间隔，无效值不提交', {
+  items: itemState({ choice: true }, 'events'),
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  assert.equal(await p.$('#item-poll').isVisible(), false);
+  assert.equal(await p.text('#item-timing-value'), '已关闭');
+  await p.$('#item-timing > summary').focus();
+  await p.page.keyboard.press('Enter');
+  assert.match(await p.text('#item-poll-effect'), /只在.*会话更新后查询.*打开面板、更改设置或重启都不会查询/);
+  const interval = p.$('#item-interval');
+  assert.equal(await interval.inputValue(), '120');
+  assert.equal(await interval.isDisabled(), true);
+  assert.equal(await p.$('#item-interval-save').isDisabled(), true);
+
+  p.items.state = 'polling';
+  await p.$('#item-poll').click();
+  await p.expectText('#item-poll-result', '已保存。');
+  assert.match(await p.text('#item-poll-effect'), /每 120 秒/);
+  assert.equal(await p.text('#item-snooze-effect'), '到期后仍需你处理时提醒一次。');
+  assert.equal(await p.text('#item-timing-value'), '每 120 秒');
+  assert.match(await p.text('#item-state'), /每 120 秒查询一次/);
+  await eventually(async () => assert.equal(await interval.isEnabled(), true));
+
+  const before = itemCalls(p).length;
+  for (const value of ['29', '3601', '30.5', '']) {
+    await interval.fill(value);
+    await p.$('#item-interval-save').click();
+    await p.expectText('#item-interval-result', /30 到 3600 的整数秒/);
+    assert.equal(await interval.getAttribute('aria-invalid'), 'true');
+    assert.equal(await p.focused(), 'item-interval');
+  }
+  assert.equal(itemCalls(p).length, before);
+
+  await interval.fill('300');
+  assert.equal(await interval.getAttribute('aria-invalid'), null);
+  await p.page.keyboard.press('Enter');
+  await p.expectText('#item-interval-result', '已保存。');
+  assert.deepEqual(itemCalls(p).at(-1), { key: 'itemSettings', field: 'interval', value: 300 });
+  assert.equal(await p.text('#item-timing-value'), '每 300 秒');
+  assert.equal(await p.$('#item-interval-save').isDisabled(), true);
+  assert.equal(await p.$('#item-interval-discard').isVisible(), false);
+
+  await p.page.reload();
+  await p.ready();
+  await p.open('items');
+  assert.equal(await interval.inputValue(), '300');
+  assert.equal(await p.$('#item-poll').isChecked(), true);
+});
+
+panelTest('间隔草稿在推送、切页、切换语言和开关心跳后保留并标记，放弃后恢复最新值', {
+  items: itemState({ reply: true, poll: true }, 'polling'),
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  await p.$('#item-timing > summary').click();
+  const interval = p.$('#item-interval');
+  await interval.fill('45');
+  p.items.settings.interval = 600; // 其他窗口修改
+  await p.push();
+  await p.expectText('#item-timing-value', '每 600 秒');
+  assert.equal(await interval.inputValue(), '45');
+  await p.$('#item-choice').click();
+  await p.expectText('#item-choice-result', '已保存。');
+  assert.equal(await interval.inputValue(), '45');
+
+  await p.tab('overview');
+  assert.equal(await p.$('#dirty-rules').isVisible(), true);
+  assert.match(await p.text('#overview-drafts'), /规则页有未保存/);
+  await p.handle('notify.language', { language: 'en' });
+  await p.expectText('#items-title', 'Item alerts');
+  await p.handle('notify.language', { language: 'zh-CN' });
+  await p.expectText('#items-title', '事项通知');
+  await p.tab('rules');
+  assert.equal(await interval.inputValue(), '45');
+  assert.equal(await p.$('#draft-interval').isVisible(), true);
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.$('#draft-items').isVisible(), true);
+  await p.page.keyboard.press('Escape');
+  assert.equal(await p.$('#draft-bot').isVisible(), true);
+
+  await p.open('items');
+  await p.$('#item-poll').click();
+  await p.expectText('#item-poll-result', '已保存。');
+  assert.equal(await interval.isDisabled(), true);
+  assert.equal(await interval.inputValue(), '45');
+  assert.equal(await p.$('#item-interval-save').isDisabled(), true);
+  await p.$('#item-interval-discard').click();
+  assert.equal(await interval.inputValue(), '600');
+  assert.equal(await p.$('#dirty-rules').isVisible(), false);
+  assert.equal(itemCalls(p).some(({ field }) => field === 'interval'), false);
+});
+
+panelTest('事项通知保存失败时开关回到原值，间隔草稿保留，不显示底层错误，可以重试', {
+  items: itemState({ poll: true }),
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  const toggle = p.$('#item-reply');
+  p.hooks['notify.bot'] = () => ({ ok: false, error: '保存 Bot 通知设置失败' });
+  await toggle.click();
+  await p.expectText('#item-reply-result', '保存 Bot 通知设置失败');
+  await eventually(async () => assert.equal(await toggle.isChecked(), false));
+  p.hooks['notify.bot'] = () => { throw new Error('private-detail'); };
+  await eventually(async () => assert.equal(await toggle.isEnabled(), true));
+  await toggle.click();
+  await p.expectText('#item-reply-result', /未能确认保存/);
+  await eventually(async () => assert.equal(await toggle.isChecked(), false));
+
+  await p.$('#item-timing > summary').click();
+  await eventually(async () => assert.equal(await p.$('#item-interval').isEnabled(), true));
+  await p.$('#item-interval').fill('60');
+  await p.$('#item-interval-save').click();
+  await p.expectText('#item-interval-result', /未能确认保存/);
+  assert.equal(await p.$('#item-interval').inputValue(), '60');
+  assert.equal(await p.text('#item-timing-value'), '每 120 秒');
+  assert.equal((await p.page.content()).includes('private-detail'), false);
+
+  delete p.hooks['notify.bot'];
+  await eventually(async () => assert.equal(await p.$('#item-interval-save').isEnabled(), true));
+  await p.$('#item-interval-save').click();
+  await p.expectText('#item-interval-result', '已保存。');
+  await eventually(async () => assert.equal(await p.focused(), 'item-interval-result'));
+  await toggle.click();
+  await p.expectText('#item-reply-result', '已保存。');
+  assert.equal(await toggle.isChecked(), true);
+});
+
+panelTest('事项保存期间离开子页，结果在页头提示', { items: itemState() }, async (p) => {
+  await p.ready();
+  await p.open('items');
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  p.hooks['notify.bot'] = () => gate;
+  await p.$('#item-created').click();
+  await p.expectText('#item-created-result', '正在保存…');
+  await p.page.keyboard.press('Escape');
+  release();
+  await p.expectText('#message', '事项通知设置已保存。');
+  assert.equal(await p.focused(), 'open-items');
+});
+
+panelTest('事项通知说明实际效果：不受会话静音和全局类型影响，受规则预设和总拦截限制，并显示各种查询状态', {
+  items: itemState({ created: true, choice: true, reply: true }, 'events'),
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  const effects = async (expected) => {
+    for (const field of ['created', 'choice', 'reply', 'done', 'canceled', 'usage']) {
+      await p.expectText(`#item-${field}-effect`, expected[field] ?? '');
+    }
+  };
+  await p.handle('notify.bot', { key: 'muteBotAttention', mute: true });
+  await p.expectText('#bot-entry', '已静音：提问与授权 · 事项通知已开启');
+  await effects({});
+
+  // 会话类型全部关闭后，会话不再通知，事项照常，概览不能说不会发送。
+  const none = { ...CONFIG, attention: false, success: false, failure: false };
+  await p.handle('notify.configure', { config: none });
+  await p.expectText('#effect-note', /未开启任何通知类型，不会发送/);
+  assert.equal(await p.$('#items-note').isVisible(), false);
+  await effects({});
+  assert.doesNotMatch(await p.text('#overview-reason'), /不会发送/);
+  assert.equal(await p.text('#summary'), '已开启 · Apprise');
+
+  const { rules } = await p.snapshot();
+  assert.equal((await p.handle('notify.rules', { rules: { ...rules, preset: 'attention' } })).ok, true);
+  await effects({ created: '规则预设不含“正常结束”，不通知。' });
+  assert.equal(await p.$('#item-created-effect').isVisible(), true);
+  assert.equal(await p.$('#items-note').isVisible(), false);
+  Object.assign(p.items.settings, { done: true, canceled: true });
+  await p.push();
+  await effects({
+    created: '规则预设不含“正常结束”，不通知。', done: '规则预设不含“正常结束”，不通知。', canceled: '规则预设不含“取消”，不通知。',
+  });
+  // 已开启的事项都被预设排除时，概览仍说明不会发送。
+  Object.assign(p.items.settings, { choice: false, reply: false });
+  await p.push();
+  await p.expectText('#overview-reason', '未开启任何通知类型，不会发送');
+  Object.assign(p.items.settings, { choice: true, reply: true, done: false, canceled: false });
+  await p.handle('notify.configure', { config: CONFIG });
+
+  for (const [state, poll, expected] of [
+    ['error', false, /最近一次查询失败.*会话更新时重试/], ['error', true, /最近一次查询失败.*下次查询时重试/],
+    ['paused', false, /已暂停/], ['secret-state', false, /^$/],
+  ]) {
+    p.items.state = state;
+    p.items.settings.poll = poll;
+    await p.push();
+    await p.expectText('#item-state', expected);
+    assert.equal(await p.text('#items-entry'), `选择、回复、创建${
+      state === 'error' ? ' · 查询失败' : poll ? ' · 每 120 秒' : ''}`);
+  }
+  assert.doesNotMatch(await p.text('#panel'), /secret-state/);
+
+  await p.handle('notify.configure', { config: { ...CONFIG, enabled: false } });
+  await p.expectText('#items-note', /总开关已关闭，不会发送/);
+  assert.equal(await p.$('#items-note').isVisible(), true);
+  assert.equal(await p.text('#item-reply-effect'), ''); // 原因只在页首说明一次
+  await p.handle('notify.configure', { config: CONFIG });
+  await p.expectText('#items-note', '');
+  assert.equal((await p.handle('notify.policy', { policy: { ...(await p.snapshot()).policy, mode: 'never' } })).ok, true);
+  await p.expectText('#items-note', '策略为永远不发送。');
+});
+
+panelTest('不支持的平台说明原因，不能开启，已开启的仍可关闭', {
+  platform: 'linux', idle: { orca: 'ok', system: 'ok' }, items: itemState({ choice: true, poll: true }, 'off', false),
+}, async (p) => {
+  await p.ready();
+  await p.open('bot');
+  assert.equal(await p.text('#items-entry'), '当前系统不支持');
+  await p.open('items');
+  assert.match(await p.text('#items-note'), /当前系统不支持.*Windows/);
+  await p.$('#item-timing > summary').click();
+  for (const field of [...ITEM_KINDS, 'poll', 'interval']) {
+    assert.equal(await p.$(`#item-${field}`).isDisabled(), !['choice', 'poll'].includes(field), field);
+  }
+  await p.$('#item-choice').click();
+  await p.expectText('#item-choice-result', '已保存。');
+  assert.equal(await p.$('#item-choice').isDisabled(), true);
+});
+
+panelTest('旧 worker 没有事项字段时说明版本不支持，会话静音仍可用', {
+  omit: ['itemSettings', 'itemAvailable', 'itemState'],
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  assert.match(await p.text('#items-note'), /当前插件版本不支持事项通知/);
+  await p.$('#item-timing > summary').click();
+  for (const field of [...ITEM_KINDS, 'poll', 'interval']) {
+    assert.equal(await p.$(`#item-${field}`).isDisabled(), true, field);
+  }
+  assert.equal(await p.$('#dirty-rules').isVisible(), false);
+  await p.open('bot');
+  assert.equal(await p.text('#items-entry'), '当前版本不支持');
+  await p.$('#attention-mute').click();
+  await p.expectText('#attention-result', '已保存。');
+});
+
+panelTest('360x720 的事项通知页八项一屏显示，展开心跳后只需少量滚动，键盘可到达且不被页头遮挡', {
+  items: itemState({ ...allItems(true), poll: true }, 'polling'),
+}, async (p) => {
+  await p.ready();
+  await p.open('items');
+  const extra = () => p.page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+  assert.ok(await extra() <= 0, `超出 ${await extra()}px`);
+  p.items.settings.poll = false; // 暂缓说明更长
+  await p.push();
+  await p.expectText('#item-timing-value', '已关闭');
+  assert.ok(await extra() <= 0, `关闭心跳时超出 ${await extra()}px`);
+  p.items.settings.poll = true;
+  await p.push();
+  await p.expectText('#item-timing-value', '每 120 秒');
+
+  await p.$('#item-timing > summary').click();
+  assert.ok(await extra() <= 160, `展开后超出 ${await extra()}px`);
+  await p.$('#item-interval').fill('90');
+  for (const id of ['item-interval-save', 'item-choice']) {
+    await p.$(`#${id}`).focus();
+    const [top, bottom] = await p.page.evaluate((name) => {
+      const box = document.getElementById(name).getBoundingClientRect();
+      return [box.top - document.getElementById('top').getBoundingClientRect().bottom, innerHeight - box.bottom];
+    }, id);
+    assert.ok(top >= 0 && bottom >= 0, `${id} 被遮挡：${top}, ${bottom}`);
+  }
+});
 
 panelTest('Bot 专属设置保存失败时开关回到原值，不显示底层错误，可以重试', {}, async (p) => {
   await p.ready();

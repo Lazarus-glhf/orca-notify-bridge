@@ -28,7 +28,9 @@ const HAN = /\p{Script=Han}/u;
 const PAGES = ['overview', 'rules', 'message', 'service'];
 // 名称与词典中的词相同或互相重名，用来确认用户数据不被翻译。
 const WORKSPACES = [{ id: 'id-1', name: '取消' }, { id: 'id-2', name: '同名' }, { id: 'id-3', name: '同名' }];
-const VIEWS = { policy: 'rules', filters: 'rules', bot: 'rules', commands: 'rules', content: 'message', style: 'message' };
+const VIEWS = {
+  policy: 'rules', filters: 'rules', bot: 'rules', items: 'rules', commands: 'rules', content: 'message', style: 'message',
+};
 
 let browser;
 after(() => browser?.close());
@@ -53,6 +55,7 @@ async function openPanel({
   orcaLocale = 'zh-CN', // Orca 的界面语言，null 模拟不提供 locale 的 Orca
   systemLocale = 'en-US', // 操作系统语言，即 navigator.language，面板不应使用
   lateHello = false, // 请求结束时不带来 hello，由用例调用 testHello
+  items, // 覆盖快照中的事项通知字段，不读取真实事项
 }) {
   browser ??= await createRequire(import.meta.url)(PLAYWRIGHT_CORE)
     .chromium.launch({ executablePath: CHROME_BIN });
@@ -122,7 +125,7 @@ async function openPanel({
 
   const adapt = (value) => {
     const snapshot = ({ language, languageMode, ...next }) => (
-      { ...next, platform, ...(!legacy && { language, languageMode }) });
+      { ...next, ...items, platform, ...(!legacy && { language, languageMode }) });
     if (value?.snapshot) return { ...value, snapshot: snapshot(value.snapshot) };
     return value?.config ? snapshot(value) : value;
   };
@@ -204,7 +207,8 @@ async function openPanel({
       const owner = VIEWS[name] ?? name;
       if (!await $(`#page-${owner}`).isVisible()) await $(`#tab-${owner}`).click();
       const back = $(`#page-${owner} .view:not([hidden]) [data-back]`);
-      if (await back.count()) await back.click();
+      while (await back.count()) await back.click();
+      if (name === 'items') await $('#open-bot').click(); // 事项通知的入口在 Orca Bot 页
       if (VIEWS[name]) await $(`#open-${name}`).click();
     },
     async use(language) {
@@ -469,6 +473,8 @@ panelTest('默认中文，选择 English 后即时生效并保留焦点，重启
   assert.equal(await p.lang(), 'zh-CN');
 });
 
+const allItems = (value) => Object.fromEntries(
+  ['created', 'choice', 'reply', 'assigned', 'done', 'canceled', 'snooze', 'usage'].map((field) => [field, value]));
 const SCENES = {
   默认设置: {},
   '静音、自定义样式和自定义 JSON': {
@@ -494,6 +500,28 @@ const SCENES = {
     } },
   },
   '规则无法读取': { saved: { rules: { preset: 'broken' } } },
+  '事项通知全部开启并定时查询': { items: {
+    itemSettings: { ...allItems(true), poll: true, interval: 90 },
+    itemAvailable: true, itemState: 'polling',
+  } },
+  '事项通知受规则预设限制': {
+    saved: { rules: {
+      preset: 'attention', quiet: { enabled: false, start: '22:00', end: '08:00', days: [1] },
+      workspaces: { mode: 'off', items: [] }, agents: { mode: 'off', items: [] },
+    } },
+    items: {
+      itemSettings: { ...allItems(false), created: true, canceled: true, snooze: true, poll: false, interval: 120 },
+      itemAvailable: true, itemState: 'events',
+    },
+  },
+  '事项通知查询失败，只有旧字段': { items: {
+    itemSettings: { created: false, choice: true, reply: false, poll: false, interval: 120 },
+    itemAvailable: true, itemState: 'error',
+  } },
+  '不支持事项通知的平台': { items: {
+    itemSettings: { ...allItems(false), poll: false, interval: 120 },
+    itemAvailable: false, itemState: 'off',
+  } },
 };
 for (const [name, options] of Object.entries(SCENES)) {
   panelTest(`英文界面没有遗漏的中文：${name}`, options, async (p) => {
@@ -604,6 +632,32 @@ panelTest('英文的保存、校验、预览和测试通知，切换后清除旧
   await p.handle('notify.language', { language: 'zh-CN' });
   await p.expectText('#target-result', '只支持 HTTPS 地址。');
   assert.equal(await p.$('#url').inputValue(), 'http://plain.example.test/');
+});
+
+panelTest('英文的事项通知说明、间隔校验和保存结果，切换语言保留间隔草稿', { items: {
+  itemSettings: { ...allItems(false), choice: true, poll: true, interval: 90 },
+  itemAvailable: true, itemState: 'polling',
+} }, async (p) => {
+  await p.ready();
+  await p.use('en');
+  await p.open('bot');
+  assert.equal(await p.text('#items-entry'), 'choices · every 90 s');
+  await p.open('items');
+  assert.deepEqual(await p.$('#view-items .group h3').allTextContents(), ['Needs my action', 'Item progress', 'Problems']);
+  assert.deepEqual(await p.$('#view-items .group .row > span').allTextContents(), [
+    'Choice needed', 'Text reply needed', 'Handed to me', 'Remind again when a snooze ends',
+    'Item created', 'Item done', 'Item canceled', 'Paused by a usage limit',
+  ]);
+  assert.equal(await p.text('#item-snooze-effect'), 'Reminds you once if it still needs you after the snooze ends.');
+  assert.equal(await p.text('#item-state'), 'Checks after session updates and every 90 seconds.');
+  await p.$('#item-timing > summary').click();
+  await p.$('#item-interval').fill('10');
+  await p.$('#item-interval-save').click();
+  await p.expectText('#item-interval-result', 'Enter a whole number of seconds from 30 to 3600.');
+  await p.handle('notify.language', { language: 'zh-CN' });
+  await p.expectText('#item-interval-result', '请填写 30 到 3600 的整数秒。');
+  assert.equal(await p.$('#item-interval').inputValue(), '10');
+  assert.equal(await p.text('#item-state'), '会话更新时查询，并每 90 秒查询一次。');
 });
 
 panelTest('测试通知成功的说明随语言更新，不翻译主机名', {}, async (p) => {

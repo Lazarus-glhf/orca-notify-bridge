@@ -1,6 +1,8 @@
-# Notify Bridge for Orca 0.14.1
+# Notify Bridge for Orca 0.15.0
 
 [English](README.md) · **简体中文**
+
+> **0.15.0 新增** Orca Bot 的[事项通知](docs/guide.zh-CN.md#事项通知)，需要 Windows。八项提醒各有开关，默认全部关闭。详见[发布说明](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0)。
 
 **离开 Orca，也能及时知道 Agent 在等你。** Notify Bridge 通过你选定的一个 HTTPS 服务，把 Agent 任务通知发到手机或团队群聊。
 
@@ -23,7 +25,7 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 <details>
 <summary><strong>3. 手动安装 ZIP（可选）</strong></summary>
 
-1. 下载 [orca-notify-bridge-0.14.1.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-bridge-0.14.1.zip)，解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
+1. 从 [0.15.0 发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0)下载 [`orca-notify-bridge-0.15.0.zip`](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.15.0/orca-notify-bridge-0.15.0.zip)。解压到固定的新文件夹，确认根目录有 `orca-plugin.json`。
 2. 在 Orca 中打开 **Settings → Plugins → Development folders**，添加该文件夹。
 3. 核对权限并启用插件。
 
@@ -36,6 +38,7 @@ orca plugin install Lazarus-glhf/orca-notify-bridge@main
 ## 适合这些时候
 
 - **Agent 在等你**　任务提出问题或需要授权时提醒你。
+- **Orca Bot 有事项找你**　在 Windows 上有八项提醒可分别开启，例如需要选择或回复、事项转交给你、事项已完成，默认全部关闭。
 - **长任务结束了**　你在用其他应用或离开座位时，也能知道任务已完成或失败。
 - **你就在电脑前**　默认等 Orca 连续 3 分钟不活跃后才发送，减少打扰。
 - **需要安静**　可设置免打扰时段，过滤工作区和 Agent，或分类静音 Orca Bot 通知。
@@ -98,6 +101,8 @@ The images show the real panel with simulated data.
 
 读取回复、问题和授权标题默认关闭。敏感信息识别可能漏判，开启前请确认你信任所用服务及其下游渠道。
 
+事项通知也默认关闭。开启任一类别后，插件通过本机 Orca CLI 读取 Bot 事项，其中含标题、问题和选项，是否外发由全局的标题和回复开关决定。备注和附件从不外发。**对于共享 Bot，CLI 可能返回队友的内容。** 插件会过滤已识别的队友事项，但归属数据可能不完整，不保证完全隔离，建议仅用于你信任的个人 Bot。详见[事项通知](docs/guide.zh-CN.md#事项通知)。
+
 | 权限 | 用途 |
 | --- | --- |
 | `agent:read` | 接收任务状态变化 |
@@ -120,7 +125,7 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 
 不安装 `orca-notify` 命令行工具，也能正常收发通知。需要用手机上的 Orca 快捷命令或终端调整通知设置时，再安装它。工具仅支持 Windows x64。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
+从 [0.15.0 发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0)下载 [`orca-notify-0.9.0-windows-x64.zip`](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.15.0/orca-notify-0.9.0-windows-x64.zip)，再按[控制工具说明](cli/README.md)操作。
 
 ## 排障
 
@@ -129,6 +134,7 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 | 测试失败 | 地址、请求头、网络和证书。服务重定向会被拒绝。 |
 | 服务已接收测试，接收端没有消息 | 机器人安全设置、Apprise 标签、服务关键词、频道和手机通知权限 |
 | 能收到测试，收不到真实通知 | 总开关、通知类型、发送策略、静音、免打扰与过滤 |
+| 事项通知来得晚或没有 | 该项自己的开关、[规则预设](docs/guide.zh-CN.md#事项通知)、总开关、静音、免打扰、发送策略和过滤，以及「事项通知」页显示的查询状态。与通知类型开关无关。未开启心跳时，只在会话结束、等待或受阻后查询。 |
 | 通知一直待发 | 让 Orca 保持不活跃达到设定时长，或选择「永远发送」并保存 |
 | 无法检测不活跃状态 | 核对[平台支持](#平台支持)，或改用「永远发送」 |
 | 界面语言不对 | 重新载入面板以同步 Orca 语言，或[手动选择](#语言) |
@@ -146,14 +152,14 @@ Orca 只在 Notify Bridge 侧栏载入时提供界面语言。首次同步前，
 | Linux GNOME Wayland | 不支持 | 支持 | 支持 |
 | 其他 Linux Wayland | 不支持 | 不支持 | 支持 |
 
-读取回复与问题、Orca Bot 静音和本机控制需要 Windows。Linux 的不活跃检测依赖[系统中已有的工具](docs/guide.zh-CN.md#各系统的不活跃检测)。macOS 和 Linux 的检测效果取决于系统和桌面环境，请先在自己的电脑上确认。
+读取回复与问题、Orca Bot 静音、事项通知和本机控制需要 Windows。Linux 的不活跃检测依赖[系统中已有的工具](docs/guide.zh-CN.md#各系统的不活跃检测)。macOS 和 Linux 的检测效果取决于系统和桌面环境，请先在自己的电脑上确认。
 
 ## 更多说明
 
 - [完整指南](docs/guide.zh-CN.md)，包括通知样式、模板、Orca Bot、重试和偏好
 - [控制工具说明](cli/README.md)
 - [维护说明和验收清单](docs/maintaining.zh-CN.md)
-- [发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.14.1)
+- [0.15.0 发布说明和下载](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0)
 
 ## 许可
 

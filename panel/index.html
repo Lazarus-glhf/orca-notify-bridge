@@ -278,7 +278,7 @@
           <button id="open-bot" class="entry" type="button" data-open="bot">
             <span class="tile"><svg class="icon" aria-hidden="true"><use href="#i-bot"/></svg></span>
             <span class="entry-text">
-              <span class="entry-title">Orca Bot</span>
+              <span class="entry-title">Orca Bot<span id="draft-bot" class="tag" hidden>未保存</span></span>
               <span id="bot-entry" class="muted">—</span>
             </span>
             <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
@@ -494,6 +494,7 @@
           <h3>静音范围</h3>
           <p id="workers-scope">三项默认关闭，此时跟随全局设置。静音只会减少通知，对所有 Orca Bot 生效，不影响独立 Chat 和终端。无法确认归属时照常发送。</p>
           <p>静音核心 Bot 正常回复后，失败、取消和结果未确认仍按全局设置通知。提问与授权无法可靠区分，只能一起静音。</p>
+          <p>三项静音只作用于会话，不影响“事项通知”。</p>
           <h3>归属判断</h3>
           <ul class="rules-list">
             <li>Bot 名下的非 Home 工作区：全部会话按 Worker 处理，包括你手动打开的会话。</li>
@@ -530,6 +531,14 @@
           </div>
           <p id="bot-tip" class="tip" role="status"></p>
         </section>
+
+        <button id="open-items" class="entry compact" type="button" data-open="items">
+          <span class="entry-text">
+            <span class="entry-title">事项通知<span id="draft-items" class="tag" hidden>未保存</span></span>
+            <span id="items-entry" class="muted num">—</span>
+          </span>
+          <svg class="icon" aria-hidden="true"><use href="#i-right"/></svg>
+        </button>
 
         <section class="group" aria-labelledby="bot-content-title">
           <div class="group-title">
@@ -604,6 +613,110 @@
               <li><code tabindex="-1" data-command="orca-notify unmute">orca-notify unmute</code><button type="button" data-copy-command>复制</button></li>
             </ul>
             <p id="control-copy-result" class="status" role="status"></p>
+          </div>
+        </details>
+      </section>
+
+      <section id="view-items" class="view" aria-labelledby="items-title" hidden>
+        <div class="view-head">
+          <button class="back" type="button" data-back aria-label="返回 Orca Bot"><svg class="icon" aria-hidden="true"><use href="#i-left"/></svg>Orca Bot</button>
+          <h2 id="items-title" tabindex="-1">事项通知</h2>
+          <button class="help-toggle" type="button" data-help aria-expanded="false" aria-controls="items-help" aria-label="事项通知帮助">帮助<svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></button>
+        </div>
+        <div id="items-help" class="help" role="group" aria-label="事项通知帮助" hidden>
+          <h3>通知范围</h3>
+          <p>只查询本机未暂停的 Bot，其他主机上的 Bot 会跳过。</p>
+          <p>各项事项通知与“通知类型”开关和三项会话静音互不影响，同一件事可能同时触发两种通知。</p>
+          <p>总开关、临时静音、免打扰、发送策略和过滤规则照常生效。工作区过滤按 Bot 名称匹配。规则预设仍按类型限制：创建和完成算“正常结束”，取消算“取消”，其余算“需要处理”。</p>
+          <h3>查询时机</h3>
+          <p>关闭定时查询（心跳）时，只在会话更新后查询，即状态变为 done、waiting 或 blocked 时。打开面板、更改设置和重启插件都不会查询。此时可能晚发现或漏掉事项，暂缓到期的提醒也会推迟到下次查询。</p>
+          <p>Orca 只在聊天中提问、没有更新事项时，没有事项信号，不会触发事项通知。</p>
+          <p>发送前会再次核对，已处理或状态已变的事项不发送。</p>
+          <h3>隐私</h3>
+          <p>开启任一项后，插件用本机 Orca CLI 读取 Bot 名单、事项列表和待发事项的详情，其中含标题、问题和选项。面板和诊断信息不显示这些内容。</p>
+          <p>事项标题只在“显示会话标题”开启时发送。问题和选项只在“读取本轮回复”和“显示回复与待处理内容”都开启时发送。备注和附件不会发送。</p>
+          <p>多人共享的 Bot，他人的事项也可能被读取并触发通知。事项含敏感内容时，请关闭标题和回复的显示，避免外发。</p>
+        </div>
+        <p id="items-note" class="notice" role="status" hidden></p>
+
+        <section class="group" aria-labelledby="items-attention-title">
+          <div class="group-title">
+            <h3 id="items-attention-title">需要我处理</h3>
+            <span class="pill">即时保存</span>
+          </div>
+          <div class="card rows lines">
+            <div class="setting">
+              <label class="row lead"><span>需要选择</span><input id="item-choice" class="switch" type="checkbox" role="switch" data-item="choice" aria-describedby="item-choice-effect item-choice-result" disabled></label>
+              <p id="item-choice-effect" class="muted" hidden></p>
+              <p id="item-choice-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>需要文字回复</span><input id="item-reply" class="switch" type="checkbox" role="switch" data-item="reply" aria-describedby="item-reply-effect item-reply-result" disabled></label>
+              <p id="item-reply-effect" class="muted" hidden></p>
+              <p id="item-reply-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>转交给我</span><input id="item-assigned" class="switch" type="checkbox" role="switch" data-item="assigned" aria-describedby="item-assigned-effect item-assigned-result" disabled></label>
+              <p id="item-assigned-effect" class="muted" hidden></p>
+              <p id="item-assigned-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>暂缓到期后再次提醒</span><input id="item-snooze" class="switch" type="checkbox" role="switch" data-item="snooze" aria-describedby="item-snooze-effect item-snooze-result" disabled></label>
+              <p id="item-snooze-effect" class="muted" hidden></p>
+              <p id="item-snooze-result" class="status" role="status"></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="group" aria-labelledby="items-progress-title">
+          <h3 id="items-progress-title" class="group-title">事项进展</h3>
+          <div class="card rows lines">
+            <div class="setting">
+              <label class="row lead"><span>创建事项</span><input id="item-created" class="switch" type="checkbox" role="switch" data-item="created" aria-describedby="item-created-effect item-created-result" disabled></label>
+              <p id="item-created-effect" class="muted" hidden></p>
+              <p id="item-created-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>完成事项</span><input id="item-done" class="switch" type="checkbox" role="switch" data-item="done" aria-describedby="item-done-effect item-done-result" disabled></label>
+              <p id="item-done-effect" class="muted" hidden></p>
+              <p id="item-done-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row lead"><span>取消事项</span><input id="item-canceled" class="switch" type="checkbox" role="switch" data-item="canceled" aria-describedby="item-canceled-effect item-canceled-result" disabled></label>
+              <p id="item-canceled-effect" class="muted" hidden></p>
+              <p id="item-canceled-result" class="status" role="status"></p>
+            </div>
+          </div>
+        </section>
+
+        <section class="group" aria-labelledby="items-problem-title">
+          <h3 id="items-problem-title" class="group-title">异常情况</h3>
+          <div class="card rows lines">
+            <div class="setting">
+              <label class="row lead"><span>用量限制导致暂停</span><input id="item-usage" class="switch" type="checkbox" role="switch" data-item="usage" aria-describedby="item-usage-effect item-usage-result" disabled></label>
+              <p id="item-usage-effect" class="muted" hidden></p>
+              <p id="item-usage-result" class="status" role="status"></p>
+            </div>
+          </div>
+        </section>
+        <p id="item-state" class="muted hints num"></p>
+
+        <details id="item-timing" class="card rows disclosure">
+          <summary><span>定时查询（心跳）<span id="draft-interval" class="tag" hidden>未保存</span></span><span id="item-timing-value" class="muted num value">—</span><svg class="icon chevron" aria-hidden="true"><use href="#i-down"/></svg></summary>
+          <div class="lines">
+            <div class="setting">
+              <label class="row lead"><span>开启心跳</span><input id="item-poll" class="switch" type="checkbox" role="switch" data-item="poll" aria-describedby="item-poll-effect item-poll-result" disabled></label>
+              <p id="item-poll-effect" class="muted"></p>
+              <p id="item-poll-result" class="status" role="status"></p>
+            </div>
+            <div class="setting">
+              <label class="row"><span>间隔秒数（30–3600）</span><input id="item-interval" class="chars" type="number" min="30" max="3600" step="1" inputmode="numeric" autocomplete="off" aria-describedby="item-interval-result" disabled></label>
+              <p id="item-interval-result" class="status" role="status" tabindex="-1"></p>
+              <div class="actions">
+                <button id="item-interval-save" class="primary" type="button" disabled>保存间隔</button>
+                <button id="item-interval-discard" class="quiet" type="button" hidden>放弃修改</button>
+              </div>
+            </div>
           </div>
         </details>
       </section>

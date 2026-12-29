@@ -199,7 +199,8 @@ function replyLines(v, content) {
     lines.push(chars.length > left ? chars.slice(0, left - 1).join('') + '…' : text);
     left -= chars.length;
   }
-  if (content.mode === 'excerpt') append(v.reply);
+  if (v.lines) v.lines.forEach((line) => append(line)); // 事项的提问已分好行并截断
+  else if (content.mode === 'excerpt') append(v.reply);
   else {
     // 短通知先保住问题和结论，再给较长的选项留空间。
     const question = v.question.replace(/^(?:需要|请)你确认[：:]\s*(?=\S)/u, '');
@@ -219,14 +220,14 @@ function builtIn(preset, v, content, language) {
   const bar = say('｜');
   const workspace = content.showWorkspace && v.workspace;
   const agent = content.showAgent && v.agent;
-  const code = content.showCode && v.code;
+  const code = !v.item && content.showCode && v.code; // 事项编号已在 session 中
   const same = (a, b) => a && b && a.toLowerCase() === b.toLowerCase();
   const specific = !same(v.session, v.agent) && !same(v.session, v.workspace);
   const subject = (specific && v.session) || v.topic || (same(v.session, workspace) && workspace) || agent || workspace;
-  const status = `${v.icon} ${v.replyStatus || (v.event === 'completed' ? say('本轮已结束') : v.status)}`;
+  const status = `${v.icon} ${v.replyStatus || (v.event === 'completed' && !v.item ? say('本轮已结束') : v.status)}`;
   const details = replyLines(v, content);
-  if (v.event === 'attention') details.push(v.detail);
-  const elapsed = content.showDuration && (v.duration !== null ? say('观察 {0} 秒', v.duration)
+  if (v.event === 'attention' || v.item) details.push(v.detail);
+  const elapsed = !v.item && content.showDuration && (v.duration !== null ? say('观察 {0} 秒', v.duration)
     : v.event !== 'attention' && v.detail);
   const time = content.showTime
     && (content.timeZone === 'local' ? say('电脑本地时间 {0}', v.localTime) : say('北京时间 {0}', v.time));
@@ -241,7 +242,7 @@ function builtIn(preset, v, content, language) {
       break;
     case 'detail':
       title = join([status, join([workspace, code])], bar);
-      body = [...details, !same(workspace, subject) && subject && say('会话：{0}', subject),
+      body = [...details, !same(workspace, subject) && subject && (v.item ? subject : say('会话：{0}', subject)),
         provider && say('Agent：{0}', provider), elapsed, time];
       break;
     case 'session':

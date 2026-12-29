@@ -546,6 +546,83 @@
     "核心 Bot 和 Worker 提问或请求授权时不通知。": "No notification when the core Bot or a Worker asks a question or requests approval.",
     "核心 Bot 和 Worker 提问或请求授权时通知。": "Notifies when the core Bot or a Worker asks a question or requests approval.",
     "{0}。": "{0}.",
+    "三项静音只作用于会话，不影响“事项通知”。": "The three mutes apply only to sessions and do not affect “Item alerts”.",
+
+    // ---- 事项通知 ----
+    "事项通知": "Item alerts",
+    "事项通知帮助": "Item alerts help",
+    "返回 Orca Bot": "Back to Orca Bot",
+    " · 事项通知已开启": " · Item alerts are on",
+    "通知范围": "What is covered",
+    "只查询本机未暂停的 Bot，其他主机上的 Bot 会跳过。":
+      "Only Bots on this computer that are not paused are checked. Bots on other hosts are skipped.",
+    "各项事项通知与“通知类型”开关和三项会话静音互不影响，同一件事可能同时触发两种通知。":
+      "Item alerts are independent of the “Notification types” switches and the three session mutes, so one event can cause both kinds of notification.",
+    "总开关、临时静音、免打扰、发送策略和过滤规则照常生效。工作区过滤按 Bot 名称匹配。规则预设仍按类型限制：创建和完成算“正常结束”，取消算“取消”，其余算“需要处理”。":
+      "The main switch, temporary mute, quiet hours, send policy and filters still apply. The workspace filter matches the Bot name. The rule preset still limits items by type: created and done count as “Completed”, canceled as “Canceled”, and the rest as “Needs attention”.",
+    "查询时机": "When it checks",
+    "关闭定时查询（心跳）时，只在会话更新后查询，即状态变为 done、waiting 或 blocked 时。打开面板、更改设置和重启插件都不会查询。此时可能晚发现或漏掉事项，暂缓到期的提醒也会推迟到下次查询。":
+      "With timed checks (heartbeat) off, the plugin checks only after a session update, when the status becomes done, waiting or blocked. Opening the panel, changing settings or restarting the plugin never starts a check. Items may then be found late or missed, and reminders for ended snoozes wait until the next check.",
+    "Orca 只在聊天中提问、没有更新事项时，没有事项信号，不会触发事项通知。":
+      "If Orca only asks in the chat without updating an item, there is no item signal and no item alert.",
+    "发送前会再次核对，已处理或状态已变的事项不发送。":
+      "Each item is checked again before sending. Nothing is sent if it was handled or its status changed.",
+    "开启任一项后，插件用本机 Orca CLI 读取 Bot 名单、事项列表和待发事项的详情，其中含标题、问题和选项。面板和诊断信息不显示这些内容。":
+      "When any item alert is on, the plugin uses the local Orca CLI to read the Bot list, item lists and the details of items about to be sent, including titles, questions and options. The panel and diagnostics never show this content.",
+    "事项标题只在“显示会话标题”开启时发送。问题和选项只在“读取本轮回复”和“显示回复与待处理内容”都开启时发送。备注和附件不会发送。":
+      "Item titles are sent only when “Show session title” is on. Questions and options are sent only when both “Read this turn’s reply” and “Show replies and pending items” are on. Notes and attachments are never sent.",
+    "多人共享的 Bot，他人的事项也可能被读取并触发通知。事项含敏感内容时，请关闭标题和回复的显示，避免外发。":
+      "With a Bot shared by several people, other people’s items may also be read and cause notifications. If items contain sensitive content, turn off showing titles and replies so that it is not sent out.",
+    "需要我处理": "Needs my action",
+    "需要选择": "Choice needed",
+    "需要文字回复": "Text reply needed",
+    "转交给我": "Handed to me",
+    "暂缓到期后再次提醒": "Remind again when a snooze ends",
+    "事项进展": "Item progress",
+    "创建事项": "Item created",
+    "完成事项": "Item done",
+    "取消事项": "Item canceled",
+    "异常情况": "Problems",
+    "用量限制导致暂停": "Paused by a usage limit",
+    "选择": "choices",
+    "回复": "replies",
+    "转交": "handoffs",
+    "暂缓到期": "ended snoozes",
+    "创建": "new items",
+    "完成": "done items",
+    "已取消": "canceled items",
+    "用量限制": "usage limits",
+    "已开启 {0} 项": "{0} on",
+    "到期后仍需你处理时提醒一次。": "Reminds you once if it still needs you after the snooze ends.",
+    "到期后仍需你处理时提醒一次，心跳关闭时会等到下次会话更新。":
+      "Reminds you once if it still needs you after the snooze ends. With the heartbeat off, this waits for the next session update.",
+    "规则预设不含“取消”，不通知。": "The rule preset leaves out “Canceled”, so there is no notification.",
+    "未开启任何类别，不查询。": "No category is on, so nothing is checked.",
+    "已暂停，暂不查询。": "Paused. Nothing is checked for now.",
+    "等待会话更新，不定时查询。": "Waiting for a session update. No timed checks.",
+    "会话更新时查询，并每 {0} 秒查询一次。": "Checks after session updates and every {0} seconds.",
+    "最近一次查询失败，将在下次查询时重试。": "The last check failed. It is retried at the next check.",
+    "最近一次查询失败，将在下次会话更新时重试。": "The last check failed. It is retried at the next session update.",
+    "查询失败": "check failed",
+    "每 {0} 秒": "every {0} s",
+    "当前系统不支持": "Not supported on this system",
+    "当前系统不支持。事项通知需要 Windows 版 Orca，已开启的项目仍可关闭。":
+      "Not supported on this system. Item alerts need Orca for Windows. You can still turn off anything that is on.",
+    "当前插件版本不支持事项通知，请更新 Notify Bridge。":
+      "This plugin version does not support item alerts. Update Notify Bridge.",
+    "定时查询（心跳）": "Timed checks (heartbeat)",
+    "开启心跳": "Turn on heartbeat",
+    "已关闭，只在 Orca 报告会话更新后查询。打开面板、更改设置或重启都不会查询。":
+      "Off. Checks run only after Orca reports a session update. Opening the panel, changing settings or restarting never starts one.",
+    "除会话更新外，每 {0} 秒查询一次。间隔越短，运行 Orca CLI 越频繁。":
+      "Checks every {0} seconds in addition to session updates. A shorter interval runs the Orca CLI more often.",
+    "间隔秒数（30–3600）": "Interval in seconds (30–3600)",
+    "保存间隔": "Save interval",
+    "请填写 {0} 到 {1} 的整数秒。": "Enter a whole number of seconds from {0} to {1}.",
+    "已放弃未保存的间隔修改。": "Unsaved interval change discarded.",
+    "事项通知设置已保存。": "Item alert settings saved.",
+    "事项通知设置未能确认保存，请检查后重试。":
+      "Could not confirm that the item alert setting was saved. Check it and try again.",
 
     // ---- 快捷命令 ----
     "快捷命令帮助": "Quick commands help",

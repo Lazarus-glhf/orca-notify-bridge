@@ -536,7 +536,10 @@ const APPROVAL_TITLES = new Set([
 ]);
 const APPROVAL_TITLE = /^(?:Allow [A-Za-z][\w-]{0,63}\?|(?:是否)?(?:允许|批准|授权|同意)[\p{Script=Han}，、]{1,60}[？?])$/u;
 
-/** 整理待回答的问题或授权标题；类型不符、内容缺失或不安全时，所有字段都是空字符串。 */
+/**
+ * 整理待回答的问题或授权标题；类型不符、内容缺失或不安全时，所有字段都是空字符串。
+ * prompt.multiline 为 true 时另外返回 lines，供内置样式分行显示；question 等字段始终为单行。
+ */
 export function analyzePrompt(prompt, content, language) {
   const options = activeOptions(content);
   const status = PROMPT_STATUS.get(prompt?.kind);
@@ -544,13 +547,20 @@ export function analyzePrompt(prompt, content, language) {
   if (source === null) return emptyResult();
 
   let text = source.trim();
+  let layout = '';
   if (prompt.kind === 'question') {
     if (hasOperation(source)) return emptyResult();
-    text = joinAll(parseBlocks(dropCode(source)).flat());
+    const clean = (value) => joinAll(parseBlocks(value).flat());
+    const prose = dropCode(source);
+    text = clean(prose);
+    if (prompt.multiline) layout = clip(prose.split('\n').map(clean).filter(Boolean).join('\n'), options.maxChars);
   } else if (!APPROVAL_TITLES.has(text) && !APPROVAL_TITLE.test(text)) return emptyResult();
   text = clip(text, options.maxChars);
-  if (!text || !isSafeContent(text)) return emptyResult();
-  return { ...emptyResult(), reply: text, question: text, replyStatus: options.detectStatus ? status : '' };
+  if (!text || !isSafeContent(text) || !isSafeContent(layout)) return emptyResult();
+  return {
+    ...emptyResult(), reply: text, question: text, replyStatus: options.detectStatus ? status : '',
+    ...(layout && { lines: layout.split('\n') }),
+  };
 }
 
 /**

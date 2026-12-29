@@ -3,7 +3,7 @@
   "manifestVersion": 2,
   "id": "notify-bridge",
   "name": "Notify Bridge for Orca",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "license": "MIT",
   "description": "Get Orca agent notifications on your phone or in team chat through one HTTPS service you choose. Supports Apprise, Feishu cards, Discord, Slack, WeCom and custom JSON. Some features require Windows.",
   "icon": "images/icon.png",

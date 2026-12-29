@@ -4,9 +4,9 @@
 
 `orca-notify` 是 Notify Bridge for Orca 的可选附件，让 Orca 快捷命令可以调整这台 Windows 电脑的通知设置。插件不含此工具，也不会自动下载或安装。不安装不影响通知。
 
-当前版本为 0.9.0，仅支持 Windows x64。工具版本独立于插件，Notify Bridge for Orca 0.14.1 沿用此版本。
+当前版本为 0.9.0，仅支持 Windows x64。工具版本独立于插件，Notify Bridge for Orca 0.15.0 沿用此版本。
 
-下载 [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-0.9.0-windows-x64.zip)。该附件随插件的 GitHub 版本 `v0.14.1` 提供。命令列表见[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.1/docs/guide.zh-CN.md#手机快捷命令)。
+从 [0.15.0 发布页](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0)下载 [`orca-notify-0.9.0-windows-x64.zip`](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.15.0/orca-notify-0.9.0-windows-x64.zip)。命令列表见[完整指南](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.15.0/docs/guide.zh-CN.md#手机快捷命令)。
 
 ## 工具包内容
 
@@ -96,9 +96,9 @@ sh cli/build.sh /path/to/output
 
 `orca-notify` is an optional companion to Notify Bridge for Orca. It lets Orca quick commands change the notification settings on this Windows computer. The plugin does not include, download or install it, and notifications work without it.
 
-The current version is 0.9.0, for Windows x64 only. The tool is versioned separately from the plugin, and Notify Bridge for Orca 0.14.1 uses this version. Its help and error messages are in Chinese.
+The current version is 0.9.0, for Windows x64 only. The tool is versioned separately from the plugin, and Notify Bridge for Orca 0.15.0 uses this version. The tool's help and error messages are in Chinese.
 
-Download [orca-notify-0.9.0-windows-x64.zip](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.14.1/orca-notify-0.9.0-windows-x64.zip) from the plugin's GitHub release `v0.14.1`. The commands are listed in the [full guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.14.1/docs/guide.md#phone-quick-commands).
+Download [`orca-notify-0.9.0-windows-x64.zip`](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/download/v0.15.0/orca-notify-0.9.0-windows-x64.zip) from the [0.15.0 release](https://github.com/Lazarus-glhf/orca-notify-bridge/releases/tag/v0.15.0). The commands are listed in the [full guide](https://github.com/Lazarus-glhf/orca-notify-bridge/blob/v0.15.0/docs/guide.md#phone-quick-commands).
 
 ### Package contents
 

@@ -23,7 +23,7 @@ export function isTransient({ ok, message, code, transient }) {
 /**
  * 依赖由 worker 提供：
  * read() 返回当前 {id, destination}；unavailable() 返回暂不能操作的原因；
- * refuse(kind) 返回当前不能发送该类通知的原因；ready(job) 判断活跃状态是否仍满足；
+ * refuse(job) 返回当前不能发送该类通知的原因，只用到 kind 和 item；ready(job) 判断活跃状态是否仍满足；
  * write(key, value) 取消待发通知并保存；onWait、settle 更新记录；publish 推送快照。
  * 每个 job 另带 recheck(signal)，重新查询名称和归属，返回被过滤或静音的原因。
  */
@@ -67,9 +67,10 @@ export function createDelivery({
     publish();
   }
 
-  function cancel() {
-    active?.controller.abort();
-    forget();
+  /** 作废匹配的失败，并中止匹配的重发。 */
+  function cancel(match = () => true) {
+    if (active && match(active.item)) active.controller.abort();
+    forget(match);
   }
 
   function pause(job, result) {
@@ -104,7 +105,7 @@ export function createDelivery({
       if (signal.aborted) return null;
       // 等待期间条件可能已变，不满足时以首次结果结束。查询是异步的，之后须再确认一次。
       const permitted = () => now() <= latest && read().destination === destination
-        && !refuse(job.kind) && ready(job);
+        && !refuse(job) && ready(job);
       if (permitted() && !await recheck(job, signal) && !signal.aborted && permitted()) {
         result = await request();
       }
@@ -112,7 +113,7 @@ export function createDelivery({
     }
     if (!result.ok && !job.outdated) {
       remember({
-        kind: job.kind, at: job.at, round: job.round, session: job.session,
+        kind: job.kind, item: job.item, at: job.at, round: job.round, session: job.session,
         reason: sendReason(result), card, destination, targetId: read().id, key, recheck: job.recheck,
       });
     }
@@ -133,7 +134,7 @@ export function createDelivery({
       forget();
       return '消息服务已更改，不能重发';
     }
-    const refused = refuse(item.kind);
+    const refused = refuse(item);
     if (refused) return refused;
 
     clear(); // 每次确认只能使用一次
@@ -150,7 +151,7 @@ export function createDelivery({
     };
     if (signal.aborted || run.outdated) return abandon('这条失败通知已失效，没有重新发送');
     if (expired(item)) return abandon('这条失败通知已过期，不能重发');
-    const blocked = filtered || refuse(item.kind);
+    const blocked = filtered || refuse(item);
     if (blocked) {
       if (!failure) remember(item, item.expiresAt); // 条件恢复后可再次确认
       return abandon(blocked);
@@ -160,14 +161,14 @@ export function createDelivery({
     const result = await sendCard(item.card, item.destination, { fetch, signal, idempotencyKey: item.key });
     active = null;
     if (signal.aborted) {
-      settle(item.kind, null, item.targetId);
+      settle(item, null);
       return '重发已取消，服务可能已收到请求';
     }
     // 期间有更新的失败时保留新的那条。
     if (!result.ok && !run.outdated && !failure && !expired(item)) {
       remember({ ...item, reason: sendReason(result) }, item.expiresAt);
     }
-    settle(item.kind, result, item.targetId);
+    settle(item, result);
     return result.ok ? '' : result.message;
   }
 

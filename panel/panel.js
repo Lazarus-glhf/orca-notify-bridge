@@ -204,8 +204,12 @@
   const WAITING_TIME = 1000; // 等待确定语言的最长时间
   const LANGUAGE_MODES = ["auto", ...i18n.languages];
   const PAGE_NAMES = { rules: "规则", message: "消息", service: "服务" };
-  // 二级页面与所属标签。一级页面为 home-<标签>，入口为 open-<页面>。
-  const VIEWS = { policy: "rules", filters: "rules", bot: "rules", commands: "rules", content: "message", style: "message" };
+  // 子页面与所属标签。一级页面为 home-<标签>，入口为 open-<页面>。
+  const VIEWS = {
+    policy: "rules", filters: "rules", bot: "rules", items: "rules", commands: "rules", content: "message", style: "message",
+  };
+  // 入口在另一个子页面中的页面，返回时先回到那里。
+  const PARENTS = { items: "bot" };
   // 需要二次确认的操作与对应的取消按钮。
   const CONFIRMS = {
     confirm: "cancel-clear",
@@ -233,6 +237,31 @@
     attention: { key: "muteBotAttention", brief: "提问与授权",
       on: "已静音 Bot 的提问与授权请求。", off: "已取消 Bot 提问与授权静音，按全局设置提醒。" },
   };
+  // 八项事项通知，按页面顺序：对应的类型与入口摘要。类型只用于规则预设，与通知类型开关无关。控件为 item-<字段>。
+  const ITEM_KINDS = {
+    choice: { type: "attention", brief: "选择" },
+    reply: { type: "attention", brief: "回复" },
+    assigned: { type: "attention", brief: "转交" },
+    snooze: { type: "attention", brief: "暂缓到期" },
+    created: { type: "success", brief: "创建" },
+    done: { type: "success", brief: "完成" },
+    canceled: { type: "cancelled", brief: "已取消" },
+    usage: { type: "attention", brief: "用量限制" },
+  };
+  const ITEM_FLAGS = [...Object.keys(ITEM_KINDS), "poll"];
+  const ITEM_BASE_FLAGS = ["created", "choice", "reply", "poll"]; // 最早的开关，其余可能不存在
+  const ITEM_BRIEF_MAX = 3; // 入口最多逐项列出的数量
+  // 规则预设排除时的说明。各预设都含“需要处理”。
+  const ITEM_EXCLUDED = {
+    success: "规则预设不含“正常结束”，不通知。", cancelled: "规则预设不含“取消”，不通知。",
+  };
+  // worker 给出的查询状态。error 和 polling 的说明随心跳设置变化，见 itemStateText。
+  const ITEM_STATES = {
+    off: "未开启任何类别，不查询。", paused: "已暂停，暂不查询。", events: "等待会话更新，不定时查询。",
+    polling: "", error: "",
+  };
+  const INTERVAL_MIN = 30;
+  const INTERVAL_MAX = 3600;
   const ATTENTION_RISK = "任务可能一直等你处理，建议保持关闭。";
   const BOT_TIP = "本机查询可能返回其他工作区的正文，详情见右上角“帮助”。";
 
@@ -339,6 +368,19 @@
     };
   }
 
+  const validInterval = (value) => Number.isInteger(value) && value >= INTERVAL_MIN && value <= INTERVAL_MAX;
+
+  // 旧 worker 没有这些字段时为 null，事项通知不可用；只缺后来新增的开关时，该项为 null。未知状态不显示。
+  function parseItems({ itemSettings: saved, itemAvailable, itemState }) {
+    if (!ITEM_BASE_FLAGS.every((key) => typeof saved?.[key] === "boolean") || !validInterval(saved.interval)) return null;
+    return {
+      ...Object.fromEntries(ITEM_FLAGS.map((key) => [key, typeof saved[key] === "boolean" ? saved[key] : null])),
+      interval: saved.interval,
+      available: itemAvailable === true,
+      state: Object.hasOwn(ITEM_STATES, itemState) ? itemState : "",
+    };
+  }
+
   function parseSnapshot(value) {
     const missingControl = value?.control === undefined;
     if (!missingControl && (typeof value.control?.enabled !== "boolean"
@@ -408,6 +450,7 @@
       // 旧 worker 没有此字段时为 null，开关不可用。
       ...Object.fromEntries(Object.values(BOT_MUTES).map(({ key }) => (
         [key, typeof value[key] === "boolean" ? value[key] : null]))),
+      items: parseItems(value),
       // 旧 worker 没有 control 字段时仍可使用原有面板，只把快捷命令标为不可用。
       control: missingControl ? {
         enabled: false, available: false, running: false, installed: false, error: "", muteUntil: 0,
@@ -517,11 +560,11 @@
     $($(`view-${name}`).getAttribute("aria-labelledby")).focus({ preventScroll: true });
   }
 
-  // 返回一级页面，焦点回到对应入口。
+  // 返回上一级页面，焦点回到对应入口。
   function closeView() {
     const name = opened[page];
     if (!name) return;
-    show(page, "");
+    show(page, PARENTS[name] ?? "");
     const entry = $(`open-${name}`);
     entry.focus({ preventScroll: true });
     entry.scrollIntoView({ block: "nearest" });
@@ -719,6 +762,22 @@
     clearTimeout(quietTimer);
     if (!snapshot.rules?.quiet.enabled) return;
     quietTimer = setTimeout(render, 60_000 - (Date.now() % 60_000) + 50);
+  }
+
+  // ---- 事项通知的间隔草稿，开关为即时保存，没有草稿 ----
+
+  // 无效的秒数读作 NaN。
+  function readInterval() {
+    const raw = $("item-interval").value.trim();
+    const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    return validInterval(value) ? value : NaN;
+  }
+
+  const isIntervalDirty = () => Boolean(snapshot?.items) && readInterval() !== snapshot.items.interval;
+
+  function resetInterval() {
+    $("item-interval").value = String(snapshot.items.interval);
+    $("item-interval").removeAttribute("aria-invalid");
   }
 
   // ---- 消息内容草稿，与其他草稿互不影响 ----
@@ -1048,6 +1107,15 @@
     for (const [name, { key }] of Object.entries(BOT_MUTES)) {
       $(`${name}-mute`).disabled = locked || snapshot[key] === null;
     }
+    const items = snapshot?.items;
+    // 平台不支持时仍可关闭已开启的项目。间隔只在心跳开启时有效。
+    for (const key of ITEM_FLAGS) {
+      $(`item-${key}`).disabled = locked || !items || items[key] === null || !(items.available || items[key]);
+    }
+    const intervalLocked = locked || !items?.available || !items.poll;
+    $("item-interval").disabled = intervalLocked;
+    $("item-interval-save").disabled = intervalLocked || !isIntervalDirty();
+    $("item-interval-discard").disabled = locked;
     $("language").disabled = locked || snapshot.language === null;
     $("save").disabled = locked || !isDirty();
     const style = readStyle();
@@ -1127,12 +1195,15 @@
   // 在标签和入口上标出未保存的页面，切页后仍能看到。
   function renderDrafts() {
     const views = {
-      policy: isPolicyDirty(), filters: isFiltersDirty(), content: isContentDirty(), style: isStyleDirty(),
+      policy: isPolicyDirty(), filters: isFiltersDirty(), items: isIntervalDirty(),
+      content: isContentDirty(), style: isStyleDirty(),
     };
     for (const [name, value] of Object.entries(views)) $(`draft-${name}`).hidden = !value;
+    for (const id of ["draft-bot", "draft-interval"]) $(id).hidden = !views.items;
+    $("item-interval-discard").hidden = !views.items;
     $("bot-content-draft").hidden = !views.content;
     const dirty = {
-      rules: views.policy || views.filters,
+      rules: views.policy || views.filters || views.items,
       message: views.content || views.style,
       service: isDirty(),
     };
@@ -1267,16 +1338,22 @@
     $("review-platform").textContent = problem && t`${problem}，已保存的不活跃策略不会发送。`;
   }
 
-  // 当前设置下不会发送的首要原因，会发送时为空。
-  function silence({ config, configured, policy, idle, control, rules }) {
+  const chosenItems = (items) => Object.keys(ITEM_KINDS).filter((key) => items?.[key]);
+
+  // 是否有已开启且规则预设允许的事项通知。
+  const itemsAllowed = ({ items, rules }) => Boolean(items?.available)
+    && chosenItems(items).some((key) => presetAllows(rules, ITEM_KINDS[key].type));
+
+  // 当前设置下不会发送的首要原因，会发送时为空。通知类型开关只管会话，判断事项时 sessions 为 false。
+  function silence({ config, configured, policy, idle, control, rules }, sessions = true) {
     if (!configured) return t("尚未配置消息服务，不会发送");
     if (!config.enabled) return t("总开关已关闭，不会发送");
     if (policy.mode === "never") return t("策略为永远不发送");
-    if (!KEYS.slice(1).some((key) => config[key])) return t("未开启任何通知类型，不会发送");
+    if (sessions && !KEYS.slice(1).some((key) => config[key])) return t("未开启任何通知类型，不会发送");
     if (timerUnsupported({ idle, policy })) return t`${t(IDLE_PROBLEMS[idle[policy.mode]])}，此策略不会发送`;
     if (isMuted(control)) return t`${muteText(control)}，暂不发送`;
     if (rules?.damaged) return t("免打扰与过滤规则读取失败，已暂停发送");
-    if (!KEYS.slice(1).some((key) => config[key] && presetAllows(rules, key))) {
+    if (sessions && !KEYS.slice(1).some((key) => config[key] && presetAllows(rules, key))) {
       return t`规则预设为“${t(RULE_PRESETS[rules.preset].name)}”，对应的通知类型未开启，不会发送`;
     }
     if (rules && inQuiet(rules.quiet)) return t`免打扰时段（${quietRange(rules.quiet)}），暂不发送`;
@@ -1298,7 +1375,7 @@
 
   function renderOverview() {
     const { config, configured, last, policy, target } = snapshot;
-    const reason = silence(snapshot);
+    const reason = silence(snapshot, !itemsAllowed(snapshot)); // 会话类型全关时，事项仍会通知
     const format = t(PRESETS[target.preset]);
     const state = t(config.enabled ? "已开启" : "已关闭");
     const detail = isMuted() ? muteText() : !configured ? t("未配置服务")
@@ -1337,6 +1414,7 @@
     let bot = t("跟随全局通知设置");
     if (mutes.every(({ key }) => snapshot[key] === null)) bot = t("当前版本不支持");
     else if (muted.length) bot = t`已静音：${muted.join(t("、"))}` + (noReply ? t(" · 正常结束已关闭") : "");
+    if (snapshot.items?.available && chosenItems(snapshot.items).length) bot += t(" · 事项通知已开启");
     $("bot-entry").textContent = bot;
     $("bot-entry").dataset.tone = noReply || snapshot.muteBotAttention ? "warn" : "";
 
@@ -1490,6 +1568,56 @@
     $("effect-note").hidden = !note;
   }
 
+  function itemStateText({ state, poll, interval }) {
+    if (state === "polling") return t`会话更新时查询，并每 ${interval} 秒查询一次。`;
+    if (state === "error") {
+      return t(poll ? "最近一次查询失败，将在下次查询时重试。" : "最近一次查询失败，将在下次会话更新时重试。");
+    }
+    return t(ITEM_STATES[state] ?? "");
+  }
+
+  function itemsEntry(items, chosen) {
+    if (!items) return t("当前版本不支持");
+    if (!items.available) return t("当前系统不支持");
+    if (!chosen.length) return t("未开启");
+    return [
+      chosen.length > ITEM_BRIEF_MAX ? t`已开启 ${chosen.length} 项`
+        : chosen.map((key) => t(ITEM_KINDS[key].brief)).join(t("、")),
+      items.state === "error" ? t("查询失败") : items.poll && t`每 ${items.interval} 秒`,
+    ].filter(Boolean).join(" · ");
+  }
+
+  // 事项通知页。总拦截的原因只在页首说明一次，各行只写该项特有的限制，没有时不显示。
+  function renderItems() {
+    const { items, rules } = snapshot;
+    const chosen = chosenItems(items);
+    const reason = items?.available && chosen.length ? silence(snapshot, false) : "";
+    for (const [key, { type }] of Object.entries(ITEM_KINDS)) {
+      const excluded = items?.[key] && !presetAllows(rules, type) ? ITEM_EXCLUDED[type] : "";
+      const note = key !== "snooze" ? "" : items?.poll ? "到期后仍需你处理时提醒一次。"
+        : "到期后仍需你处理时提醒一次，心跳关闭时会等到下次会话更新。";
+      const effect = $(`item-${key}-effect`);
+      write(effect.id, t(items?.[key] === null ? "当前版本不支持" : excluded || note));
+      effect.hidden = !effect.textContent;
+      effect.dataset.tone = excluded ? "warn" : "";
+    }
+    for (const key of ITEM_FLAGS) $(`item-${key}`).checked = items?.[key] === true;
+
+    const failed = Boolean(items?.available) && items.state === "error";
+    write("item-state", items?.available ? itemStateText(items) : "");
+    $("item-state").dataset.tone = failed ? "warn" : "";
+    write("items-note", !items ? t("当前插件版本不支持事项通知，请更新 Notify Bridge。")
+      : !items.available ? t("当前系统不支持。事项通知需要 Windows 版 Orca，已开启的项目仍可关闭。") : reason && t`${reason}。`);
+    $("items-note").hidden = !$("items-note").textContent;
+
+    $("item-timing-value").textContent = !items ? "—" : items.poll ? t`每 ${items.interval} 秒` : t("已关闭");
+    write("item-poll-effect", items?.poll
+      ? t`除会话更新外，每 ${items.interval} 秒查询一次。间隔越短，运行 Orca CLI 越频繁。`
+      : t("已关闭，只在 Orca 报告会话更新后查询。打开面板、更改设置或重启都不会查询。"));
+    $("items-entry").textContent = itemsEntry(items, chosen);
+    $("items-entry").dataset.tone = failed && chosen.length ? "warn" : "";
+  }
+
   // 自定义模板已安排别名时，位置设置不起作用。
   const aliasPlaced = ({ preset, title, body }) => (
     preset === "custom" && (title.includes("{{device}}") || body.includes("{{device}}"))
@@ -1558,6 +1686,7 @@
       renderOverview();
       renderEntries();
       renderBot();
+      renderItems();
       renderPolicy();
       renderFilters();
       renderContent();
@@ -1584,8 +1713,10 @@
     if (keepFilters && next.rules && !sameFilters(next.rules, snapshot.rules)) filtersStale = true;
     const keepContent = isContentDirty();
     if (keepContent && !sameContent(next.content, snapshot.content)) contentStale = true;
+    const keepInterval = isIntervalDirty();
     snapshot = next;
     applyLanguage();
+    if (!keepInterval && isIntervalDirty()) resetInterval();
     if (!keepFilters && isFiltersDirty()) resetFilters();
     if (!isFiltersDirty()) {
       filtersStale = false;
@@ -1911,6 +2042,81 @@
       else setBotMute(input.dataset.bot, input.checked);
     });
   }
+
+  // 事项通知，每次只提交一个字段，不改会话静音。失败时开关回到已保存的值，间隔草稿保留。
+  async function saveItem(field, value) {
+    const status = `item-${field}-result`;
+    const failed = "事项通知设置未能确认保存，请检查后重试。";
+    const isSaved = () => snapshot.items?.[field] === value;
+    const showSaved = () => {
+      if (field === "interval") resetInterval();
+      // 只有转到页头提示时才需要写明是哪项设置。
+      showStatus(status, $(status).closest("[hidden]") ? "事项通知设置已保存。" : "已保存。", "ok");
+    };
+    await exclusive(async () => {
+      for (const other of [...ITEM_FLAGS, "interval"]) showStatus(`item-${other}-result`);
+      showStatus(status, "正在保存…");
+      try {
+        const result = await request("notify.bot", { key: "itemSettings", field, value });
+        if (result?.ok !== true) {
+          showStatus(status, reported(result, failed), "error");
+          return;
+        }
+        applySnapshot(result.snapshot);
+        if (isSaved()) showSaved();
+        else showStatus(status, failed, "error");
+      } catch {
+        showStatus(status, failed, "error");
+        try {
+          applySnapshot(await request("notify.snapshot", {}));
+          if (isSaved()) showSaved();
+        } catch {
+          // 无法重新读取时，回到最后一次已知状态。
+        }
+      }
+    });
+    if (field === "interval") settle(status, "item-interval-save");
+    else relay(status);
+  }
+
+  for (const input of document.querySelectorAll("[data-item]")) {
+    input.addEventListener("change", () => {
+      if (busy || !snapshot?.items) render();
+      else saveItem(input.dataset.item, input.checked);
+    });
+  }
+
+  function intervalChanged() {
+    if (!snapshot?.items) return;
+    $("item-interval").removeAttribute("aria-invalid");
+    showStatus("item-interval-result");
+    updateControls();
+  }
+
+  function saveInterval() {
+    if (busy || $("item-interval-save").disabled) return;
+    const interval = readInterval();
+    if (Number.isNaN(interval)) {
+      $("item-interval").setAttribute("aria-invalid", "true");
+      showStatus("item-interval-result", msg`请填写 ${INTERVAL_MIN} 到 ${INTERVAL_MAX} 的整数秒。`, "error");
+      $("item-interval").focus();
+      return;
+    }
+    saveItem("interval", interval);
+  }
+
+  $("item-interval").addEventListener("input", intervalChanged);
+  $("item-interval").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing && !event.repeat) saveInterval();
+  });
+  $("item-interval-save").addEventListener("click", saveInterval);
+  $("item-interval-discard").addEventListener("click", () => {
+    if (busy || !snapshot?.items) return;
+    resetInterval();
+    intervalChanged();
+    showStatus("item-interval-result", "已放弃未保存的间隔修改。");
+    $("item-interval-result").focus(); // 按钮随即隐藏，心跳关闭时输入框也不可用
+  });
 
   function policyChanged() {
     if (!snapshot) return;

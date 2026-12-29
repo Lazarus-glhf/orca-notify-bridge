@@ -299,6 +299,10 @@ button.card { text-align: left; }
   text-align: left;
 }
 
+/* 只占一行的次要入口，放不下时摘要换行 */
+.entry.compact { min-height: 36px; padding-block: 5px; }
+.entry.compact .entry-text { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 8px; }
+
 .entry > .icon { color: var(--muted); }
 .entry-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .entry-text > span { display: block; }
@@ -414,6 +418,10 @@ button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .row > select { flex: 0 1 auto; width: auto; max-width: 65%; }
 .setting { padding: 9px 0; }
 .setting > .status:not(:empty) { margin-top: 4px; }
+/* Orca Bot 页和事项通知页内容较多，收紧行距以便在 360x720 内一屏显示 */
+:is(#view-bot, #view-items) .setting { padding-block: 4px; }
+:is(#view-bot, #view-items) .row.lead { min-height: 26px; }
+:is(#view-bot, #view-items) > .group { margin-top: 0; }
 .lines > * + * { border-top: 1px solid var(--border); }
 .lines > .row, .lines > .option { min-height: 42px; }
 .option { min-height: 30px; }

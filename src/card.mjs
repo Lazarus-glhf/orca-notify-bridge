@@ -12,7 +12,22 @@ const KINDS = new Map([
   ['attention', { status: '需要处理', type: 'warning', icon: '⚠️' }],
 ]);
 
+/** Bot 事项的八种提醒。event 供接收端判断，除创建外与会话的同类通知相同。 */
+const ITEMS = new Map([
+  ['created', { status: '创建事项', type: 'info', icon: '🆕', event: 'created', detail: '请回到 Orca 查看事项' }],
+  ['done', { status: '事项已完成', type: 'success', icon: '✅', event: 'completed', detail: '请回到 Orca 查看事项' }],
+  ['canceled', { status: '事项已取消', type: 'warning', icon: '⏹️', event: 'cancelled', detail: '请回到 Orca 查看事项' }],
+  ['choice', { status: '等待选择', type: 'warning', icon: '❓', event: 'attention', detail: '请回到 Orca 继续' }],
+  ['reply', { status: '等待回复', type: 'warning', icon: '💬', event: 'attention', detail: '请回到 Orca 继续' }],
+  ['assigned', { status: '转交给我', type: 'warning', icon: '📥', event: 'attention', detail: '请回到 Orca 继续' }],
+  ['snooze', { status: '暂缓已到期', type: 'warning', icon: '⏰', event: 'attention', detail: '请回到 Orca 继续' }],
+  ['usage', { status: '用量限制暂停', type: 'warning', icon: '⏸️', event: 'attention', detail: '请回到 Orca 查看事项' }],
+]);
+/** 只有这两种事项显示提问，其余只有状态、编号和标题。 */
+const ASKING = new Set(['choice', 'reply']);
+
 const FALLBACK_WORKSPACE = '工作区';
+const FALLBACK_BOT = 'Bot';
 const MAX_NAME_INPUT = 1024;
 const MAX_WORKSPACE = 40;
 const MAX_SESSION = 24;
@@ -89,22 +104,78 @@ const AGENTS = new Map(Object.entries({
   hermes: 'Hermes', cursor: 'Cursor', copilot: 'Copilot', kimi: 'Kimi',
 }));
 
-/** language 只翻译插件生成的状态、说明和标签，名称、回复与 event、type、color 等字段不变。 */
-export function variables({ workspace, kind, seconds, now, session, agent, code, replyText, prompt } = {},
+const isText = (value) => typeof value === 'string' && value.trim() !== '';
+const oneLine = (text) => text.replace(/\s+/g, ' ').trim();
+// 原文自带的编号；3.5 这类版本号和 e.g. 这类缩写不算。
+const NUMBERED = /^(?:\d{1,2}[.)、](?!\d)|[A-Za-z][.)、](?![\dA-Za-z]))\s*/;
+
+/** 排成一行并编号，各项都已自带编号时保持原样。 */
+const listOf = (items) => (items.every((item) => NUMBERED.test(item)) ? items
+  : items.map((item, index) => `${index + 1}. ${item}`)).join(' ');
+
+const isAsk = (ask) => typeof ask?.question === 'string' && Array.isArray(ask.replies ?? [])
+  && (ask.replies ?? []).every((reply) => isText(reply?.label));
+
+/** 一个问题及其选项，各占一行；number 为 0 时不编号。 */
+function askLines({ question, replies, multi }, number, language) {
+  const labels = (replies ?? []).map(({ label, recommended }) => {
+    const text = oneLine(label);
+    return recommended === true && !/推荐|recommended/i.test(text) ? format('{0}（推荐）', language, text) : text;
+  });
+  const list = listOf(labels);
+  const text = question.trim();
+  return [
+    number ? format('问题 {0}：{1}', language, number, text.replace(NUMBERED, '')) : text,
+    list && multi === true ? format('可多选：{0}', language, list) : list,
+  ];
+}
+
+/**
+ * 把事项的问题和选项拼成待回答的问题，由 analyzePrompt 统一检查全文、清理和截断。
+ * 有 decisions 时按问题分组，否则用 question 和 options。
+ * 任何一项格式不符时返回 null，只显示状态，不展示残缺的选项。
+ */
+export function itemPrompt(detail, language = DEFAULT_LANGUAGE) {
+  const { question, options, decisions, gist, partiallyAnswered, openAsk } = detail ?? {};
+  const groups = decisions ?? [];
+  const choices = options ?? [];
+  const open = openAsk?.questions ?? [];
+  if (![groups, choices, open].every(Array.isArray) || !open.every(isText)) return null;
+  const asks = groups.length ? groups : [{ question, replies: choices.map((label) => ({ label })) }];
+  if (!asks.every(isAsk)) return null;
+
+  const older = open.map(oneLine).filter((text) => !asks.some((ask) => oneLine(ask.question) === text));
+  const lines = [
+    isText(gist) && !asks.some((ask) => ask.question.includes(gist.trim())) && gist.trim(),
+    ...asks.flatMap((ask, index) => askLines(ask, asks.length > 1 ? index + 1 : 0, language)),
+    older.length > 0 && format('之前仍未回答：{0}', language, listOf(older)),
+  ].filter(Boolean);
+  if (!lines.length) return null;
+  if (partiallyAnswered === true) lines.unshift(format('已回答部分问题。', language));
+  return { kind: 'question', text: lines.join('\n'), multiline: true };
+}
+
+const itemNumber = (value) => (Number.isSafeInteger(value) && value > 0 ? String(value) : '');
+
+/**
+ * language 只翻译插件生成的状态、说明和标签，名称、回复与 event、type、color 等字段不变。
+ * item 为 Bot 事项的类别，此时 workspace 是 Bot 名称，session 是事项标题，number 是编号。
+ */
+export function variables({ workspace, kind, seconds, now, session, agent, code, replyText, prompt, item, number } = {},
   style = DEFAULT_STYLE, content = DEFAULT_CONTENT, language = DEFAULT_LANGUAGE) {
-  const meta = KINDS.get(kind);
+  const meta = item === undefined ? KINDS.get(kind) : ITEMS.get(item);
   if (!meta) throw new TypeError('不支持的通知类型');
-  const name = safeWorkspace(workspace, format(FALLBACK_WORKSPACE, language));
+  const name = safeWorkspace(workspace, item ? FALLBACK_BOT : format(FALLBACK_WORKSPACE, language));
   const time = beijingTime(now);
   const duration = Number.isFinite(seconds) && seconds >= 0 ? Math.floor(seconds) : null;
   const provider = typeof agent === 'string' && /^[a-z0-9][a-z0-9 ._-]{0,23}$/i.test(agent) && !/www\./i.test(agent)
     ? AGENTS.get(agent.toLowerCase()) ?? agent : '';
-  const fields = kind === 'attention' ? analyzePrompt(prompt, content, language)
-    : analyzeReply(replyText, content, kind, language);
+  const fields = kind === 'attention' ? analyzePrompt(item && !ASKING.has(item) ? null : prompt, content, language)
+    : analyzeReply(item ? '' : replyText, content, kind, language);
   fields.topic = style.showTitle ? safeTitle(fields.topic) : '';
   // 保留原始事件与状态，颜色和图标只反映本次卡片的展示状态。
   let { icon, type } = meta;
-  if (kind === 'success') {
+  if (kind === 'success' && !item) {
     if (fields.replyStatus === '待你确认') [icon, type] = ['❓', 'warning'];
     else if (fields.replyStatus === '已回复') [icon, type] = ['💬', 'info'];
     else if (!fields.replyStatus && style.preset !== 'custom') [icon, type] = ['ℹ️', 'info'];
@@ -119,6 +190,15 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
     event: kind === 'success' ? 'completed' : kind,
     color: colors[type],
   };
+  if (item) {
+    const id = itemNumber(number);
+    Object.assign(vars, {
+      item, event: meta.event, detail: format(meta.detail, language), code: id || '----',
+      replyStatus: fields.replyStatus && vars.status, // 显示事项自己的状态，不用「等待回答」
+      session: [id ? format('事项 {0}', language, id) : format('事项', language), style.showTitle && safeTitle(session)]
+        .filter(Boolean).join(' · '),
+    });
+  }
   return { ...vars, ...renderMessage(style, vars, content, language) };
 }
 

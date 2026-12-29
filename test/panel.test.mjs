@@ -29,12 +29,13 @@ test('四个标签与页面一一对应，默认只显示概览', () => {
   assert.deepEqual(pages.map((tag) => / hidden/.test(tag)), [false, true, true, true]);
 });
 
-test('二级页面只有六个，默认收起，各有入口、返回按钮和可聚焦的标题', () => {
+test('子页面只有七个，默认收起，各有入口、返回按钮和可聚焦的标题', () => {
+  const names = ['policy', 'filters', 'bot', 'commands', 'items', 'content', 'style'];
   const views = [...html.matchAll(/<section id="view-(\w+)" class="view" aria-labelledby="([\w-]+)"( hidden)?>/g)];
-  assert.deepEqual(views.map((match) => match[1]), ['policy', 'filters', 'bot', 'commands', 'content', 'style']);
-  assert.deepEqual(views.map((match) => match[3]), Array(6).fill(' hidden'));
-  assert.deepEqual(all(html, /\sdata-open="([^"]+)"/g), ['policy', 'filters', 'bot', 'commands', 'content', 'style']);
-  assert.equal(html.match(/\sdata-back /g).length, 6);
+  assert.deepEqual(views.map((match) => match[1]), names);
+  assert.deepEqual(views.map((match) => match[3]), Array(7).fill(' hidden'));
+  assert.deepEqual(all(html, /\sdata-open="([^"]+)"/g), names);
+  assert.equal(html.match(/\sdata-back /g).length, 7);
   for (const [, name, title] of views) {
     assert.match(html, new RegExp(`id="open-${name}"[^>]*data-open="${name}"`));
     assert.match(html, new RegExp(`<h2 id="${title}" tabindex="-1">`));
@@ -56,7 +57,7 @@ test('Worker 设置只出现在 Orca Bot 子页，概览和规则首页没有', 
 test('插件与 package 版本一致', async () => {
   const [plugin, pack] = await Promise.all(['../orca-plugin.json', '../package.json']
     .map(async (name) => JSON.parse(await readFile(new URL(name, import.meta.url), 'utf8'))));
-  assert.equal(plugin.version, '0.14.1');
+  assert.equal(plugin.version, '0.15.0');
   assert.equal(pack.version, plugin.version);
 });
 
@@ -110,6 +111,51 @@ test('Orca Bot 页有三项专属静音，不混用全局开关，并可跳到�
   assert.doesNotMatch(view, /实际效果|<details/);
 });
 
+test('事项通知在 Orca Bot 下的子页，八项分三组与心跳各自独立，间隔限 30 到 3600 秒，低频项默认收起', () => {
+  const bot = html.slice(html.indexOf('id="view-bot"'), html.indexOf('id="view-commands"'));
+  assert.match(bot, /id="open-items"[^>]*data-open="items"/);
+  assert.match(js, /const PARENTS = \{ items: "bot" \}/);
+
+  const start = html.indexOf('id="view-items"');
+  const view = html.slice(start, html.indexOf('id="page-message"'));
+  const groups = [...view.matchAll(/<section class="group" aria-labelledby="[\w-]+">([\s\S]*?)<\/section>/g)]
+    .map(([, body]) => [/<h3 [^>]*>([^<]+)</.exec(body)[1], all(body, /\sdata-item="([^"]+)"/g)]);
+  assert.deepEqual(groups, [
+    ['需要我处理', ['choice', 'reply', 'assigned', 'snooze']],
+    ['事项进展', ['created', 'done', 'canceled']],
+    ['异常情况', ['usage']],
+  ]);
+  const flags = [...groups.flatMap(([, fields]) => fields), 'poll'];
+  assert.deepEqual(all(view, /\sdata-item="([^"]+)"/g), flags);
+  assert.deepEqual(all(view, /<input id="([^"]+)"/g), [...flags, 'interval'].map((field) => `item-${field}`));
+  // 脚本中的八项与页面一致，类型只用于规则预设。
+  const kinds = /const ITEM_KINDS = \{([\s\S]*?)\n {2}\};/.exec(js)[1];
+  assert.deepEqual(Object.fromEntries([...kinds.matchAll(/^ {4}(\w+): \{ type: "(\w+)"/gm)].map(([, key, type]) => [key, type])), {
+    choice: 'attention', reply: 'attention', assigned: 'attention', snooze: 'attention',
+    created: 'success', done: 'success', canceled: 'cancelled', usage: 'attention',
+  });
+  assert.doesNotMatch(view, /\sdata-(?:key|toggle|bot)=|\schecked/);
+  assert.match(view, /id="item-interval"[^>]*type="number" min="30" max="3600" step="1"/);
+  const [, attributes, body] = /<details id="item-timing"([^>]*)>([\s\S]*?)<\/details>/.exec(view);
+  assert.doesNotMatch(attributes, /\sopen\b/);
+  assert.match(body, /id="item-poll"[\s\S]*id="item-interval"/);
+  // 与 worker 约定的接口：每次只提交一个字段，复用现有的 notify.bot。
+  assert.equal(js.match(/key: "itemSettings"/g).length, 1);
+  assert.match(js, /request\("notify\.bot", \{ key: "itemSettings", field, value \}\)/);
+});
+
+test('事项通知帮助说明范围、查询时机、发送前核对和本机读取的内容', () => {
+  const body = help('items-help');
+  assert.match(body, /本机未暂停的 Bot[^<]*其他主机[^<]*跳过[\s\S]*“通知类型”开关和三项会话静音[^<]*互不影响/);
+  assert.match(body, /总开关、临时静音、免打扰、发送策略和过滤[\s\S]*按 Bot 名称匹配/);
+  assert.match(body, /规则预设仍按类型限制：创建和完成算“正常结束”，取消算“取消”，其余算“需要处理”/);
+  assert.match(body, /关闭定时查询[^<]*会话更新后[^<]*done、waiting 或 blocked[^<]*打开面板、更改设置和重启插件都不会查询[^<]*漏掉[^<]*暂缓到期[^<]*推迟/);
+  assert.match(body, /只在聊天中提问[^<]*没有事项信号/);
+  assert.match(body, /发送前会再次核对/);
+  assert.match(body, /Orca CLI[^<]*标题、问题和选项[\s\S]*“显示会话标题”[^<]*“读取本轮回复”[^<]*“显示回复与待处理内容”[^<]*备注和附件不会发送/);
+  assert.match(body, /多人共享的 Bot[^<]*读取并触发通知[^<]*敏感内容[^<]*避免外发/);
+});
+
 const help = (id) => new RegExp(`<div id="${id}" class="help"[^>]*>([\\s\\S]*?)</div>`).exec(html)[1];
 
 test('Bot 开关只朗读效果、风险和结果，不重复朗读帮助', () => {
@@ -139,7 +185,7 @@ test('帮助按钮默认收起，位于所属页头，且不被其他控件引�
   const buttons = html.match(/<button[^>]*\sdata-help[^>]*>/g);
   const targets = buttons.map((tag) => /aria-controls="([^"]+)"/.exec(tag)[1]);
   assert.deepEqual(targets,
-    ['policy-help', 'filters-help', 'bot-help', 'commands-help', 'content-help', 'style-help', 'service-help']);
+    ['policy-help', 'filters-help', 'bot-help', 'commands-help', 'items-help', 'content-help', 'style-help', 'service-help']);
   for (const [index, id] of targets.entries()) {
     assert.match(buttons[index], /type="button"/);
     assert.match(buttons[index], /aria-expanded="false"/);
