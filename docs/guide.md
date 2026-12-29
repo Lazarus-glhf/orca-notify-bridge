@@ -263,6 +263,23 @@ Before you turn reading on, make sure reply excerpts, questions and approval tit
 
 ## Orca Bot notifications
 
+### Paired host item notifications
+
+This opt-in feature connects to one local or remote Orca host that supports encrypted direct pairing, native notifications and item summaries. Pairing and subscriptions were verified with Orca Server 1.4.311. No server or push gateway changes are required.
+
+1. Check your message service and recipients. **Desktop pairing can grant terminal access.** Only pair a trusted plugin and host. First network pairing may make Orca listen on your LAN. Review the bind address and firewall first for local-only use.
+2. Run `orca pair` on the host. Paste the `orca://pair?code=…` link under **Rules → Orca Bot → Item notifications** and select **Pair and enable**. Use a direct desktop link. Mobile and Relay links are unsupported. Treat the link like a password and keep it out of bug reports.
+3. Turn on notifications and wait for **Connected**. Enable Bot questions in Orca and unmute the workspace. For a first check, choose **Always send** and have the bot ask a new question. A manual test skips this connection.
+4. **Forget pairing** disconnects and deletes the local credential. To revoke access on the host, remove that device in its paired devices list or identify it with `orca pair devices` and run `orca pair revoke <id>`.
+
+Needs you follows the host's native item question notices, the Needs attention switch and the Bot question mute. Done follows item status and the Completed switch. A chat reply and an item completion can each alert. Muting core Bot replies keeps item completions enabled. Workspace filters match bot names, and Agent filters match the bot's agent. Session titles control item titles. In templates, `workspace` is the bot name and `session` is the item number with the optional title.
+
+An encrypted WebSocket carries notifications and client events. The plugin reads the roster and item summaries on connection and refreshes affected items on changes, without periodic scans. Responses may contain questions, links and other sessions' events. The plugin does not forward those bodies or include pairing secrets in diagnostics, exported preferences or alerts. Pairing credentials stay in Orca secrets. Check recipients before re-enabling after a service change, as pairing is retained.
+
+Initial connection skips historical alerts. Reconnect catches up within the host's retained history. Restarts, long outages and rapid transitions can lose intermediate states. Turning notifications off, muting temporarily or choosing Never send disconnects the feeds. Resuming skips the paused period.
+
+### Bot chat mutes
+
 Open **Rules → Orca Bot**. All three mutes are off by default, save instantly and apply to every Bot. Muting requires Windows.
 
 | Setting | Muted | Still sent |

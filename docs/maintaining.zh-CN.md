@@ -56,6 +56,17 @@ npm run release:build -- --ref HEAD --version 0.14.1 --base v0.14.0 \
 
 缺少声明的图片、`images/` 中有其他文件，或图片的格式、尺寸、体积不符时，校验不通过。根目录的 `icon.svg` 只用于生成图片，不进入插件包。
 
+## 更新配对客户端
+
+`src/orca-pairing.mjs` 打包了 Orca 的 E2EE 客户端握手和 TweetNaCl.js。源码和许可信息在文件开头，运行插件无需安装依赖。更新协议前核对上游变更和许可，在独立目录中执行以下操作并检查生成文件的差异。不要提交配对链接、设备令牌或工具目录。
+
+```bash
+git clone https://github.com/stablyai/orca.git ../orca-source
+git -C ../orca-source checkout 110fced48ef0f76cd26c84dee6c302b863ac9751
+npm install --prefix ../pairing-tools --ignore-scripts --no-audit --no-fund esbuild@0.25.12 tweetnacl@1.0.3
+node scripts/build-orca-pairing.mjs ../orca-source ../pairing-tools
+```
+
 ## 测试
 
 `npm test` 需要 Node.js 22 或更新版本，打包测试另需 Python 3 和 Git，无需安装 npm 依赖。未设置下面两个环境变量时跳过浏览器用例。修改 `panel/` 后，可用已有的 playwright-core 和 Chromium 系浏览器运行交互测试，全程不联网。

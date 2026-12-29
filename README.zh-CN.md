@@ -92,6 +92,10 @@ The images show the real panel with simulated data.
 
 同一时间只使用一个服务。Webhook 地址等同于密码，请勿公开。地址格式和长度限制见[消息服务](docs/guide.zh-CN.md#消息服务)。
 
+## Bot 事项通知（可选）
+
+打开「规则 → Orca Bot → 事项通知」，用一台受信任主机的桌面配对链接订阅新提问和完成提醒。支持本机或远程直连，无需轮询。在配对前请阅读[权限和撤销方法](docs/guide.zh-CN.md#配对主机的事项通知)。桌面配对凭据可授予终端等访问权限。
+
 ## 隐私和权限
 
 通知只发往你保存的服务，默认可能包含工作区名、会话标题、Agent、状态和时间。**会话标题可能含首条消息片段**，可以关闭。
@@ -104,7 +108,7 @@ The images show the real panel with simulated data.
 | `history:read` | 查询会话标题 |
 | `workspace:read` | 读取工作区名称和归属 |
 | `storage:own` | 保存插件自己的设置 |
-| `secrets:own` | 保存服务地址和请求头 |
+| `secrets:own` | 保存服务地址、请求头和可选配对凭据 |
 
 插件以受信任的 Worker 运行，会按你使用的功能调用本机系统工具或 Orca CLI。请只从信任的来源安装。本机数据和进程的说明见[隐私细节](docs/guide.zh-CN.md#隐私细节)。
 

@@ -505,6 +505,32 @@
         </div>
         <p id="effect-note" class="notice" role="status" hidden></p>
 
+        <section class="group" aria-labelledby="items-title">
+          <div class="group-title">
+            <h3 id="items-title">事项通知</h3>
+            <span id="items-state" class="pill" role="status"></span>
+          </div>
+          <div class="card">
+            <p>从一台配对主机接收 Bot 提问和事项完成提醒，分别跟随“需要处理”和“正常结束”。</p>
+            <p id="items-privacy" class="muted">桌面配对可授予终端等访问权限。只使用自己信任的主机。插件将凭据保存在 Orca 加密存储中。通知可包含 Bot 名称、事项编号和可选标题。</p>
+            <div id="items-setup">
+              <label for="items-link" class="field-label">Orca 桌面配对链接</label>
+              <input type="password" id="items-link" autocomplete="new-password" maxlength="16384" spellcheck="false" placeholder="orca://pair?code=…" aria-describedby="items-privacy items-help items-result" disabled>
+              <p class="muted" id="items-help">在目标主机运行 <code>orca pair</code>，粘贴直连链接。首次配对可能开启局域网监听。不要使用手机链接。</p>
+              <div class="actions">
+                <button id="items-pair" type="button" disabled>配对并开启</button>
+              </div>
+            </div>
+            <div id="items-paired" hidden>
+              <p class="muted">清除后会断开连接并删除本地凭据。彻底撤销访问还需在主机的配对设备中移除此连接。</p>
+              <div class="actions">
+                <button id="items-forget" type="button" disabled>清除配对</button>
+              </div>
+            </div>
+            <p id="items-result" class="status" role="status"></p>
+          </div>
+        </section>
+
         <section class="group" aria-labelledby="bot-settings-title">
           <div class="group-title">
             <h3 id="bot-settings-title">对所有 Bot 生效</h3>

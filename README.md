@@ -92,6 +92,10 @@ Idle times can be set from 1 to 120 minutes. Learn more about [send policies](do
 
 One service is active at a time. A webhook address works like a password, so keep it private. See [service setup](docs/guide.md#message-services) for address formats and limits.
 
+## Optional Bot item notifications
+
+Open **Rules → Orca Bot → Item notifications** to receive questions and completions from one trusted local or remote Orca host over a direct connection. Desktop pairing can grant terminal access. Review [permissions and removal](docs/guide.md#paired-host-item-notifications) before pairing.
+
 ## Privacy and permissions
 
 Notifications go only to the service you save. By default they can include the workspace name, session title, agent, status and time. **A session title may contain part of your first message**, and you can turn it off.
@@ -104,7 +108,7 @@ Reading replies, questions and approval titles is off by default. If you turn it
 | `history:read` | Look up session titles |
 | `workspace:read` | Read workspace names and ownership |
 | `storage:own` | Save the plugin's settings |
-| `secrets:own` | Save the service address and headers |
+| `secrets:own` | Save the service address, headers and optional pairing credentials |
 
 The plugin runs as a trusted worker and may run local system tools or the Orca CLI for features you use. Install it only from a source you trust. The guide covers [local data and processes](docs/guide.md#privacy-details).
 

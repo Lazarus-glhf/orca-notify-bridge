@@ -15,6 +15,24 @@
   const CHINESE_LOCALE = /^zh(?:[-_]han[st])?(?:[-_](?:cn|sg|tw|mo|hk))?$/i;
 
   const EN = {
+    "事项通知": "Item notifications",
+    "未配对": "Not paired",
+    "已配对，已暂停": "Paired, paused",
+    "连接中": "Connecting",
+    "请重新配对": "Pair again",
+    "正在重连": "Reconnecting",
+    "从一台配对主机接收 Bot 提问和事项完成提醒，分别跟随“需要处理”和“正常结束”。": "Get bot questions and completed items from one paired host. They follow Needs attention and Completed.",
+    "桌面配对可授予终端等访问权限。只使用自己信任的主机。插件将凭据保存在 Orca 加密存储中。通知可包含 Bot 名称、事项编号和可选标题。": "Desktop pairing can grant terminal access. Only pair a trusted host. Credentials go in Orca’s encrypted storage. Alerts may include the bot name, item number and optional title.",
+    "Orca 桌面配对链接": "Orca desktop pairing link",
+    "在目标主机运行": "Run",
+    "，粘贴直连链接。首次配对可能开启局域网监听。不要使用手机链接。": " on the host and paste its direct link. First pairing may enable LAN listening. Mobile links are unsupported.",
+    "配对并开启": "Pair and enable",
+    "清除后会断开连接并删除本地凭据。彻底撤销访问还需在主机的配对设备中移除此连接。": "Forgetting disconnects and deletes local credentials. Revoke access in the host’s paired device list too.",
+    "清除配对": "Forget pairing",
+    "配对成功。": "Paired.",
+    "已清除本地配对。": "Local pairing removed.",
+    "已配对主机的事项标题跟随会话标题开关。": "Session titles control item titles from the paired host.",
+
     // ---- 通用 ----
     "、": ", ",
     "。": ".",

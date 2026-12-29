@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
+import { connectionOf } from './paired-socket.mjs';
+import { pairItems, watchItems } from './bot-items.mjs';
 import { createBotWorkerLookup } from './bot-worker.mjs';
 import { renderCard as defaultRenderCard, variables } from './card.mjs';
 import { DEFAULT_CONTENT, normalizeContent } from './content.mjs';
@@ -41,6 +43,7 @@ const LANGUAGE_KEY = 'language'; // 只保存用户的选择
 /** 面板最近一次报告的 Orca 语言，与用户的选择分开保存，供重启后和没有面板时使用。 */
 const ORCA_LANGUAGE_KEY = 'orcaLanguage';
 const MAX_LOCALE = 64; // 与 Orca 的 frame shell 截取的长度一致
+const BOT_ITEMS_KEY = 'itemPairing';
 const BOT_WORKERS_KEY = 'muteBotWorkers';
 const BOT_REPLIES_KEY = 'muteBotReplies';
 const BOT_ATTENTION_KEY = 'muteBotAttention';
@@ -135,6 +138,10 @@ export function createWorker(orca, {
   let rules = DEFAULT_RULES;
   let rulesDamaged = false; // 已保存的规则读不出来，重新保存前不发送
   let bot = { ...DEFAULT_BOT };
+  let itemOffer = null;
+  let pairing = false;
+  let itemState = 'paused';
+  let stopItems;
   let botConfigured = false; // 任一项静音曾保存过 true 或 false，只用于首次提示
   let monitor = null; // 仅启用、有目标且策略需要检测时存在
   let latest = null; // 当前监视器最近一次有效采样
@@ -240,6 +247,7 @@ export function createWorker(orca, {
         host: target ? new URL(target.url).host : '', tag: target?.tag ?? DEFAULT_TAG, id: targetId },
       example: EXAMPLE_TEMPLATE, style: { ...style }, styles: STYLES,
       policy: { ...policy }, content: { ...content }, ...bot, control: { ...state, error: say(state.error) },
+      ...(itemOffer && { botItems: true, itemState }),
       rules: { ...structuredClone(rules), ...(rulesDamaged && { damaged: true }) },
       delivery: delivery.snapshot(), guide: guide.snapshot(),
     };
@@ -366,6 +374,7 @@ export function createWorker(orca, {
 
   /** 让监视器与当前开关、目标和策略一致，可重复调用。 */
   function syncMonitor() {
+    syncItems();
     const needed = needsMonitor();
     if (needed && monitor?.mode === policy.mode) return;
     stopMonitor();
@@ -384,6 +393,36 @@ export function createWorker(orca, {
       latest = null;
       monitorFailed = true;
     }
+  }
+
+  function syncItems() {
+    if (!itemOffer || stopped() || !target || !config.enabled || control.activeUntil()
+      || policy.mode === 'never' || (!config.success && (!config.attention || bot.muteBotAttention))) {
+      stopItems?.();
+      stopItems = null;
+      itemState = 'paused';
+      return;
+    }
+    if (stopItems) return;
+    itemState = 'starting';
+    stopItems = watchItems({
+      offer: itemOffer, timers, showTitle: () => style.showTitle,
+      report(state) {
+        if (itemState === state) return;
+        itemState = state;
+        postSnapshot();
+      },
+      notify(item) {
+        cancelRound(item.id);
+        if (!item.kind || editing || stopped()) return;
+        if (item.kind === 'attention' && bot.muteBotAttention) {
+          records.add(now(), item.kind, 'bot-muted');
+          return;
+        }
+        enqueueNotification({ id: item.id, kind: item.kind, item },
+          { paneKey: item.id, title: item.title });
+      },
+    });
   }
 
   // ---- 通知 ----
@@ -444,7 +483,7 @@ export function createWorker(orca, {
   /** 当前规则不允许此类型或此刻发送的原因，允许时为空。 */
   const ruleReason = (kind) => (rulesDamaged ? 'rules-unreadable' : ruleBlock(rules, kind, now()));
 
-  async function deliver(job, { kind, seconds, sessionId }, payload) {
+  async function deliver(job, { kind, seconds, sessionId, item }, payload) {
     const { signal } = job.controller;
     const label = LABELS[kind];
 
@@ -452,7 +491,7 @@ export function createWorker(orca, {
     if (!destination) return;
 
     // 每次异步等待之后都重新判断规则。规则被修改时任务已取消，不会混用新旧规则。
-    let facts = ruleFacts(payload);
+    let facts = ruleFacts(payload, item);
     const blocked = () => {
       const code = ruleReason(kind) || factsBlock(rules, facts);
       if (code) drop(job, RULE_REASONS[code], code);
@@ -517,7 +556,8 @@ export function createWorker(orca, {
       } else {
         [context, extra] = await Promise.all([
           sessionContext(orca.host, { ...payload, sessionId }, style.showTitle, salt, signal),
-          fetchContent(kind, payload, signal),
+          item ? { itemNumber: item.number, workspace: item.workspace, agent: item.agent }
+            : fetchContent(kind, payload, signal),
         ]);
         facts = ruleFacts(payload, context, facts);
       }
@@ -542,7 +582,7 @@ export function createWorker(orca, {
 
     // 从这里到发出请求没有 await，取消与去重不会有空隙。
     timers.clearTimeout(job.timer);
-    if (kind !== 'attention') claimRound(job.round);
+    if (!item && kind !== 'attention') claimRound(job.round);
     const result = await delivery.send(job, card, destination);
     if (!result) return;
     record(job, sendReason(result, Boolean(note)));
@@ -587,6 +627,10 @@ export function createWorker(orca, {
     if (!output) return;
 
     cancelRound(output.id);
+    enqueueNotification(output, payload);
+  }
+
+  function enqueueNotification(output, payload) {
     // never 仍跟踪轮次，切换到其他策略后进行中的任务可正常提醒。
     if (!allowed(output.kind)) {
       records.add(now(), output.kind, blockReason(output.kind));
@@ -610,8 +654,8 @@ export function createWorker(orca, {
     const at = now(); // 固定为收到事件的本地时间，与采样同一时钟
     const limit = idleLimit(policy);
     const timeout = limit === null ? Infinity : (policy.waitForIdle ? limit : 0) + GRACE_MS;
-    const screened = needsBotCheck(output.kind);
-    const filtered = needsFacts(rules);
+    const screened = !output.item && needsBotCheck(output.kind);
+    const filtered = !output.item && needsFacts(rules);
     const job = {
       round: output.id, session, targetId, kind: output.kind, at, limit, screened, filtered,
       // 任务恢复说明等待已处理，因此「需要处理」仍按过时提醒取消。
@@ -947,6 +991,7 @@ export function createWorker(orca, {
     const firstTip = wantsTip === true && next && !botConfigured;
     botConfigured = true;
     bot = { ...bot, [key]: next };
+    syncItems();
     postSnapshot();
     return { ok: true, snapshot: snapshot(), ...(firstTip && { firstTip }) };
   }
@@ -955,8 +1000,31 @@ export function createWorker(orca, {
   const saveBotWorkers = (params) => (
     saveBotMute(BOT_WORKERS_KEY, params?.mute, 'Bot Worker ', params?.firstTip));
 
+  async function managePairing({ action, link }) {
+    if (pairing || editing || stopped()) return { ok: false, error: '请稍后重试' };
+    pairing = true;
+    try {
+      if (action === 'pair' && !itemOffer) {
+        itemOffer = await pairItems(link, lifetime.signal, (offer) =>
+          orca.secrets.set(BOT_ITEMS_KEY, JSON.stringify(offer)));
+      } else if (action === 'forget') {
+        await orca.secrets.delete(BOT_ITEMS_KEY);
+        itemOffer = null;
+        supersede((job) => typeof job.round === 'string' && job.round.startsWith('item:'));
+      } else return { ok: false, error: 'Bot 通知设置无效' };
+      syncItems();
+      postSnapshot();
+      return { ok: true, snapshot: snapshot() };
+    } catch {
+      return { ok: false, error: action === 'forget' ? '清除配对失败' : '配对失败，请检查直连链接和主机状态' };
+    } finally {
+      pairing = false;
+    }
+  }
+
   async function saveBot(params) {
     const key = params?.key;
+    if (key === BOT_ITEMS_KEY) return managePairing(params);
     if (key !== BOT_REPLIES_KEY && key !== BOT_ATTENTION_KEY) return { ok: false, error: 'Bot 通知设置无效' };
     return saveBotMute(key, params.mute, 'Bot 通知', params.firstTip);
   }
@@ -1057,6 +1125,12 @@ export function createWorker(orca, {
       content = { ...DEFAULT_CONTENT, enabled: false };
       last = '回复摘要设置读取失败，已关闭摘要';
     }
+    try {
+      const saved = await orca.secrets.get(BOT_ITEMS_KEY);
+      if (saved) itemOffer = connectionOf(JSON.parse(saved));
+    } catch {
+      last = '事项通知设置读取失败，已关闭事项通知';
+    }
     // 默认关闭。归属查询会读到其他工作区的内容，未明确开启时一律不查。
     for (const key of Object.keys(DEFAULT_BOT)) {
       try {
@@ -1106,6 +1180,7 @@ export function createWorker(orca, {
 
   function stop() {
     lifetime.abort();
+    stopItems?.();
     control.stop();
     cancelJobs();
     testing?.abort();

@@ -233,6 +233,13 @@
     attention: { key: "muteBotAttention", brief: "提问与授权",
       on: "已静音 Bot 的提问与授权请求。", off: "已取消 Bot 提问与授权静音，按全局设置提醒。" },
   };
+  const ITEM_STATES = {
+    paused: "已配对，已暂停",
+    starting: "连接中",
+    ready: "已连接",
+    failed: "请重新配对",
+    retry: "正在重连",
+  };
   const ATTENTION_RISK = "任务可能一直等你处理，建议保持关闭。";
   const BOT_TIP = "本机查询可能返回其他工作区的正文，详情见右上角“帮助”。";
 
@@ -369,6 +376,8 @@
       configured: value.configured === true,
       last: text(value.last).trim(),
       idle: parseIdle(value),
+      botItems: value.botItems === true,
+      itemState: Object.hasOwn(ITEM_STATES, value.itemState) ? value.itemState : "failed",
       // 旧 worker 没有此字段时为 null，固定用中文且不能切换。
       language: i18n.languages.includes(value.language) ? value.language : null,
       // 同上，为 null 时不能选择跟随 Orca。
@@ -1048,6 +1057,9 @@
     for (const [name, { key }] of Object.entries(BOT_MUTES)) {
       $(`${name}-mute`).disabled = locked || snapshot[key] === null;
     }
+    $("items-link").disabled = locked || snapshot.botItems;
+    $("items-pair").disabled = locked || snapshot.botItems || !$("items-link").value.trim();
+    $("items-forget").disabled = locked || !snapshot.botItems;
     $("language").disabled = locked || snapshot.language === null;
     $("save").disabled = locked || !isDirty();
     const style = readStyle();
@@ -1337,7 +1349,7 @@
     let bot = t("跟随全局通知设置");
     if (mutes.every(({ key }) => snapshot[key] === null)) bot = t("当前版本不支持");
     else if (muted.length) bot = t`已静音：${muted.join(t("、"))}` + (noReply ? t(" · 正常结束已关闭") : "");
-    $("bot-entry").textContent = bot;
+    $("bot-entry").textContent = snapshot.botItems ? [t("事项通知"), bot].join(" · ") : bot;
     $("bot-entry").dataset.tone = noReply || snapshot.muteBotAttention ? "warn" : "";
 
     const reply = readsReply(content)
@@ -1437,6 +1449,7 @@
     for (const name of ["tag", "literal"]) showReviewLine(`review-${name}`, lines[name]);
     $("review-bot").textContent = t(Object.values(BOT_MUTES).some(({ key }) => snapshot[key])
       ? "Orca Bot 归属：仅在本机查询，结果不外发。" : "Orca Bot 归属：未开启静音，不查询。");
+    if (snapshot.botItems) $("review-bot").textContent += " " + t("已配对主机的事项标题跟随会话标题开关。");
     $("review-draft").hidden = !isContentDirty() && !isStyleDirty();
     const unsupported = timerUnsupported(snapshot);
     $("review-platform").hidden = !unsupported;
@@ -1448,6 +1461,12 @@
   // Orca Bot 页每项只用一句话说明实际效果，由全部已保存的设置共同决定。
   // 依次为全局拦截、对应类型已关闭、Bot 专属静音和正常通知。全局拦截的原因只在页首说明一次。
   function renderBot() {
+    $("items-setup").hidden = snapshot.botItems;
+    $("items-paired").hidden = !snapshot.botItems;
+    if (snapshot.botItems) $("items-link").value = "";
+    const itemState = snapshot.botItems ? t(ITEM_STATES[snapshot.itemState]) : t("未配对");
+    if ($("items-state").textContent !== itemState) $("items-state").textContent = itemState;
+    $("items-state").dataset.tone = snapshot.botItems && ["retry", "failed"].includes(snapshot.itemState) ? "warn" : "";
     const { config, rules } = snapshot;
     const reason = silence(snapshot);
     const effect = (id, name, { blocked, closed, muted, normal }) => {
@@ -1865,6 +1884,30 @@
     });
     relay("language-result");
   });
+
+  $("items-link").addEventListener("input", updateControls);
+  $("items-pair").addEventListener("click", () => manageItems("pair"));
+  $("items-forget").addEventListener("click", () => manageItems("forget"));
+
+  async function manageItems(action) {
+    if (busy || !snapshot) return;
+    const link = $("items-link").value.trim();
+    $("items-link").value = "";
+    await exclusive(async () => {
+      const failed = "Orca Bot 设置未能确认保存，请检查开关后重试。";
+      showStatus("items-result", "正在处理…");
+      try {
+        const result = await request("notify.bot", { key: "itemPairing", action, link });
+        if (!result?.ok) return showStatus("items-result", reported(result, failed), "error");
+        applySnapshot(result.snapshot);
+        showStatus("items-result", action === "pair" ? "配对成功。" : "已清除本地配对。", "ok");
+      } catch {
+        showStatus("items-result", failed, "error");
+        try { applySnapshot(await request("notify.snapshot", {})); } catch {}
+      }
+    });
+    relay("items-result");
+  }
 
   // Orca Bot 专属静音，每次只提交一项。失败时开关回到已保存的值。
   async function setBotMute(name, mute) {

@@ -90,7 +90,7 @@ const AGENTS = new Map(Object.entries({
 }));
 
 /** language 只翻译插件生成的状态、说明和标签，名称、回复与 event、type、color 等字段不变。 */
-export function variables({ workspace, kind, seconds, now, session, agent, code, replyText, prompt } = {},
+export function variables({ workspace, kind, seconds, now, session, agent, code, replyText, prompt, itemNumber } = {},
   style = DEFAULT_STYLE, content = DEFAULT_CONTENT, language = DEFAULT_LANGUAGE) {
   const meta = KINDS.get(kind);
   if (!meta) throw new TypeError('不支持的通知类型');
@@ -119,6 +119,15 @@ export function variables({ workspace, kind, seconds, now, session, agent, code,
     event: kind === 'success' ? 'completed' : kind,
     color: colors[type],
   };
+  if (Number.isSafeInteger(itemNumber) && itemNumber > 0) {
+    const label = format('事项 #{0}', language, itemNumber);
+    const title = style.showTitle && safeTitle(session);
+    vars.session = title ? label + ' ' + title : label;
+    vars.status = format(kind === 'attention' ? '等我处理' : '已完成', language);
+    vars.replyStatus = vars.status;
+    vars.detail = format('在 Orca Bot 中查看事项 #{0}', language, itemNumber);
+    if (kind === 'success') Object.assign(vars, { icon: '✅', type: 'success', color: colors.success });
+  }
   return { ...vars, ...renderMessage(style, vars, content, language) };
 }
 
